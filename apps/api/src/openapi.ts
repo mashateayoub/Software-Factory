@@ -100,6 +100,12 @@ export function openApiDocument() {
   });
   r.registerPath({ method: 'get', path: '/executions/{id}/events', request: { params: id }, responses: ok });
   r.registerPath({
+    method: 'post',
+    path: '/pull-requests/sync',
+    description: 'Advance tasks whose pull request was merged or closed on the code host',
+    responses: ok,
+  });
+  r.registerPath({
     method: 'get',
     path: '/approvals',
     request: { query: z.object({ status: z.string().optional(), taskId: z.string().optional() }) },

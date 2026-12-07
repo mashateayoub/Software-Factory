@@ -5,7 +5,7 @@
 **Next:** finish Milestone 3, the autonomous engineering loop:
 
 1. ~~Merge activity: APPROVED → MERGING → MERGED with baseline revalidation, conflict → MERGE_CONFLICT.~~ **Done** (`tests/integration/merge.test.ts`).
-2. Pull-request preparation: push the branch and open a PR via `gh` behind an approval, for projects with a GitHub remote.
+2. ~~Pull-request preparation via `gh` behind an approval.~~ **Done** (`tests/integration/pull-request.test.ts`); a live run against a scratch GitHub repository is still pending your go-ahead.
 3. Planning mode: an optional `plan` execution before implementation, with dual independent planning for high-risk tasks.
 
 Acceptance: the integration test drives a task to MERGED on a fixture repo, and a live run opens a draft PR on a scratch GitHub repo (opt-in).

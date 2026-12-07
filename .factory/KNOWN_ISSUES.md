@@ -1,6 +1,6 @@
 # Known issues and limitations
 
-1. **Local merge only, no pull requests.** `task merge` integrates into the local default branch; there is no push or `gh pr` flow yet. Merge conflicts are not resolved by an agent: retry re-implements from the current target (the old branch is archived).
+1. **Integration limits.** Pull-request mode is verified only against a fake `gh` and a local bare remote, not real GitHub. A PR that GitHub reports as conflicting just stays open (the factory does not detect host-side conflicts). Merge conflicts are not resolved by an agent: retry re-implements from the current target (the old branch is archived).
 2. **Single-task runs.** Dependents are released to READY when a prerequisite completes, but they are not run automatically, and there is no DAG cycle detection yet (M4).
 3. **Review findings are not independently verified** by deterministic reproduction before being returned to the implementer (planned in M3/M7).
 4. **Gate E (security scans) and gate C defaults** are not configured automatically; projects declare gate commands explicitly.

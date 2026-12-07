@@ -337,3 +337,4 @@ export type Integration =
   | { kind: 'fast-forward'; targetSha: string; newSha: string }
   | { kind: 'merge'; targetSha: string; newSha: string; path: string }
   | { kind: 'conflict'; targetSha: string; files: string[]; detail: string };
+export * from './pull-requests.js';

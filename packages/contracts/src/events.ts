@@ -25,6 +25,8 @@ export const FACTORY_EVENT_TYPES = [
   'merge.revalidated',
   'merge.completed',
   'merge.conflict',
+  'pull_request.opened',
+  'pull_request.closed',
   'task.unblocked',
   'job.enqueued',
   'job.failed',

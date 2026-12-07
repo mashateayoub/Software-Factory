@@ -13,11 +13,18 @@ const port = Number(process.env.FACTORY_API_PORT ?? 3100);
 const host = process.env.FACTORY_API_HOST ?? '127.0.0.1';
 await app.listen(port, host);
 if (process.env.FACTORY_WORKER !== '0') container.worker.start();
+// Pull-request integration: periodically advance tasks whose PR was merged or closed on the host.
+const prSyncMs = Number(process.env.FACTORY_PR_SYNC_MS ?? 120_000);
+const prSync =
+  process.env.FACTORY_WORKER !== '0' && prSyncMs > 0
+    ? setInterval(() => void container.service.syncPullRequests().catch(() => undefined), prSyncMs)
+    : null;
 console.log(
   `factory api listening on http://${host}:${port} (worker ${process.env.FACTORY_WORKER === '0' ? 'disabled' : container.worker.owner})`,
 );
 
 const shutdown = async () => {
+  if (prSync) clearInterval(prSync);
   await container.close();
   await app.close();
   process.exit(0);

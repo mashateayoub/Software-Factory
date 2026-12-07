@@ -1,5 +1,6 @@
 import type {
   AgentExecutionResult,
+  Integration,
   AgentRole,
   ExecutionMode,
   FactoryEvent,
@@ -20,6 +21,7 @@ export interface ProjectRecord {
   repositoryPath: string;
   defaultBranch: string;
   gates: GateCommand[];
+  integration: Integration;
   createdAt: string;
 }
 
@@ -48,6 +50,9 @@ export interface TaskRecord {
   branch: string | null;
   baselineSha: string | null;
   worktreePath: string | null;
+  /** Set in pull-request integration mode once the factory has opened a PR. */
+  pullRequestUrl: string | null;
+  pullRequestNumber: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -152,6 +157,8 @@ export type NewTask = Omit<
   | 'branch'
   | 'baselineSha'
   | 'worktreePath'
+  | 'pullRequestUrl'
+  | 'pullRequestNumber'
   | 'createdAt'
   | 'updatedAt'
 >;

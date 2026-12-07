@@ -55,6 +55,7 @@ program
       ['node', ['node', '--version']],
       ['git', ['git', '--version']],
       ['docker', ['docker', 'info', '--format', '{{.ServerVersion}}']],
+      ['gh (optional)', ['gh', 'auth', 'status', '--hostname', 'github.com']],
     ] as const) {
       const r = await runProcess([...argv], { env: minimalEnv(['DOCKER_HOST']), timeoutMs: 15_000 });
       checks.push({
@@ -80,7 +81,7 @@ program
     out(checks, () => {
       for (const c of checks) console.log(`${c.ok ? '✔' : '✘'} ${c.check.padEnd(22)} ${c.detail}`);
     });
-    if (checks.some((c) => !c.ok)) process.exitCode = EXIT.ERROR;
+    if (checks.some((c) => !c.ok && !c.check.includes('optional'))) process.exitCode = EXIT.ERROR;
   });
 
 // ---------- providers ----------
@@ -114,16 +115,37 @@ project
   .option('--branch <branch>', 'base branch', 'main')
   .option('--description <text>', '', '')
   .option('--gate <spec>', 'quality gate "C|D:name:command args" (repeatable)', collect, [])
-  .action(async (o: { name: string; repo: string; branch: string; description: string; gate: string[] }) => {
-    const p = await client().post<Json>('/projects', {
-      name: o.name,
-      repositoryPath: o.repo,
-      defaultBranch: o.branch,
-      description: o.description,
-      gates: o.gate.map(parseGate),
-    });
-    out(p, () => console.log(`created project ${p.name} (${p.id}) slug=${p.slug}`));
-  });
+  .addOption(
+    new Option('--integration <mode>', 'how approved work reaches the base branch')
+      .choices(['local-merge', 'pull-request'])
+      .default('local-merge'),
+  )
+  .option('--remote <name>', 'git remote for pull-request integration', 'origin')
+  .option('--no-draft', 'open pull requests ready for review instead of as drafts')
+  .action(
+    async (o: {
+      name: string;
+      repo: string;
+      branch: string;
+      description: string;
+      gate: string[];
+      integration: string;
+      remote: string;
+      draft: boolean;
+    }) => {
+      const p = await client().post<Json>('/projects', {
+        name: o.name,
+        repositoryPath: o.repo,
+        defaultBranch: o.branch,
+        description: o.description,
+        gates: o.gate.map(parseGate),
+        integration: { mode: o.integration, remote: o.remote, draft: o.draft },
+      });
+      out(p, () =>
+        console.log(`created project ${p.name} (${p.id}) slug=${p.slug} integration=${p.integration.mode}`),
+      );
+    },
+  );
 project.command('list').action(async () => {
   const ps = await client().get<Json[]>('/projects');
   out(ps, () =>
@@ -134,6 +156,7 @@ project.command('list').action(async () => {
         repo: p.repositoryPath,
         branch: p.defaultBranch,
         gates: p.gates.length,
+        integration: p.integration.mode,
       })),
     ),
   );
@@ -291,6 +314,19 @@ task
       ),
     );
     if (o.wait && !SUCCESS_STATES.has(r.task.state)) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+program
+  .command('prs')
+  .description('Pull-request integration')
+  .command('sync')
+  .description('Advance tasks whose pull request was merged or closed on the host')
+  .action(async () => {
+    const changed = await client().post<Json[]>('/pull-requests/sync');
+    out(changed, () =>
+      changed.length
+        ? table(changed.map((t) => ({ key: t.key, state: t.state, pr: t.pullRequestUrl })))
+        : console.log('no pull request changed state'),
+    );
   });
 task.command('cancel <id>').action(async (id: string) => {
   const t = await client().post<Json>(`/tasks/${id}/cancel`);

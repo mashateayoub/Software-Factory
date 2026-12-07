@@ -14,7 +14,7 @@ import {
   type FactoryStore,
 } from '@factory/orchestration';
 import type { AgentProvider } from '@factory/provider-sdk';
-import { WorkspaceManager } from '@factory/workspace-manager';
+import { GhCliPullRequestHost, WorkspaceManager, type PullRequestHost } from '@factory/workspace-manager';
 
 export interface Container {
   prisma: PrismaClient | null;
@@ -32,7 +32,7 @@ const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
 /** Composition root: the only place that knows concrete adapters and the database. */
 export function createContainer(
   env: NodeJS.ProcessEnv = process.env,
-  overrides: { store?: FactoryStore; providers?: AgentProvider[] } = {},
+  overrides: { store?: FactoryStore; providers?: AgentProvider[]; pullRequests?: PullRequestHost } = {},
 ): Container {
   const prisma = overrides.store ? null : new PrismaClient();
   const store = overrides.store ?? new PrismaFactoryStore(prisma!);
@@ -57,6 +57,9 @@ export function createContainer(
     workspaces: new WorkspaceManager(resolve(env.FACTORY_WORKSPACE_ROOT ?? './var/workspaces')),
     bus,
     artifactRoot: resolve(env.FACTORY_ARTIFACT_ROOT ?? './var/artifacts'),
+    pullRequests:
+      overrides.pullRequests ??
+      new GhCliPullRequestHost({ ...(env.FACTORY_GH_PATH ? { ghPath: env.FACTORY_GH_PATH } : {}) }),
     config: {
       ...DEFAULT_ORCHESTRATOR_CONFIG,
       autonomyLevel: (autonomy >= 0 && autonomy <= 4 ? autonomy : 2) as 0 | 1 | 2 | 3 | 4,

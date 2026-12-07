@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { FactoryError, type TaskState } from '@factory/contracts';
 import { transition } from '@factory/domain';
 import { gatesPassed, renderGateEvidence, runGates } from '@factory/quality-gates';
-import { git, type Integration } from '@factory/workspace-manager';
+import { redactSecrets } from '@factory/provider-sdk';
+import { git, pushBranch, type Integration, type PullRequestHost } from '@factory/workspace-manager';
 import { makeEvent } from './events.js';
 import type { OrchestratorDeps } from './run-task.js';
 import type { ApprovalRecord, ProjectRecord, TaskRecord } from './store.js';
@@ -92,6 +93,7 @@ export class TaskMerge {
       await git(repo, ['rev-parse', '--verify', `refs/heads/${this.task.branch}^{commit}`])
     ).stdout.trim();
     const approval = await this.authorisingApproval(head);
+    if (this.project.integration.mode === 'pull-request') return this.viaPullRequest(approval, head);
 
     if (this.task.state === 'APPROVED') {
       // Fail before changing state when the human checkout of the target cannot be updated safely.
@@ -196,6 +198,130 @@ export class TaskMerge {
       evidence,
     );
     return this.complete();
+  }
+
+  /**
+   * Pull-request integration: push exactly the approved commit, open (or find) the PR and stay in
+   * MERGING until a human merges it on the host. Later calls sync the PR state.
+   */
+  private async viaPullRequest(approval: ApprovalRecord, head: string): Promise<TaskRecord> {
+    const host = this.deps.pullRequests;
+    if (!host)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'project uses pull-request integration but no pull-request host is configured',
+      );
+    if (this.task.pullRequestNumber) return this.syncPullRequest(host, approval, head);
+    const { remote, draft } = this.project.integration;
+    const repo = this.project.repositoryPath;
+    const branch = this.task.branch!;
+    if (this.task.state === 'APPROVED')
+      await this.to('MERGING', `publishing a pull request authorised by approval ${approval.id}`, {
+        approvalId: approval.id,
+        headSha: head,
+        remote,
+      });
+    await this.emit('merge.started', {
+      mode: 'pull-request',
+      remote,
+      branch,
+      headSha: head,
+      approvalId: approval.id,
+    });
+    await pushBranch({ repoPath: repo, remote, sha: head, branch });
+    const pr =
+      (await host.findOpen(repo, branch)) ??
+      (await host.create({
+        repoPath: repo,
+        base: this.project.defaultBranch,
+        head: branch,
+        title: `${this.task.key}: ${this.task.title}`,
+        body: await this.pullRequestBody(approval, head),
+        draft,
+      }));
+    this.task = await this.deps.store.updateTask(this.task.id, {
+      pullRequestUrl: pr.url,
+      pullRequestNumber: pr.number,
+    });
+    await this.emit('pull_request.opened', { number: pr.number, url: pr.url, draft, headSha: head, remote });
+    return this.task;
+  }
+
+  private async syncPullRequest(host: PullRequestHost, approval: ApprovalRecord, approvedSha: string) {
+    const pr = await host.view(this.project.repositoryPath, this.task.pullRequestNumber!);
+    if (pr.state === 'OPEN') return this.task;
+    if (pr.state === 'CLOSED') {
+      await this.emit('pull_request.closed', { number: pr.number, url: pr.url });
+      await this.to('FAILED', `pull request #${pr.number} was closed without merging`, { url: pr.url });
+      return this.task;
+    }
+    const matchesApproval = pr.headSha === null || pr.headSha === approvedSha;
+    if (!matchesApproval)
+      await this.emit('policy.violation', {
+        violations: [
+          {
+            reason: 'pull request head changed after approval; the merged code was not the approved commit',
+            approvedSha,
+            mergedHead: pr.headSha,
+          },
+        ],
+      });
+    const evidence = {
+      approvalId: approval.id,
+      approvedSha,
+      target: this.project.defaultBranch,
+      mergedSha: pr.mergeCommit,
+      via: 'pull-request',
+      pullRequest: pr.url,
+      prHeadSha: pr.headSha,
+      matchesApproval,
+      revalidation: null,
+    };
+    await this.deps.store.completeStep({
+      taskId: this.task.id,
+      runNumber: this.task.runNumber,
+      name: 'merge',
+      cycle: 0,
+      output: evidence,
+    });
+    await this.emit('merge.completed', evidence);
+    await this.to('MERGED', `pull request #${pr.number} merged on the host`, evidence);
+    return this.complete();
+  }
+
+  /** Evidence summary for the PR description (factual, redacted; no agent self-assessment). */
+  private async pullRequestBody(approval: ApprovalRecord, head: string): Promise<string> {
+    const [gates, reviews] = await Promise.all([
+      this.deps.store.listGateResults(this.task.id),
+      this.deps.store.listReviews(this.task.id),
+    ]);
+    const run = this.task.runNumber;
+    const lastCycle = Math.max(0, ...gates.filter((g) => g.runNumber === run).map((g) => g.cycle));
+    const review = reviews.filter((r) => r.runNumber === run).at(-1);
+    const lines = [
+      `**Objective:** ${this.task.objective}`,
+      '',
+      '**Acceptance criteria**',
+      ...this.task.acceptanceCriteria.map((c) => `- ${c}`),
+      '',
+      '**Factory evidence**',
+      `- Risk: ${this.task.risk}${this.task.riskReasons.length ? ` (${this.task.riskReasons.join('; ')})` : ''}`,
+      `- Quality gates: ${
+        gates
+          .filter((g) => g.runNumber === run && g.cycle === lastCycle)
+          .map((g) => `${g.result.gate} ${g.result.status}`)
+          .join(', ') || 'none configured'
+      }`,
+      review
+        ? `- Independent review (${review.provider}): ${review.review.verdict}, ${review.review.findings.length} finding(s)`
+        : '- Independent review: none',
+      `- Repair cycles: ${this.task.reviewCycles}`,
+      `- Approved by ${approval.decidedBy ?? 'unknown'} at commit ${head}`,
+      '',
+      `Factory-Task: ${this.task.id}`,
+      `Factory-Approval: ${approval.id}`,
+    ];
+    return redactSecrets(lines.join('\n'));
   }
 
   /** Re-run the project's gates on the merged tree; results are persisted as the merge step's evidence. */

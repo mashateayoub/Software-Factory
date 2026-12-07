@@ -21,7 +21,7 @@ import { ACTIVE_STATES, transition } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/quality-gates';
-import type { Workspace, WorkspaceManager } from '@factory/workspace-manager';
+import type { PullRequestHost, Workspace, WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import type { ProviderRegistry } from './providers.js';
@@ -55,6 +55,8 @@ export interface OrchestratorDeps {
   bus: EventBus;
   artifactRoot: string;
   config: OrchestratorConfig;
+  /** Required only for projects in pull-request integration mode. */
+  pullRequests?: PullRequestHost;
 }
 
 export const FACTORY_SYSTEM_INSTRUCTIONS = [

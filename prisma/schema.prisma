@@ -60,6 +60,8 @@ model Project {
   defaultBranch  String
   /// GateCommand[] — deterministic quality-gate commands (argv arrays)
   gates          Json     @default("[]")
+  /// Integration — { mode: local-merge | pull-request, remote, draft }
+  integration    Json     @default("{\"mode\":\"local-merge\",\"remote\":\"origin\",\"draft\":true}")
   createdAt      DateTime @default(now())
 
   tasks      Task[]
@@ -89,6 +91,8 @@ model Task {
   branch              String?
   baselineSha         String?
   worktreePath        String?
+  pullRequestUrl      String?
+  pullRequestNumber   Int?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 

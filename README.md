@@ -2,7 +2,7 @@
 
 An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claude Code** through interchangeable provider adapters, under deterministic, human-governed workflows.
 
-> **Status:** Milestones 0–1, the first end-to-end vertical slice and the controlled merge step are delivered and verified (see [.factory/PROJECT_STATE.md](.factory/PROJECT_STATE.md)). Everything else in the master plan is **planned, not built**. See [.factory/NEXT_ACTIONS.md](.factory/NEXT_ACTIONS.md).
+> **Status:** Milestones 0–1, the first end-to-end vertical slice and the controlled merge step (local merge or pull request) are delivered and verified (see [.factory/PROJECT_STATE.md](.factory/PROJECT_STATE.md)). Everything else in the master plan is **planned, not built**. See [.factory/NEXT_ACTIONS.md](.factory/NEXT_ACTIONS.md).
 
 ## What works today
 
@@ -15,6 +15,7 @@ project → task (risk-classified, Gate A) → provider routing (explainable)
   → repair ≤ 3 cycles → APPROVAL_PENDING (approval bound to branch head) → human approve/reject
   → merge: fast-forward, or merge commit + gates re-run if the target moved
     → MERGED → COMPLETED (worktree cleaned, dependents released) | MERGE_CONFLICT | FAILED
+  → or, in pull-request mode: push the approved commit + open a draft PR via gh → COMPLETED when merged on GitHub
 ```
 
 Every step is checkpointed in PostgreSQL (crash-safe resume), every state change is validated by the domain state machine and recorded in an append-only audit log, and agent events are streamed live (SSE) and stored as redacted artifacts.
@@ -50,6 +51,8 @@ $F task merge $T --wait    # or merge an APPROVED task explicitly
 ```
 
 The merge updates the project's default branch. If that branch is checked out in your repository it is fast-forwarded in place, and only when the checkout has no uncommitted changes (otherwise the merge is refused and the task stays APPROVED). After `MERGE_CONFLICT`, `factory task retry` archives the conflicting branch as `factory/archive/<key>-run<n>` and re-implements from the current target.
+
+For a repository on GitHub, create the project with `--integration pull-request` (optionally `--remote <name>` and `--no-draft`). Approving and merging then pushes exactly the approved commit and opens a pull request with `gh`, using your existing `gh auth` login. The task stays `MERGING` until the PR is merged (then `COMPLETED`) or closed (then `FAILED`). The API checks open PRs every `FACTORY_PR_SYNC_MS` (default 2 minutes); `factory prs sync` checks immediately.
 
 Without `--implementer`/`--reviewer`, routing prefers Codex to implement and Claude Code to review. The **mock** provider runs only when a task explicitly asks for it (`--implementer mock --reviewer mock`); it writes a clearly labelled placeholder file and is never used as a fallback.
 

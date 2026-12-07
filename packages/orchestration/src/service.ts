@@ -65,6 +65,14 @@ export class FactoryService {
     const top = (await git(repo, ['rev-parse', '--show-toplevel'], { allowFailure: true })).stdout.trim();
     if (!top) throw new FactoryError('VALIDATION_FAILED', `${repo} is not a git repository`);
     await git(repo, ['rev-parse', '--verify', `${p.defaultBranch}^{commit}`]);
+    if (p.integration.mode === 'pull-request') {
+      const url = await git(top, ['remote', 'get-url', p.integration.remote], { allowFailure: true });
+      if (url.exitCode !== 0)
+        throw new FactoryError(
+          'VALIDATION_FAILED',
+          `pull-request integration needs a git remote named ${p.integration.remote}`,
+        );
+    }
     const existing = await this.store.listProjects();
     let slug = slugify(p.name);
     if (existing.some((x) => x.slug === slug)) slug = `${slug}-${randomUUID().slice(0, 6)}`;
@@ -75,6 +83,7 @@ export class FactoryService {
       repositoryPath: top,
       defaultBranch: p.defaultBranch,
       gates: p.gates,
+      integration: p.integration,
     });
     await this.publishAudit(
       makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
@@ -258,6 +267,34 @@ export class FactoryService {
       }),
     );
     return job;
+  }
+
+  /**
+   * Check every task waiting on an open pull request and advance the ones merged or closed on the host.
+   * Returns the tasks whose state changed. Errors are per task and never abort the sweep.
+   */
+  async syncPullRequests(actor = 'pr-sync') {
+    const waiting = (await this.store.listTasks({ state: 'MERGING' })).filter((t) => t.pullRequestNumber);
+    const changed: TaskRecord[] = [];
+    for (const t of waiting) {
+      try {
+        const after = await this.orchestrator.mergeTask(t.id, { actor });
+        if (after.state !== t.state) changed.push(after);
+      } catch (e) {
+        await this.publishAudit(
+          makeEvent(
+            'job.failed',
+            { projectId: t.projectId, taskId: t.id, correlationId: randomUUID() },
+            actor,
+            {
+              type: 'pull_request_sync',
+              error: (e as Error).message,
+            },
+          ),
+        );
+      }
+    }
+    return changed;
   }
 
   /** Merge synchronously in this process (used by tests and `--wait`). */

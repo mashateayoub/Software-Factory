@@ -39,6 +39,19 @@ export const CommandSpecSchema = z.object({
 });
 export type CommandSpec = z.infer<typeof CommandSpecSchema>;
 
+export const IntegrationSchema = z
+  .object({
+    /** local-merge: the factory merges into the local default branch. pull-request: it pushes the branch and opens a PR; a human merges on the host. */
+    mode: z.enum(['local-merge', 'pull-request']).default('local-merge'),
+    remote: z
+      .string()
+      .regex(/^[A-Za-z0-9._-]{1,100}$/)
+      .default('origin'),
+    draft: z.boolean().default(true),
+  })
+  .default({ mode: 'local-merge', remote: 'origin', draft: true });
+export type Integration = z.infer<typeof IntegrationSchema>;
+
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(10_000).default(''),
@@ -48,6 +61,7 @@ export const ProjectCreateSchema = z.object({
     .array(CommandSpecSchema.extend({ gate: z.enum(['C', 'D']) }))
     .default([])
     .describe('Deterministic quality-gate commands run in each task worktree'),
+  integration: IntegrationSchema.describe('How approved work reaches the default branch'),
 });
 export type ProjectCreate = z.infer<typeof ProjectCreateSchema>;
 

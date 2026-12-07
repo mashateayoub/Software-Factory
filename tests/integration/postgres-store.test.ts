@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { resolve } from 'node:path';
 import { JobWorker } from '@factory/orchestration';
+import { GhCliPullRequestHost } from '@factory/workspace-manager';
 import {
   CORRECT_MATH,
   MULTIPLY_TEST,
@@ -96,6 +98,37 @@ describe.skipIf(!enabled)('vertical slice on PostgreSQL (PrismaFactoryStore)', (
     await prisma.job.updateMany({
       where: { id: { in: [...ours] }, status: { in: ['queued', 'running'] } },
       data: { status: 'cancelled', leaseOwner: null },
+    });
+  });
+});
+
+describe.skipIf(!enabled)('pull-request integration on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('persists the integration config and the pull request on the task', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      withRemote: true,
+      integration: { mode: 'pull-request', remote: 'origin', draft: false },
+      pullRequests: new GhCliPullRequestHost({ ghPath: resolve('tests/fixtures/bin/fake-gh.mjs') }),
+    });
+    expect((await store.getProject(h.projectId))?.integration).toEqual({
+      mode: 'pull-request',
+      remote: 'origin',
+      draft: false,
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(task.id);
+    const [approval] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
+    await h.service.decideApproval(approval!.id, 'approve', 'alice', null);
+    await h.service.mergeNow(task.id, 'alice');
+    expect(await store.getTask(task.id)).toMatchObject({
+      state: 'MERGING',
+      pullRequestNumber: 1,
+      pullRequestUrl: 'https://github.example/acme/tiny/pull/1',
     });
   });
 });

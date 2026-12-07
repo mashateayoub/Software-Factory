@@ -12,7 +12,7 @@ import {
   type FactoryStore,
   type OrchestratorConfig,
 } from '@factory/orchestration';
-import { WorkspaceManager, git } from '@factory/workspace-manager';
+import { WorkspaceManager, git, type PullRequestHost } from '@factory/workspace-manager';
 
 export const CORRECT_MATH =
   'export function add(a, b) { return a + b; }\nexport function multiply(a, b) { return a * b; }\n';
@@ -87,6 +87,7 @@ export const implReport = (summary = 'implemented multiply') => ({
 
 export interface Harness {
   repo: string;
+  remote: string | null;
   store: FactoryStore;
   service: FactoryService;
   orchestrator: Orchestrator;
@@ -102,8 +103,19 @@ export async function createHarness(opts: {
   review: MockScript;
   config?: Partial<OrchestratorConfig>;
   store?: FactoryStore;
+  /** Add a bare repository as `origin` (pushed with main) before the project is created. */
+  withRemote?: boolean;
+  integration?: { mode: 'local-merge' | 'pull-request'; remote?: string; draft?: boolean };
+  pullRequests?: PullRequestHost;
 }): Promise<Harness> {
   const repo = await createTinyRepo();
+  let remote: string | null = null;
+  if (opts.withRemote) {
+    remote = mkdtempSync(join(tmpdir(), 'remote-'));
+    await git(remote, ['init', '-q', '--bare', '-b', 'main']);
+    await git(repo, ['remote', 'add', 'origin', remote]);
+    await git(repo, ['push', '-q', 'origin', 'main']);
+  }
   // Two deterministic stand-ins registered under the real provider ids so routing/cross-review logic is exercised.
   const implementer = new MockAgentProvider(opts.implement, { id: 'codex' });
   const reviewer = new MockAgentProvider(opts.review, { id: 'claude-code' });
@@ -117,6 +129,7 @@ export async function createHarness(opts: {
     workspaces: new WorkspaceManager(mkdtempSync(join(tmpdir(), 'workspaces-'))),
     bus,
     artifactRoot,
+    ...(opts.pullRequests ? { pullRequests: opts.pullRequests } : {}),
     config: {
       ...DEFAULT_ORCHESTRATOR_CONFIG,
       providerPreference: ['codex', 'claude-code'],
@@ -131,11 +144,13 @@ export async function createHarness(opts: {
       repositoryPath: repo,
       defaultBranch: 'main',
       gates: [{ gate: 'D', name: 'node-test', argv: ['node', '--test'], timeoutMs: 60_000 }],
+      ...(opts.integration ? { integration: opts.integration } : {}),
     },
     'test',
   );
   return {
     repo,
+    remote,
     store,
     service,
     orchestrator,

@@ -149,6 +149,16 @@ export class ExecutionsController {
   }
 }
 
+@Controller('pull-requests')
+export class PullRequestsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Advance tasks waiting on a pull request that was merged or closed on the host. */
+  @Post('sync')
+  sync(@Headers() h: H) {
+    return this.svc.syncPullRequests(actorOf(h));
+  }
+}
+
 @Controller('approvals')
 export class ApprovalsController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -207,5 +217,6 @@ export const CONTROLLERS = [
   TasksController,
   ExecutionsController,
   ApprovalsController,
+  PullRequestsController,
   EventsController,
 ];

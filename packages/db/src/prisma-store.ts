@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient, type Task as TaskRow } from '@prisma/client';
 import {
   FactoryError,
+  IntegrationSchema,
   type AgentExecutionResult,
   type FactoryEvent,
   type GateResult,
@@ -48,6 +49,8 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     branch: r.branch,
     baselineSha: r.baselineSha,
     worktreePath: r.worktreePath,
+    pullRequestUrl: r.pullRequestUrl,
+    pullRequestNumber: r.pullRequestNumber,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -64,6 +67,8 @@ function taskPatch(patch: Partial<TaskRecord>): Prisma.TaskUpdateInput {
   if (patch.branch !== undefined) out.branch = patch.branch;
   if (patch.baselineSha !== undefined) out.baselineSha = patch.baselineSha;
   if (patch.worktreePath !== undefined) out.worktreePath = patch.worktreePath;
+  if (patch.pullRequestUrl !== undefined) out.pullRequestUrl = patch.pullRequestUrl;
+  if (patch.pullRequestNumber !== undefined) out.pullRequestNumber = patch.pullRequestNumber;
   if (patch.risk !== undefined) out.risk = patch.risk;
   if (patch.riskReasons !== undefined) out.riskReasons = json(patch.riskReasons);
   return out;
@@ -170,6 +175,7 @@ export class PrismaFactoryStore implements FactoryStore {
         repositoryPath: p.repositoryPath,
         defaultBranch: p.defaultBranch,
         gates: json(p.gates),
+        integration: json(p.integration),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -183,6 +189,7 @@ export class PrismaFactoryStore implements FactoryStore {
       repositoryPath: r.repositoryPath,
       defaultBranch: r.defaultBranch,
       gates: r.gates as unknown as ProjectRecord['gates'],
+      integration: IntegrationSchema.parse(r.integration),
       createdAt: r.createdAt.toISOString(),
     };
   }

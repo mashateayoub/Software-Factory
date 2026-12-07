@@ -53,6 +53,8 @@ export class InMemoryFactoryStore implements FactoryStore {
       branch: null,
       baselineSha: null,
       worktreePath: null,
+      pullRequestUrl: null,
+      pullRequestNumber: null,
       createdAt: iso(),
       updatedAt: iso(),
     };
