@@ -36,6 +36,15 @@ npm run api                   # API + durable job worker on http://127.0.0.1:310
 npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
 ```
 
+### Dashboard
+
+```bash
+npm run web:build && npm run api   # then open http://127.0.0.1:3100/ui/
+npm run web:dev                    # development: Vite on :5173, proxying the API
+```
+
+The **Signal Box** dashboard draws the workflow as a railway line. Stations are states, tasks are tokens, and stopped work sits on a siding. It shows live agent activity, each task's timeline, executions, review findings and diff, and an **Interlocking** panel where merges are approved by pressing and holding a lever.
+
 ### Drive a task with the CLI
 
 ```bash

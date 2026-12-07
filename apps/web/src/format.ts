@@ -1,0 +1,51 @@
+import type { FactoryEvent, Task } from './model';
+
+export const shortSha = (sha: string | null | undefined) => (sha ? sha.slice(0, 8) : '—');
+
+export function ago(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86_400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86_400)}d`;
+}
+
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour12: false });
+export const usd = (n: number) => `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
+export const tokens = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+
+/** One line per event for the signal log. */
+export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>): string {
+  const p = e.payload;
+  const key = e.taskId ? (tasks.get(e.taskId)?.key ?? 'task') : '';
+  switch (e.type) {
+    case 'task.transitioned':
+      return `${key} ${String(p.from)} → ${String(p.to)}${p.reason ? ` · ${String(p.reason)}` : ''}`;
+    case 'agent.execution.started':
+      return `${key} ${String(p.provider)} ${String(p.mode)} started`;
+    case 'agent.execution.completed':
+    case 'agent.execution.failed':
+      return `${key} ${String(p.provider)} ${String(p.mode)} ${String(p.status)}`;
+    case 'quality_gate.passed':
+    case 'quality_gate.failed':
+      return `${key} gate ${String(p.gate)} ${String(p.status)}`;
+    case 'review.completed':
+      return `${key} review by ${String(p.provider)}: ${String(p.verdict)} (${String(p.blocking)} blocking)`;
+    case 'approval.requested':
+      return `${key} awaits approval at ${shortSha(String(p.boundSha))}`;
+    case 'merge.completed':
+      return `${key} merged ${shortSha(String(p.mergedSha))} via ${String(p.via)}`;
+    case 'pull_request.opened':
+      return `${key} pull request #${String(p.number)} opened`;
+    case 'job.deferred':
+      return `${key} deferred: ${String(p.reason ?? '')}`;
+    case 'agent.event': {
+      const ev = p.event as { type?: string; text?: string; command?: string; path?: string } | undefined;
+      const detail = ev?.command ?? ev?.path ?? ev?.text ?? '';
+      return `${key} ${ev?.type ?? 'event'} ${detail}`.trim();
+    }
+    default:
+      return `${key} ${e.type}`.trim();
+  }
+}

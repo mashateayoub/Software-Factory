@@ -5,13 +5,13 @@
 3. **Findings verification.** Before a repair, ask a QA execution or a deterministic command to reproduce high/critical findings; record verified/unverified on `ReviewFinding`.
 4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.
 5. **Gate E.** Add gitleaks, `npm audit`/OSV-Scanner and Semgrep as allowlisted gate commands with severity thresholds.
-6. **M5 dashboard.** Next.js app consuming the existing REST and SSE API (task board, live execution view, diff viewer, approval center).
+6. **M5 dashboard (in progress, ADR 0010).** Remaining: dependency graph view, project settings and task-graph import in the UI, Playwright end-to-end tests.
 7. **Workspace and artifact retention policy** plus an approval-expiry sweeper.
 8. **Bundle the CLI** (esbuild) so `factory` installs without tsx.
 
 ## How to resume
 
 ```bash
-docker compose up -d db && npx prisma migrate deploy && npm test   # expect 128 passed, 2 skipped
+docker compose up -d db && npx prisma migrate deploy && npm test   # expect 135 passed, 2 skipped
 npm run api & ./apps/cli/bin/factory.mjs doctor
 ```

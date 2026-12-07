@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -134,5 +134,54 @@ describe('Factory API', () => {
       allowedPaths: ['src/**'],
     });
     expect((await call('POST', `/tasks/${task.body.id}/retry`, {})).status).toBe(409);
+  });
+});
+
+describe('dashboard support', () => {
+  it('serves the task diff from git', async () => {
+    const repo = await createTinyRepo();
+    const p = await call('POST', '/projects', {
+      name: `diff ${Date.now()}`,
+      repositoryPath: repo,
+      gates: [{ gate: 'D', name: 'node-test', argv: ['node', '--test'] }],
+    });
+    const t = await call('POST', '/tasks', {
+      projectId: p.body.id,
+      title: 'Add multiply',
+      objective: 'Add multiply',
+      acceptanceCriteria: ['works'],
+      allowedPaths: ['src/**', 'test/**'],
+    });
+    expect((await call('POST', `/tasks/${t.body.id}/run`, { wait: true })).body.task.state).toBe(
+      'APPROVAL_PENDING',
+    );
+    const d = await call('GET', `/tasks/${t.body.id}/diff`);
+    expect(d.status).toBe(200);
+    expect(d.body).toMatchObject({ branch: 'factory/feature/TASK-001' });
+    expect(d.body.files).toEqual(
+      expect.arrayContaining([
+        { path: 'src/math.js', added: 1, removed: 0 },
+        { path: 'test/multiply.test.js', added: 4, removed: 0 },
+      ]),
+    );
+    expect(d.body.patch).toContain('+export function multiply');
+    expect((await call('GET', `/tasks/${t.body.id}/diff`, undefined, false)).status).not.toBe(200); // token still required
+  });
+
+  it('serves the built dashboard at /ui (SPA fallback) without opening the API', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dash-'));
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>dash</title>');
+    const dash = await createApp(c, { token, logger: false, dashboardDir: dir });
+    await dash.listen(0, '127.0.0.1');
+    const url = (await dash.getUrl()).replace('[::1]', '127.0.0.1');
+    try {
+      const root = await fetch(`${url}/`, { redirect: 'manual' });
+      expect([root.status, root.headers.get('location')]).toEqual([302, '/ui/']);
+      expect(await (await fetch(`${url}/ui/`)).text()).toContain('<title>dash</title>');
+      expect(await (await fetch(`${url}/ui/task/some-id`)).text()).toContain('<title>dash</title>');
+      expect((await fetch(`${url}/projects`)).status).not.toBe(200); // static UI is public, data is not
+    } finally {
+      await dash.close();
+    }
   });
 });

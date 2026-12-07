@@ -38,8 +38,8 @@ run() {
     "$image" bash -c "$1"
 }
 
-echo "== migrate, lint, typecheck, format"
-run 'npx prisma migrate deploy && npm run -s lint && npm run -s typecheck && npm run -s format:check'
+echo "== migrate, lint, typecheck, format, dashboard build"
+run 'npx prisma migrate deploy && npm run -s lint && npm run -s typecheck && npm run -s format:check && npm run -s web:build'
 echo "== tests (unit, integration, PostgreSQL)"
 run 'npm test'
 echo "== dependency audit (production, report only)"

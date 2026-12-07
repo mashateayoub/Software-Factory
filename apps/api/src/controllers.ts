@@ -118,6 +118,11 @@ export class TasksController {
   detail(@Param('id') id: string) {
     return this.svc.taskDetail(id);
   }
+  /** The task branch against its baseline (unified patch + per-file line counts). */
+  @Get(':id/diff')
+  diff(@Param('id') id: string) {
+    return this.svc.taskDiff(id);
+  }
   /** Enqueue a durable run; with {"wait": true} run in this request and return the final task. */
   @Post(':id/run')
   async run(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {

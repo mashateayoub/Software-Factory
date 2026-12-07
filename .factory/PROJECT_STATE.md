@@ -2,7 +2,7 @@
 
 ## Summary
 
-Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled merge step** in both local-merge and pull-request modes, and **planning mode**, are delivered and verified. Milestone 3 is complete, including a live pull-request run on real GitHub. Milestone 4 (multi-task scheduling) is delivered. Delivered and planned work are separated explicitly below.
+Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled merge step** in both local-merge and pull-request modes, and **planning mode**, are delivered and verified. Milestone 3 is complete, including a live pull-request run on real GitHub. Milestone 4 (multi-task scheduling) is delivered. Milestone 5 (dashboard) is in progress. Delivered and planned work are separated explicitly below.
 
 ## Delivered (verified)
 
@@ -27,13 +27,14 @@ Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled
 | Pull-request integration: push approved commit, one draft PR via `gh` with evidence body, periodic sync → COMPLETED / FAILED, head-mismatch audit                                                                                                                               | `tests/integration/pull-request.test.ts` (5 tests, fake `gh` + bare remote) + Postgres test                                        |
 | Planning mode: read-only `plan` executions (schema-validated), dual independent planning for high/critical risk, file-set comparison, out-of-scope flagging, plans withheld from the reviewer                                                                                   | `tests/integration/planning.test.ts` (4 tests)                                                                                     |
 | M4 scheduling: task graphs (topological order, cycle path in the error, all-or-nothing validation), file ownership with deferral that does not spend attempts, opt-in auto-run including released dependents, project budgets (USD + tokens) with per-execution cap = remaining | `tests/integration/scheduling.test.ts` (4 tests), `packages/domain/test/graph.test.ts`, policy-engine overlap tests, Postgres test |
+| M5 (part 1) Signal Box dashboard: line board, live register (SSE), task drawer (timeline, diff, executions, review, actions), Interlocking approvals with a hold-to-approve lever, new-task form, budget gauge; served by the API at /ui; `GET /tasks/:id/diff`                 | `apps/web/test` (logic + lever), API tests for diff and /ui serving; checked in Chrome against a seeded demo project               |
 | NestJS API (REST, SSE `/events`, OpenAPI 3.1 `/openapi.json`, error mapping, optional token)                                                                                                                                                                                    | `apps/api/test/api.test.ts`                                                                                                        |
 | `factory` CLI (doctor, providers, project, task, approvals, logs; `--json`; exit codes)                                                                                                                                                                                         | manual end-to-end run below                                                                                                        |
 | CI workflow (Postgres service, lint, typecheck, format, tests, gitleaks)                                                                                                                                                                                                        | `.github/workflows/ci.yml` (not yet run on GitHub: no remote)                                                                      |
 
 ## Test evidence (2026-12-07)
 
-- `npm test`: **128 passed**, 2 skipped (live). 20 files. Includes the PostgreSQL suite (requires `docker compose up -d db`).
+- `npm test`: **135 passed**, 2 skipped (live). 23 files. Includes the PostgreSQL suite (requires `docker compose up -d db`).
 - gitleaks v8.28.0 working-tree scan: no leaks.
 - Merge end-to-end (API + Postgres + worker + CLI, mock provider, scratch repo): `task run --wait` → APPROVAL_PENDING; `approvals approve --merge` → merge_task job → `fast-forward:checkout-fast-forward` → COMPLETED; the scratch repo's `main` held the factory commit with a clean checkout; `task merge` on the COMPLETED task was refused with exit 6.
 - Pull-request end-to-end (API + worker + CLI, mock provider, fake `gh`, bare remote): `project create --integration pull-request`; `approvals approve --merge` pushed the approved commit to the remote and opened draft PR #1 with an evidence body; local `main` unchanged; after the PR was marked merged on the fake host, the background sync moved the task to COMPLETED. `factory doctor` reports the real `gh` as authenticated (optional check).

@@ -8,5 +8,5 @@
     "tests/**/*.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["node_modules", "tests/fixtures/**", "var/**"]
+  "exclude": ["node_modules", "tests/fixtures/**", "var/**", "apps/web/**"]
 }

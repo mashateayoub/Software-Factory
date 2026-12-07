@@ -1,8 +1,15 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // The dashboard (apps/web) uses the automatic JSX runtime.
+  esbuild: { jsx: 'automatic' },
   test: {
-    include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'tests/**/*.test.ts'],
+    include: [
+      'packages/*/test/**/*.test.ts',
+      'apps/*/test/**/*.test.ts',
+      'apps/*/test/**/*.test.tsx',
+      'tests/**/*.test.ts',
+    ],
     exclude: ['**/node_modules/**', 'tests/fixtures/**', 'var/**'],
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -249,6 +249,43 @@ export class FactoryService {
     return this.store.listTasks(filter);
   }
 
+  /**
+   * The task's change: its branch against the baseline it was built on. Read from git, so it stays
+   * available after the worktree is removed (the branch is kept).
+   */
+  async taskDiff(id: string) {
+    const task = await this.getTask(id);
+    const project = await this.getProject(task.projectId);
+    if (!task.branch || !task.baselineSha)
+      return { branch: task.branch, baseSha: task.baselineSha, headSha: null, patch: '', files: [] };
+    const repo = project.repositoryPath;
+    const head = (
+      await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${task.branch}`], {
+        allowFailure: true,
+      })
+    ).stdout.trim();
+    if (!head) return { branch: task.branch, baseSha: task.baselineSha, headSha: null, patch: '', files: [] };
+    const range = `${task.baselineSha}..${head}`;
+    const [patch, numstat] = await Promise.all([
+      git(repo, ['diff', '--no-color', '--no-renames', range]),
+      git(repo, ['diff', '--numstat', '--no-renames', range]),
+    ]);
+    const files = numstat.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [added, removed, ...path] = l.split('\t');
+        return { path: path.join('\t'), added: Number(added) || 0, removed: Number(removed) || 0 };
+      });
+    return {
+      branch: task.branch,
+      baseSha: task.baselineSha,
+      headSha: head,
+      patch: patch.stdout.slice(0, 2_000_000),
+      files,
+    };
+  }
+
   async taskDetail(id: string) {
     const task = await this.getTask(id);
     const [executions, gates, reviews, approvals, audit] = await Promise.all([
