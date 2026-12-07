@@ -4,7 +4,7 @@
 2. **Single-task runs.** Dependents are released to READY when a prerequisite completes, but they are not run automatically, and there is no DAG cycle detection yet (M4).
 3. **Review findings are not independently verified** by deterministic reproduction before being returned to the implementer (planned in M3/M7).
 4. **Gate E (security scans) and gate C defaults** are not configured automatically; projects declare gate commands explicitly.
-5. **Claude Code cost:** user-level settings and plugins load into factory runs (`--setting-sources user`), inflating cached context. See RISKS R5.
+5. **Provider cost depends on the CLI's own base prompt.** After ADR 0008 a tiny Claude execution costs about $0.07–0.11 and a Codex execution about 50–80k tokens; most of what remains is the providers' built-in system prompts and repository context.
 6. **Codex usage is tokens only** (no USD); cost-based budgets apply to Claude only. Codex usage is `source: reported` tokens.
 7. **No cleanup policy** for `var/workspaces` and `var/artifacts`; worktrees are kept for inspection.
 8. **Approval expiry** is checked when someone decides, not by a background sweeper.

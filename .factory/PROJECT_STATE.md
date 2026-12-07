@@ -41,10 +41,18 @@ Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled
 - Planning end-to-end (API + CLI, mock provider): `task create --planning single` → executions `plan`, `implement`, `review` all succeeded → APPROVAL_PENDING; audit shows `ASSIGNED → EXECUTING: planning (single)` and `plan.completed`.
 - Manual CLI end-to-end (API + Postgres + worker): `factory doctor` all green (node 20.20.2, git 2.43.0, docker 29.10.1, db ok, codex 0.174.0 chatgpt auth, claude 2.1.337 claude.ai auth). The mock task went READY → … → APPROVAL_PENDING via a durable job, was approved, and an illegal re-run was refused with exit 6.
 - **Live provider smoke tests** (`npm run test:live`, opt-in), tiny repo "add multiply + tests":
+
   | Implementer → Reviewer              | Result                                                            | Implement usage                                      | Review usage                       |
   | ----------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------- |
   | Codex 0.174.0 → Claude Code 2.1.337 | APPROVAL_PENDING, gate D PASSED, review approved, 0 repair cycles | 175,082 in (139,264 cached) / 451 out tokens, 22.8 s | $0.2936, 10.9 s (claude-opus-5-5)  |
   | Claude Code → Codex                 | APPROVAL_PENDING, gate D PASSED, review approved, 0 repair cycles | $0.4302, 16.6 s                                      | 70,599 in / 262 out tokens, 13.9 s |
+
+  After ADR 0008 (minimal provider context), same suite, Codex 0.174.0 and Claude Code 2.1.339, same outcomes:
+
+  | Implementer → Reviewer | Implement usage                                    | Review usage                       |
+  | ---------------------- | -------------------------------------------------- | ---------------------------------- |
+  | Codex → Claude Code    | 76,926 in (60,672 cached) / 473 out tokens, 18.2 s | $0.0681, 9.7 s                     |
+  | Claude Code → Codex    | $0.0765, 11.8 s                                    | 46,859 in / 296 out tokens, 12.5 s |
 
 ## Not delivered (planned)
 

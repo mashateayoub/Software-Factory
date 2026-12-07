@@ -62,13 +62,32 @@ describe('ClaudeCodeProvider (fake binary)', () => {
         '--permission-mode',
         'dontAsk',
         '--setting-sources',
-        'user',
+        '',
         '--strict-mcp-config',
         '--max-budget-usd',
         '0.5',
       ]),
     );
     expect(argv.join(' ')).not.toMatch(/bypassPermissions|dangerously/);
+  });
+
+  it('sends only the allowed tool definitions when the CLI supports --tools, and never loads settings files', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const argvOf = async (env: Record<string, string>) => {
+      const argvOut = join(ws, '..', `argv-${Date.now()}-${Math.random()}.json`);
+      await runToCompletion(
+        provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut, ...env }),
+        makeRequest({ workspacePath: ws }),
+      );
+      return JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    };
+    const current = await argvOf({});
+    expect(current[current.indexOf('--setting-sources') + 1]).toBe('');
+    // Implement defaults: Read, Glob, Grep, Bash(...) patterns, Edit, Write → base tool names only.
+    expect(current[current.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Bash,Edit,Write');
+    const old = await argvOf({ FAKE_OLD_HELP: '1' });
+    expect(old).not.toContain('--tools');
+    expect(old[old.indexOf('--setting-sources') + 1]).toBe('');
   });
 
   it('implement: tracks file changes relative to the workspace and parses JSON from result text', async () => {

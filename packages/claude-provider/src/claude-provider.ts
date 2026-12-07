@@ -63,6 +63,8 @@ export class ClaudeCodeProvider implements AgentProvider {
   private readonly binary: string;
   private readonly cancellations = new CancellationRegistry();
   private capabilities?: ProviderCapabilities;
+  /** Whether the installed CLI supports `--tools` (restricts which tool definitions are sent). */
+  private supportsToolsFlag = false;
 
   constructor(private readonly opts: ClaudeCodeProviderOptions = {}) {
     this.binary = opts.binary ?? 'claude';
@@ -80,6 +82,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       ? (await runProcess([this.binary, '--help'], { env: this.env(), timeoutMs: 15_000 })).stdout
       : '';
     const has = (flag: string) => help.includes(flag);
+    this.supportsToolsFlag = /^\s*--tools\b/m.test(help);
     this.capabilities = {
       provider: 'claude-code',
       installed,
@@ -132,8 +135,14 @@ export class ClaudeCodeProvider implements AgentProvider {
     this.cancellations.cancel(executionId);
   }
 
-  /** Build argv. Read-only modes can never receive write tools, whatever the request says. */
-  buildArgv(req: AgentExecutionRequest): string[] {
+  /**
+   * Build argv. Read-only modes can never receive write tools, whatever the request says.
+   *
+   * Context is kept minimal (measured, see docs/adr/0008): no settings files are loaded, so the
+   * user's plugins, hooks and skills never enter factory executions, and with `--tools` only the
+   * definitions of the allowed built-in tools are sent. OAuth login is unaffected.
+   */
+  buildArgv(req: AgentExecutionRequest, opts: { restrictToolDefinitions?: boolean } = {}): string[] {
     const readOnly = req.mode !== 'implement' || req.policy.sandbox === 'read-only';
     const requested = req.allowedTools.length
       ? req.allowedTools
@@ -153,7 +162,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       '--permission-mode',
       'dontAsk',
       '--setting-sources',
-      'user',
+      '',
       '--strict-mcp-config',
       '--no-session-persistence',
       '--allowedTools',
@@ -161,6 +170,8 @@ export class ClaudeCodeProvider implements AgentProvider {
       '--disallowedTools',
       denied.join(','),
     ];
+    if (opts.restrictToolDefinitions ?? this.supportsToolsFlag)
+      argv.push('--tools', [...new Set(allowed.map((t) => t.split('(')[0]!))].join(','));
     if (req.model) argv.push('--model', req.model);
     if (req.maxBudgetUsd) argv.push('--max-budget-usd', String(req.maxBudgetUsd));
     if (req.maxIterations) argv.push('--max-turns', String(req.maxIterations));

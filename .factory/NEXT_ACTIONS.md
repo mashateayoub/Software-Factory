@@ -1,7 +1,7 @@
 # Next actions (highest value first)
 
 1. **Unblock CI on GitHub (user action).** Actions runs on this account's private repositories end in `startup_failure` with zero jobs; check Settings → Billing and plans (payment method, spending limit). Then re-run CI on PR #1.
-2. **Reduce Claude run cost (R5).** Try `--settings <factory-settings.json>` with hooks and plugins disabled while keeping OAuth. Measure with `npm run test:live` and compare cost.
+2. ~~Reduce provider run cost (R5).~~ Done (ADR 0008).
 3. **Findings verification.** Before a repair, ask a QA execution or a deterministic command to reproduce high/critical findings; record verified/unverified on `ReviewFinding`.
 4. **M4 scheduling.** DAG cycle detection on task creation (dependents are already released when a prerequisite completes via merge), optional auto-run of released tasks, parallel execution with explicit file ownership, budget enforcement per project.
 5. **Gate E.** Add gitleaks, `npm audit`/OSV-Scanner and Semgrep as allowlisted gate commands with severity thresholds.

@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   UNKNOWN_USAGE,
@@ -30,6 +30,51 @@ export interface CodexProviderOptions {
   binary?: string;
   /** Extra env vars to pass through (tests). Credentials are never injected by the factory. */
   extraEnv?: Record<string, string>;
+  /**
+   * Run with a minimal, explicit context (default true when the CLI supports it): ignore
+   * `$CODEX_HOME/config.toml` (MCP servers, plugins, hooks), drop skill instructions and disable
+   * features a coding run does not need. Measured in docs/adr/0008.
+   */
+  isolateUserConfig?: boolean;
+  /** Where to read the user's default model from (default: $CODEX_HOME or ~/.codex). */
+  codexHome?: string;
+}
+
+/** Features a factory coding run never needs; each adds tools or instructions to the context. */
+export const CODEX_DISABLED_FEATURES = [
+  'apps',
+  'browser_use',
+  'browser_use_external',
+  'computer_use',
+  'image_generation',
+  'memories',
+  'multi_agent',
+  'plugins',
+  'remote_plugin',
+  'goals',
+  'hooks',
+  'tool_suggest',
+  'sleep_tool',
+] as const;
+
+const SAFE_VALUE = /^[A-Za-z0-9._-]{1,80}$/;
+
+/**
+ * The user's chosen default model and reasoning effort: only these two top-level keys are read
+ * from config.toml, so ignoring the rest of the file does not silently change the model.
+ */
+export async function readCodexModelDefaults(
+  codexHome: string,
+): Promise<{ model?: string; reasoningEffort?: string }> {
+  const text = await readFile(join(codexHome, 'config.toml'), 'utf8').catch(() => '');
+  const top = text.split(/^\s*\[/m)[0] ?? '';
+  const key = (k: string) => {
+    const m = new RegExp(`^\\s*${k}\\s*=\\s*"([^"]*)"\\s*$`, 'm').exec(top)?.[1];
+    return m && SAFE_VALUE.test(m) ? m : undefined;
+  };
+  const model = key('model');
+  const reasoningEffort = key('model_reasoning_effort');
+  return { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
 /** Env var names Codex may legitimately need when the user authenticates with an API key. */
@@ -40,6 +85,8 @@ export class CodexProvider implements AgentProvider {
   private readonly binary: string;
   private readonly cancellations = new CancellationRegistry();
   private capabilities?: ProviderCapabilities;
+  /** Context-minimisation flags supported by the installed CLI (resolved with capabilities). */
+  private isolation: { args: string[]; model?: string; reasoningEffort?: string } = { args: [] };
 
   constructor(private readonly opts: CodexProviderOptions = {}) {
     this.binary = opts.binary ?? 'codex';
@@ -57,6 +104,24 @@ export class CodexProvider implements AgentProvider {
       ? (await runProcess([this.binary, 'exec', '--help'], { env: this.env(), timeoutMs: 15_000 })).stdout
       : '';
     const has = (flag: string) => help.includes(flag);
+    if (installed && (this.opts.isolateUserConfig ?? true) && has('--ignore-user-config')) {
+      const listed = (
+        await runProcess([this.binary, 'features', 'list'], { env: this.env(), timeoutMs: 15_000 })
+      ).stdout;
+      const known = new Set(listed.split('\n').map((l) => l.trim().split(/\s+/)[0]));
+      const defaults = await readCodexModelDefaults(
+        this.opts.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+      );
+      this.isolation = {
+        args: [
+          '--ignore-user-config',
+          '-c',
+          'skills.include_instructions=false',
+          ...CODEX_DISABLED_FEATURES.filter((f) => known.has(f)).flatMap((f) => ['--disable', f]),
+        ],
+        ...defaults,
+      };
+    }
     this.capabilities = {
       provider: 'codex',
       installed,
@@ -128,7 +193,11 @@ export class CodexProvider implements AgentProvider {
       ];
       if (sandbox === 'workspace-write')
         argv.push('-c', `sandbox_workspace_write.network_access=${req.policy.networkAccess}`);
-      if (req.model) argv.push('--model', req.model);
+      argv.push(...this.isolation.args);
+      const model = req.model ?? this.isolation.model;
+      if (model) argv.push('--model', model);
+      if (this.isolation.reasoningEffort)
+        argv.push('-c', `model_reasoning_effort="${this.isolation.reasoningEffort}"`);
       const lastMessageFile = join(scratch, 'last-message.txt');
       argv.push('--output-last-message', lastMessageFile);
       if (req.outputSchema) {

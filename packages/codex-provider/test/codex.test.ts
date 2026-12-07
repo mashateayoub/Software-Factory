@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
@@ -8,7 +8,10 @@ import { CodexProvider, newCodexState, parseCodexLine } from '../src/index.js';
 import { fixture, makeRequest } from '../../../tests/support/request.js';
 
 const bin = fixture('bin/fake-codex.mjs');
-const provider = (env: Record<string, string> = {}) => new CodexProvider({ binary: bin, extraEnv: env });
+// An empty CODEX_HOME so tests never read the developer's real ~/.codex/config.toml.
+const emptyCodexHome = mkdtempSync(join(tmpdir(), 'codex-home-'));
+const provider = (env: Record<string, string> = {}, codexHome = emptyCodexHome) =>
+  new CodexProvider({ binary: bin, extraEnv: env, codexHome });
 
 describe('parseCodexLine', () => {
   it('maps a recorded implement run to normalized events', () => {
@@ -82,6 +85,42 @@ describe('CodexProvider (fake binary)', () => {
     expect(argv.at(-1)).toBe('-');
     expect(argv.join(' ')).not.toMatch(/dangerously|danger-full-access/);
     expect(readFileSync(stdinOut, 'utf8')).toContain('Add multiply(a,b)');
+  });
+
+  it('runs with a minimal context: no user config, no skill instructions, only known features disabled, same model', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'codex-home-'));
+    writeFileSync(
+      join(home, 'config.toml'),
+      'model = "gpt-test-1"\nmodel_reasoning_effort = "medium"\n\n[mcp_servers.secret]\ncommand = "x"\nenv = { TOKEN = "do-not-leak" }\nmodel = "not-top-level"\n',
+    );
+    const dir = mkdtempSync(join(tmpdir(), 'codex-test-'));
+    const argvOf = async (env: Record<string, string>) => {
+      const argvOut = join(dir, `argv-${Math.random()}.json`);
+      await runToCompletion(
+        provider({ FAKE_ARGV_OUT: argvOut, ...env }, home),
+        makeRequest({ workspacePath: dir }),
+      );
+      return JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    };
+    const argv = await argvOf({});
+    expect(argv).toEqual(
+      expect.arrayContaining([
+        '--ignore-user-config',
+        '-c',
+        'skills.include_instructions=false',
+        '--model',
+        'gpt-test-1',
+      ]),
+    );
+    expect(argv).toContain('model_reasoning_effort="medium"');
+    // Only features this CLI version lists are disabled (shell_tool is never disabled).
+    const disabled = argv.flatMap((a, i) => (a === '--disable' ? [argv[i + 1]] : []));
+    expect(disabled).toEqual(['apps', 'plugins', 'hooks']);
+    expect(argv.join(' ')).not.toMatch(/do-not-leak|not-top-level/);
+
+    const old = await argvOf({ FAKE_OLD_HELP: '1' });
+    expect(old).not.toContain('--ignore-user-config');
+    expect(old).not.toContain('--model');
   });
 
   it('forces read-only sandbox for reviews', async () => {

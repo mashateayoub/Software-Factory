@@ -5,7 +5,8 @@ const args = process.argv.slice(2);
 if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify(args));
 if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0); }
 if (args[0] === 'login' && args[1] === 'status') { console.log(process.env.FAKE_AUTH === 'none' ? 'Not logged in' : 'Logged in using ChatGPT'); process.exit(process.env.FAKE_AUTH === 'none' ? 1 : 0); }
-if (args[0] === 'exec' && args.includes('--help')) { console.log('Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume\n  --json\n  --output-schema <FILE>\n  -s, --sandbox <SANDBOX_MODE>'); process.exit(0); }
+if (args[0] === 'exec' && args.includes('--help')) { console.log('Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume\n  --json\n  --output-schema <FILE>\n  -s, --sandbox <SANDBOX_MODE>' + (process.env.FAKE_OLD_HELP ? '' : '\n      --ignore-user-config')); process.exit(0); }
+if (args[0] === 'features' && args[1] === 'list') { console.log('apps          stable  true\nhooks         stable  true\nplugins       stable  true\nshell_tool    stable  true'); process.exit(0); }
 if (args[0] === 'exec') {
   const stdin = readFileSync(0, 'utf8');
   if (process.env.FAKE_STDIN_OUT) writeFileSync(process.env.FAKE_STDIN_OUT, stdin);
