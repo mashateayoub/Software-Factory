@@ -5,12 +5,17 @@ import { tokens, usd } from './format';
 import type { Approval, FactoryEvent, Project, Task } from './model';
 import { useEventStream } from './stream';
 import { Interlocking } from './ui/Interlocking';
+import { ImportGraph } from './ui/ImportGraph';
 import { LineBoard } from './ui/LineBoard';
+import { NetworkMap } from './ui/NetworkMap';
+import { ProjectSettings } from './ui/ProjectSettings';
 import { NewTask } from './ui/NewTask';
 import { SignalLog } from './ui/SignalLog';
 import { TaskDrawer } from './ui/TaskDrawer';
 
 const PROJECT_KEY = 'factory.project';
+const VIEW_KEY = 'factory.view';
+type View = 'line' | 'network';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 export function App() {
@@ -19,6 +24,11 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(localStorage.getItem(PROJECT_KEY));
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
+  const [view, setView] = useState<View>(localStorage.getItem(VIEW_KEY) === 'network' ? 'network' : 'line');
+  const chooseView = (v: View) => {
+    localStorage.setItem(VIEW_KEY, v);
+    setView(v);
+  };
 
   // Default to the most recently created project; remember the choice.
   const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
@@ -101,12 +111,27 @@ export function App() {
             {project.scheduling.autoRun ? ' · auto-run' : ''}
           </p>
         )}
+        <div className="switch" role="group" aria-label="View">
+          {(['line', 'network'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              className="switch__opt"
+              onClick={() => chooseView(v)}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
         <Gauge data={usage.data} />
         <p className={`feed-lamp feed-lamp--${stream}`} title={`event stream ${stream}`}>
           <span className="lamp" aria-hidden="true" />{' '}
           {stream === 'live' ? 'live' : stream === 'connecting' ? 'linking' : 'no signal'}
         </p>
         {pid && <NewTask projectId={pid} onCreated={(t) => openTask(t.id)} />}
+        {pid && <ImportGraph projectId={pid} />}
+        {project && <ProjectSettings project={project} />}
         <Operator />
       </header>
 
@@ -115,8 +140,10 @@ export function App() {
           <p className="muted pad">Connecting to the factory…</p>
         ) : !project ? (
           <Empty />
-        ) : (
+        ) : view === 'line' ? (
           <LineBoard tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+        ) : (
+          <NetworkMap tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
         )}
         <Interlocking approvals={pending} tasks={byId} onOpenTask={openTask} />
         <SignalLog events={events} tasks={byId} onOpenTask={openTask} />
@@ -151,7 +178,7 @@ function Gauge(props: {
       </p>
     );
   return (
-    <div className="gauge" aria-label="Budget">
+    <div className="gauge" role="group" aria-label="Budget usage">
       {parts.map((p) => (
         <p
           key={p.label}

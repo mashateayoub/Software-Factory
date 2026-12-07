@@ -8,5 +8,7 @@ COPY package.json package-lock.json ./
 COPY packages/ packages/
 COPY apps/ apps/
 RUN npm ci --ignore-scripts --no-audit --no-fund
+# Browser for the dashboard end-to-end tests (Playwright's Chromium + system libraries).
+RUN npx playwright install --with-deps chromium
 COPY . .
 RUN npx prisma generate

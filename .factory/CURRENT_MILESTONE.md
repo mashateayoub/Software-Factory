@@ -1,19 +1,13 @@
 # Current milestone
 
-**Completed:** M0–M4 (foundation, dual-provider execution, isolated execution with independent review, the autonomous loop with merge, pull requests and planning, and multi-task scheduling).
+**Completed:** M0–M5: foundation, dual-provider execution, isolated execution with independent review, the autonomous loop (merge, pull requests, planning), multi-task scheduling, and the Signal Box dashboard (ADR 0010).
 
-**In progress: M5, the web dashboard (ADR 0010, "Signal Box").**
+M5 deliverables:
 
-Delivered:
+1. Line board with stations, tokens, a siding and live lamps; live register over SSE.
+2. Task drawer: timeline, diff viewer, executions with usage, gates and review findings; run, cancel, retry, merge.
+3. Interlocking: approvals with evidence, a press-and-hold lever (pointer and keyboard), rejection with a reason, approve-and-merge.
+4. Network map of task dependencies; project settings (auto-run, budgets); task-graph import; new-task form.
+5. Browser end-to-end tests (Playwright) for the main flows, in CI.
 
-1. Line board: workflow stations, task tokens, siding for stopped work, live lamps.
-2. Live register (SSE via fetch streaming, reconnecting) and live agent activity in the task drawer.
-3. Task drawer: timeline, diff viewer (`GET /tasks/:id/diff`), executions with usage, quality gates and review findings, and actions (run, cancel, retry, merge).
-4. Interlocking: pending approvals with evidence, hold-to-approve lever (pointer and keyboard), reject with a reason, approve-and-merge.
-5. New-task form, budget gauge, operator name in the audit trail, token gate.
-
-Remaining for M5:
-
-- Dependency graph view of a project's tasks (task graphs from M4).
-- Project settings in the UI (auto-run, budget), task-graph import.
-- Browser end-to-end tests (Playwright) for the main flows, including a real hold-to-approve.
+**Next milestone:** M6, knowledge and context: project memory, skills, and a context engine that assembles what each execution needs. See NEXT_ACTIONS.md.

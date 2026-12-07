@@ -42,6 +42,8 @@ echo "== migrate, lint, typecheck, format, dashboard build"
 run 'npx prisma migrate deploy && npm run -s lint && npm run -s typecheck && npm run -s format:check && npm run -s web:build'
 echo "== tests (unit, integration, PostgreSQL)"
 run 'npm test'
+echo "== dashboard end-to-end (Playwright, Chromium)"
+run 'npm run -s test:e2e'
 echo "== dependency audit (production, report only)"
 run 'npm audit --omit=dev || true'
 echo "== secret scan"

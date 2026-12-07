@@ -1,0 +1,57 @@
+// End-to-end test server: the real API + dashboard + job worker, with an in-memory store,
+// deterministic mock providers (registered as codex / claude-code) and a real git repository.
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DEMO_MOCK_SCRIPT, MockAgentProvider } from '@factory/mock-provider';
+import { InMemoryFactoryStore } from '@factory/orchestration';
+import { git } from '@factory/workspace-manager';
+import { createApp } from '../../apps/api/src/app.js';
+import { createContainer } from '../../apps/api/src/container.js';
+
+const port = Number(process.env.E2E_PORT ?? 3199);
+const tmp = mkdtempSync(join(tmpdir(), 'factory-e2e-'));
+const repo = join(tmp, 'repo');
+mkdirSync(join(repo, 'src'), { recursive: true });
+writeFileSync(join(repo, 'src/math.js'), 'export const add = (a, b) => a + b;\n');
+await git(repo, ['init', '-q', '-b', 'main']);
+await git(repo, ['add', '.']);
+await git(repo, [
+  '-c',
+  'user.name=e2e',
+  '-c',
+  'user.email=e2e@example.com',
+  '-c',
+  'commit.gpgsign=false',
+  'commit',
+  '-qm',
+  'init',
+]);
+
+const container = createContainer(
+  {
+    FACTORY_WORKSPACE_ROOT: join(tmp, 'ws'),
+    FACTORY_ARTIFACT_ROOT: join(tmp, 'art'),
+    FACTORY_EXECUTION_TIMEOUT_MS: '30000',
+  } as NodeJS.ProcessEnv,
+  {
+    store: new InMemoryFactoryStore(),
+    providers: [
+      new MockAgentProvider(DEMO_MOCK_SCRIPT, { id: 'codex' }),
+      new MockAgentProvider(DEMO_MOCK_SCRIPT, { id: 'claude-code' }),
+    ],
+  },
+);
+await container.service.createProject({ name: 'E2E line', repositoryPath: repo }, 'e2e');
+const app = await createApp(container, { logger: false, dashboardDir: resolve('apps/web/dist') });
+await app.listen(port, '127.0.0.1');
+container.worker.start();
+console.log(`e2e server on http://127.0.0.1:${port}/ui/ (repo ${repo})`);
+
+const stop = async () => {
+  await container.close();
+  await app.close();
+  process.exit(0);
+};
+process.on('SIGINT', () => void stop());
+process.on('SIGTERM', () => void stop());

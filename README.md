@@ -41,9 +41,10 @@ npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
 ```bash
 npm run web:build && npm run api   # then open http://127.0.0.1:3100/ui/
 npm run web:dev                    # development: Vite on :5173, proxying the API
+npm run test:e2e                   # Playwright end-to-end tests (uses the installed Chrome)
 ```
 
-The **Signal Box** dashboard draws the workflow as a railway line. Stations are states, tasks are tokens, and stopped work sits on a siding. It shows live agent activity, each task's timeline, executions, review findings and diff, and an **Interlocking** panel where merges are approved by pressing and holding a lever.
+The **Signal Box** dashboard draws the workflow as a railway line. Stations are states, tasks are tokens, and stopped work sits on a siding. It shows live agent activity, each task's timeline, executions, review findings and diff, an **Interlocking** panel where merges are approved by pressing and holding a lever, a **network map** of task dependencies, project settings (auto-run, budgets) and task-graph import.
 
 ### Drive a task with the CLI
 

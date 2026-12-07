@@ -24,12 +24,14 @@
     "api": "tsx apps/api/src/main.ts",
     "factory": "tsx apps/cli/src/main.ts",
     "web:dev": "npm run dev -w @factory/web",
-    "web:build": "npm run build -w @factory/web"
+    "web:build": "npm run build -w @factory/web",
+    "test:e2e": "npm run -s web:build && playwright test"
   },
   "prisma": {
     "schema": "prisma/schema.prisma"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^20.19.43",
     "eslint": "^9.39.5",
     "prettier": "^3.10.2",
