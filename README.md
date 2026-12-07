@@ -9,6 +9,7 @@ An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claud
 ```
 project → task (risk-classified, Gate A) → provider routing (explainable)
   → isolated git worktree (factory/<kind>/TASK-nnn)
+  → (scheduling: dependency graphs, file ownership, auto-run, project budgets)
   → optional read-only planning (auto: two independent planners for high/critical risk)
   → implementation (Codex | Claude Code | mock) → file-scope policy check → factory commit
   → deterministic gates (C: lint/build, D: tests — allowlisted argv commands)
@@ -30,7 +31,7 @@ cp .env.example .env
 npm ci
 docker compose up -d db
 npx prisma migrate deploy
-npm test                      # unit + integration (mock providers) + PostgreSQL tests
+npm test                      # unit + integration (mock providers) + PostgreSQL tests (isolated `test` schema)
 npm run api                   # API + durable job worker on http://127.0.0.1:3100
 npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
 ```
@@ -49,7 +50,14 @@ $F task inspect $T          # executions, gates, reviews, approvals
 $F approvals list
 $F approvals approve <approval-id> --note "LGTM" --merge   # --merge also enqueues the merge
 $F task merge $T --wait    # or merge an APPROVED task explicitly
+
+# Several tasks with dependencies at once (cycles are rejected), auto-run and a budget
+$F task graph plan.json --project $P      # {"tasks":[{"ref":"api",...,"dependsOn":["db"]}, ...]}
+$F project update $P --auto-run --budget-usd 5 --budget-tokens 2000000
+$F project usage $P
 ```
+
+Tasks own their file scope from assignment until merge. A task whose `allowedPaths` overlap an owner's waits (it is re-queued without using an attempt), so tasks with disjoint scopes run in parallel safely.
 
 The merge updates the project's default branch. If that branch is checked out in your repository it is fast-forwarded in place, and only when the checkout has no uncommitted changes (otherwise the merge is refused and the task stays APPROVED). After `MERGE_CONFLICT`, `factory task retry` archives the conflicting branch as `factory/archive/<key>-run<n>` and re-implements from the current target.
 

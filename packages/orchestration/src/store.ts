@@ -1,6 +1,8 @@
 import type {
   AgentExecutionResult,
+  Budget,
   Integration,
+  Scheduling,
   PlanningMode,
   AgentRole,
   ExecutionMode,
@@ -23,6 +25,8 @@ export interface ProjectRecord {
   defaultBranch: string;
   gates: GateCommand[];
   integration: Integration;
+  scheduling: Scheduling;
+  budget: Budget;
   createdAt: string;
 }
 
@@ -173,6 +177,12 @@ export interface FactoryStore {
   createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
   listProjects(): Promise<ProjectRecord[]>;
+  updateProject(
+    id: string,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget'>>,
+  ): Promise<ProjectRecord>;
+  /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
+  projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;
 
   createTask(t: NewTask, initialAudit: FactoryEvent): Promise<TaskRecord>;
   getTask(id: string): Promise<TaskRecord | null>;
@@ -234,5 +244,7 @@ export interface FactoryStore {
   heartbeatJob(id: string, owner: string, leaseMs: number): Promise<boolean>;
   completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled'): Promise<void>;
   failJob(id: string, owner: string, error: string, retryInMs: number | null): Promise<JobRecord>;
+  /** Put a claimed job back in the queue after `delayMs` without counting the attempt (deferral). */
+  releaseJob(id: string, owner: string, delayMs: number, note: string): Promise<JobRecord>;
   getJob(id: string): Promise<JobRecord | null>;
 }

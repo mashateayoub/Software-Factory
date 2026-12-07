@@ -4,16 +4,19 @@ import { isAbsolute, resolve } from 'node:path';
 import {
   FactoryError,
   ProjectCreateSchema,
+  ProjectUpdateSchema,
   TaskCreateSchema,
+  TaskGraphCreateSchema,
   type ProviderCapabilities,
   type ProviderHealth,
   type TaskState,
 } from '@factory/contracts';
-import { classifyRisk, transition } from '@factory/domain';
+import { classifyRisk, topologicalOrder, transition } from '@factory/domain';
 import { git } from '@factory/workspace-manager';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import type { Orchestrator } from './run-task.js';
+import { enqueueTaskRun } from './scheduling.js';
 import type { ApprovalRecord, FactoryStore, ProjectRecord, TaskRecord } from './store.js';
 
 const slugify = (s: string) =>
@@ -84,6 +87,8 @@ export class FactoryService {
       defaultBranch: p.defaultBranch,
       gates: p.gates,
       integration: p.integration,
+      scheduling: p.scheduling,
+      budget: p.budget,
     });
     await this.publishAudit(
       makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
@@ -93,6 +98,69 @@ export class FactoryService {
       }),
     );
     return project;
+  }
+
+  /** Change scheduling or budget. Turning auto-run on starts the project's READY tasks. */
+  async updateProject(id: string, input: unknown, actor: string): Promise<ProjectRecord> {
+    const patch = ProjectUpdateSchema.parse(input);
+    const before = await this.getProject(id);
+    const project = await this.store.updateProject(id, patch);
+    await this.publishAudit(
+      makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, { ...patch }),
+    );
+    if (project.scheduling.autoRun && !before.scheduling.autoRun)
+      for (const t of await this.store.listTasks({ projectId: id, state: 'READY' }))
+        await enqueueTaskRun(this.store, this.bus, t, 'scheduler', 'auto-run enabled');
+    return project;
+  }
+
+  /** Reported provider usage of a project against its budget. */
+  async projectUsage(id: string) {
+    const project = await this.getProject(id);
+    return { budget: project.budget, usage: await this.store.projectUsage(id) };
+  }
+
+  /**
+   * Create several tasks with dependencies between them (refs local to the request, or ids of
+   * existing tasks). Everything is validated, including cycles, before any task is created.
+   */
+  async createTaskGraph(projectId: string, input: unknown, actor: string) {
+    const graph = TaskGraphCreateSchema.parse(input);
+    const project = await this.getProject(projectId);
+    const refs = new Set(graph.tasks.map((t) => t.ref));
+    const external = [...new Set(graph.tasks.flatMap((t) => t.dependsOn.filter((d) => !refs.has(d))))];
+    for (const id of external) {
+      const t = await this.store.getTask(id);
+      if (!t || t.projectId !== project.id)
+        throw new FactoryError(
+          'VALIDATION_FAILED',
+          `dependency ${id} is neither a ref in the graph nor a task of the project`,
+        );
+    }
+    const order = topologicalOrder(
+      graph.tasks.map((t) => ({ ref: t.ref, dependsOn: t.dependsOn.filter((d) => refs.has(d)) })),
+    );
+    for (const t of graph.tasks) TaskCreateSchema.parse({ ...t, projectId, dependsOn: [] }); // fail before creating
+    const byRef = new Map(graph.tasks.map((t) => [t.ref, t]));
+    const created = new Map<string, TaskRecord>();
+    for (const ref of order) {
+      const { ref: _ref, dependsOn, ...spec } = byRef.get(ref)!;
+      void _ref;
+      created.set(
+        ref,
+        await this.createTask(
+          { ...spec, projectId, dependsOn: dependsOn.map((d) => created.get(d)?.id ?? d) },
+          actor,
+        ),
+      );
+    }
+    await this.publishAudit(
+      makeEvent('task_graph.created', { projectId, correlationId: randomUUID() }, actor, {
+        tasks: order.map((ref) => ({ ref, key: created.get(ref)!.key, id: created.get(ref)!.id })),
+      }),
+    );
+    // Return the latest state: earlier tasks may already have been picked up by auto-run.
+    return Promise.all(order.map(async (ref) => ({ ref, task: await this.getTask(created.get(ref)!.id) })));
   }
 
   listProjects() {
@@ -163,7 +231,11 @@ export class FactoryService {
     await move('PLANNED', 'single-task plan with explicit dependencies', { dependsOn: t.dependsOn });
     const unmet = deps.filter((d) => d && d.state !== 'COMPLETED').map((d) => d!.key);
     if (unmet.length) await move('BLOCKED', `waiting for dependencies: ${unmet.join(', ')}`, { unmet });
-    else await move('READY', 'all dependencies satisfied');
+    else {
+      await move('READY', 'all dependencies satisfied');
+      if (project.scheduling.autoRun)
+        await enqueueTaskRun(this.store, this.bus, task, 'scheduler', 'auto-run');
+    }
     return task;
   }
 

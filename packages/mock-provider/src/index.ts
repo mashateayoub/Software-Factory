@@ -21,6 +21,8 @@ export interface MockStep {
   /** Simulated work duration (honours timeout and cancellation). */
   delayMs?: number;
   messages?: string[];
+  /** Simulated reported usage (default: zero tokens, $0). */
+  usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
 }
 
 /** Decide the behaviour of each call. `callIndex` counts calls per mode, starting at 0. */
@@ -149,7 +151,7 @@ export class MockAgentProvider implements AgentProvider {
       yield {
         ...base(),
         type: 'usage',
-        usage: { source: 'reported', inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        usage: { source: 'reported', inputTokens: 0, outputTokens: 0, costUsd: 0, ...step.usage },
       };
       yield {
         ...base(),
@@ -182,6 +184,7 @@ export class MockAgentProvider implements AgentProvider {
         inputTokens: 0,
         outputTokens: 0,
         costUsd: 0,
+        ...step.usage,
         durationMs: Date.now() - started,
       },
       ...(status === 'timed_out'

@@ -6,6 +6,7 @@ import {
   Headers,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Sse,
@@ -81,6 +82,21 @@ export class ProjectsController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.svc.getProject(id);
+  }
+  /** Change scheduling (auto-run) or budget. */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.updateProject(id, body, actorOf(h));
+  }
+  /** Reported provider usage against the project budget. */
+  @Get(':id/usage')
+  usage(@Param('id') id: string) {
+    return this.svc.projectUsage(id);
+  }
+  /** Create several tasks with dependencies at once (cycle-checked, all-or-nothing validation). */
+  @Post(':id/task-graph')
+  taskGraph(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.createTaskGraph(id, body, actorOf(h));
   }
 }
 

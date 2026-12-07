@@ -1,11 +1,12 @@
 # Current milestone
 
-**Completed:** M0 (Foundation), M1 (Dual-provider execution), M2 (isolated task execution with deterministic tests and independent cross-provider review) and M3 (the autonomous engineering loop), signed off with a live pull-request run on real GitHub.
+**Completed:** M0 (Foundation), M1 (Dual-provider execution), M2 (isolated execution, deterministic tests, independent cross-provider review), M3 (autonomous engineering loop: merge, pull requests, planning; verified on real GitHub) and M4 (multi-task scheduling).
 
-Milestone 3 deliverables:
+Milestone 4 deliverables (ADR 0009):
 
-1. Merge activity: APPROVED → MERGING → MERGED → COMPLETED, fast-forward or a revalidated merge commit, conflicts → MERGE_CONFLICT. **Done** (`tests/integration/merge.test.ts`).
-2. Pull-request integration via `gh` behind an approval. **Done** (`tests/integration/pull-request.test.ts`, fake `gh` and bare remote).
-3. Planning mode: optional read-only `plan` executions, dual independent planning for high-risk tasks. **Done** (`tests/integration/planning.test.ts`).
+1. Task graphs with deterministic ordering and cycle detection (`task graph`, `POST /projects/:id/task-graph`).
+2. File ownership from ASSIGNED to MERGING; overlapping tasks are deferred without spending attempts, disjoint tasks run in parallel.
+3. Opt-in auto-run, including dependents released by a merge.
+4. Project budgets in USD and tokens, enforced before each execution.
 
-**Next milestone:** M4, multi-task scheduling: DAG cycle detection, optional auto-run of released dependents, parallel execution with explicit file ownership, per-project budgets.
+**Next milestone:** M5, the web dashboard (task board, live execution view, diff viewer, approval centre) on the existing REST + SSE API. See NEXT_ACTIONS.md.

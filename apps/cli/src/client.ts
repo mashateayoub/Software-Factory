@@ -73,6 +73,9 @@ export class FactoryClient {
   post<T>(path: string, body: unknown = {}) {
     return this.request<T>('POST', path, body);
   }
+  patch<T>(path: string, body: unknown) {
+    return this.request<T>('PATCH', path, body);
+  }
 
   /** Follow the SSE stream, invoking `onEvent` for each event until `signal` aborts. */
   async follow(

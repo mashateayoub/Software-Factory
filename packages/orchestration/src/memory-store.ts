@@ -39,6 +39,23 @@ export class InMemoryFactoryStore implements FactoryStore {
   async getProject(id: string) {
     return clone(this.projects.get(id) ?? null);
   }
+  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget'>>) {
+    const p = this.projects.get(id);
+    if (!p) throw new FactoryError('NOT_FOUND', `project ${id}`);
+    Object.assign(p, clone(patch));
+    return clone(p);
+  }
+  async projectUsage(projectId: string) {
+    const execs = [...this.executions.values()].filter((e) => e.projectId === projectId);
+    return {
+      costUsd: execs.reduce((s, e) => s + (e.result?.usage.costUsd ?? 0), 0),
+      tokens: execs.reduce(
+        (s, e) => s + (e.result?.usage.inputTokens ?? 0) + (e.result?.usage.outputTokens ?? 0),
+        0,
+      ),
+      executions: execs.length,
+    };
+  }
   async listProjects() {
     return clone([...this.projects.values()]);
   }
@@ -259,6 +276,21 @@ export class InMemoryFactoryStore implements FactoryStore {
     const j = this.jobs.get(id);
     if (j && j.leaseOwner === owner)
       Object.assign(j, { status, leaseOwner: null, leaseExpiresAt: null, updatedAt: iso() });
+  }
+  async releaseJob(id: string, owner: string, delayMs: number, note: string) {
+    const j = this.jobs.get(id);
+    if (!j) throw new FactoryError('NOT_FOUND', `job ${id}`);
+    if (j.leaseOwner !== owner) return clone(j);
+    Object.assign(j, {
+      status: 'queued',
+      attempts: Math.max(0, j.attempts - 1),
+      lastError: note,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      runAfter: new Date(Date.now() + delayMs).toISOString(),
+      updatedAt: iso(),
+    });
+    return clone(j);
   }
   async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
     const j = this.jobs.get(id);

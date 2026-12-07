@@ -6,6 +6,7 @@ import {
   evaluateGateCommand,
   globToRegExp,
 } from '../src/index.js';
+import { globsMayOverlap, scopeOverlaps } from '../src/index.js';
 
 describe('provider argv policy', () => {
   it.each([
@@ -65,5 +66,20 @@ describe('autonomy', () => {
   it('level 3 may auto-merge only low risk', () => {
     expect(autonomyPermissions(3).mayMergeWithoutApproval('low')).toBe(true);
     expect(autonomyPermissions(3).mayMergeWithoutApproval('high')).toBe(false);
+  });
+});
+
+describe('scope overlap (file ownership)', () => {
+  it('detects overlapping and disjoint scopes', () => {
+    expect(globsMayOverlap('src/**', 'src/math.js')).toBe(true);
+    expect(globsMayOverlap('src/api/**', 'src/ui/**')).toBe(false);
+    expect(globsMayOverlap('src/a/*.js', 'src/b/**')).toBe(false);
+    expect(globsMayOverlap('docs/readme.md', 'docs/readme.md')).toBe(true);
+    expect(globsMayOverlap('docs', 'docs/guide.md')).toBe(true);
+    expect(globsMayOverlap('test/*.test.js', 'src/**')).toBe(false);
+    expect(globsMayOverlap('src/*.js', 'src/*.ts')).toBe(true); // conservative
+    expect(scopeOverlaps(['src/api/**', 'test/api/**'], ['src/ui/**', 'test/**'])).toEqual([
+      ['test/api/**', 'test/**'],
+    ]);
   });
 });

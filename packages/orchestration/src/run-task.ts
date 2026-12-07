@@ -26,6 +26,7 @@ import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/qual
 import type { PullRequestHost, Workspace, WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
+import { scopeConflicts } from './scheduling.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
 import type { FactoryStore, ProjectRecord, TaskRecord } from './store.js';
@@ -364,6 +365,24 @@ class TaskRun {
           reviewerProvider: out.reviewer as ProviderId,
         },
       );
+      // File ownership: checked after taking ASSIGNED so two racing tasks always see each other;
+      // both may back off (the worker retries with jitter), but two overlapping tasks never both run.
+      const conflicts = await scopeConflicts(this.deps.store, this.task);
+      if (conflicts.length) {
+        const owners = conflicts.map((c) => `${c.task.key} (${c.task.state})`).join(', ');
+        const evidence = {
+          conflicts: conflicts.map((c) => ({ key: c.task.key, state: c.task.state, overlaps: c.overlaps })),
+        };
+        await this.to('READY', `deferred: file scope overlaps ${owners}`, evidence);
+        throw new FactoryError(
+          'WORKSPACE_LOCKED',
+          `${this.task.key} deferred: file scope overlaps ${owners}`,
+          {
+            deferred: true,
+            ...evidence,
+          },
+        );
+      }
     }
   }
 
@@ -409,7 +428,11 @@ class TaskRun {
     provider: ProviderId,
     executionId: string,
     context: ContextItem[],
+    remainingBudgetUsd?: number,
   ): AgentExecutionRequest {
+    const caps = [this.deps.config.maxBudgetUsdPerExecution, remainingBudgetUsd].filter(
+      (v): v is number => typeof v === 'number',
+    );
     const readOnly = mode !== 'implement';
     const schema =
       mode === 'review'
@@ -441,9 +464,7 @@ class TaskRun {
         autonomyLevel: this.deps.config.autonomyLevel,
       },
       timeoutMs: this.deps.config.executionTimeoutMs,
-      ...(this.deps.config.maxBudgetUsdPerExecution
-        ? { maxBudgetUsd: this.deps.config.maxBudgetUsdPerExecution }
-        : {}),
+      ...(caps.length ? { maxBudgetUsd: Math.max(0.01, Math.min(...caps)) } : {}),
       outputSchema: toProviderJsonSchema(schema),
     };
   }
@@ -455,6 +476,7 @@ class TaskRun {
     cycle: number,
     context: ContextItem[],
   ): Promise<{ executionId: string; result: AgentExecutionResult }> {
+    const remainingBudgetUsd = await this.enforceBudget(mode);
     const executionId = randomUUID();
     const caps = await this.deps.providers.get(provider).getCapabilities();
     const dir = this.artifactDir(cycle);
@@ -485,7 +507,7 @@ class TaskRun {
         throw new FactoryError('EXECUTION_CANCELLED', 'cancelled before start');
       result = await runToCompletion(
         this.deps.providers.get(provider),
-        this.baseRequest(mode, provider, executionId, context),
+        this.baseRequest(mode, provider, executionId, context, remainingBudgetUsd),
         async (ev: AgentExecutionEvent) => {
           await appendFile(eventsArtifact, redactSecrets(JSON.stringify(ev)) + '\n');
           if (ev.type !== 'completed') await this.emit('agent.event', { event: ev }, executionId, false);
@@ -523,6 +545,31 @@ class TaskRun {
       executionId,
     );
     return { executionId, result };
+  }
+
+  /**
+   * Stop before starting an execution once the project's budget is spent. Returns the remaining USD
+   * (if a USD budget is set) so the execution's own cap never exceeds it.
+   */
+  private async enforceBudget(mode: ExecutionMode): Promise<number | undefined> {
+    const { usd, tokens } = this.project.budget;
+    if (usd === undefined && tokens === undefined) return undefined;
+    const used = await this.deps.store.projectUsage(this.project.id);
+    const reached =
+      usd !== undefined && used.costUsd >= usd
+        ? `$${used.costUsd.toFixed(4)} of $${usd}`
+        : tokens !== undefined && used.tokens >= tokens
+          ? `${used.tokens} of ${tokens} tokens`
+          : null;
+    if (reached) {
+      await this.emit('budget.exhausted', { budget: this.project.budget, used, blockedMode: mode });
+      await this.to('BUDGET_EXHAUSTED', `project budget reached (${reached}); raise it to continue`, {
+        budget: this.project.budget,
+        used,
+      });
+      throw new StopRun();
+    }
+    return usd === undefined ? undefined : usd - used.costUsd;
   }
 
   private async stopOnFailure(result: AgentExecutionResult, what: string, executionId: string) {

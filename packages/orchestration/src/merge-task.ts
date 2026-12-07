@@ -5,6 +5,7 @@ import { gatesPassed, renderGateEvidence, runGates } from '@factory/quality-gate
 import { redactSecrets } from '@factory/provider-sdk';
 import { git, pushBranch, type Integration, type PullRequestHost } from '@factory/workspace-manager';
 import { makeEvent } from './events.js';
+import { enqueueTaskRun } from './scheduling.js';
 import type { OrchestratorDeps } from './run-task.js';
 import type { ApprovalRecord, ProjectRecord, TaskRecord } from './store.js';
 
@@ -380,6 +381,17 @@ export class TaskMerge {
       const e = makeEvent('task.unblocked', ids, this.actor, { key: t.key, releasedBy: this.task.key });
       await this.deps.store.appendAudit(e);
       this.deps.bus.publish(e);
+      if (this.project.scheduling.autoRun) {
+        const ready = await this.deps.store.getTask(t.id);
+        if (ready)
+          await enqueueTaskRun(
+            this.deps.store,
+            this.deps.bus,
+            ready,
+            'scheduler',
+            `released by ${this.task.key}`,
+          );
+      }
     }
   }
 }

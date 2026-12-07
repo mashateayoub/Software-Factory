@@ -7,6 +7,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     pool: 'forks',
+    globalSetup: ['tests/support/global-setup.ts'],
     setupFiles: ['tests/support/env.ts'],
   },
 });

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const FACTORY_EVENT_TYPES = [
   'project.created',
+  'project.updated',
   'task.created',
   'task.transitioned',
   'task.assigned',
@@ -31,6 +32,9 @@ export const FACTORY_EVENT_TYPES = [
   'task.unblocked',
   'job.enqueued',
   'job.failed',
+  'job.deferred',
+  'task_graph.created',
+  'budget.exhausted',
   'workflow.completed',
 ] as const;
 export const FactoryEventTypeSchema = z.enum(FACTORY_EVENT_TYPES);

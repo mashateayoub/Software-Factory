@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Command, Option } from 'commander';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
 import { ApiError, EXIT, FactoryClient } from './client.js';
@@ -161,11 +162,56 @@ project.command('list').action(async () => {
     ),
   );
 });
+const num = (v: string) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
+  return n;
+};
+project
+  .command('update <id>')
+  .description('Change scheduling (auto-run) or budget')
+  .option('--auto-run', 'start READY tasks automatically')
+  .option('--no-auto-run', 'stop starting tasks automatically')
+  .option('--budget-usd <amount>', 'ceiling on reported provider cost (USD)', num)
+  .option('--budget-tokens <count>', 'ceiling on reported provider tokens', num)
+  .option('--clear-budget', 'remove the budget')
+  .action(
+    async (
+      id: string,
+      o: { autoRun?: boolean; budgetUsd?: number; budgetTokens?: number; clearBudget?: boolean },
+    ) => {
+      const budget =
+        o.clearBudget || o.budgetUsd !== undefined || o.budgetTokens !== undefined
+          ? {
+              ...(o.budgetUsd !== undefined ? { usd: o.budgetUsd } : {}),
+              ...(o.budgetTokens !== undefined ? { tokens: Math.round(o.budgetTokens) } : {}),
+            }
+          : undefined;
+      const p = await client().patch<Json>(`/projects/${id}`, {
+        ...(o.autoRun !== undefined ? { scheduling: { autoRun: o.autoRun } } : {}),
+        ...(budget ? { budget } : {}),
+      });
+      out(p, () =>
+        console.log(`${p.name}: autoRun=${p.scheduling.autoRun} budget=${JSON.stringify(p.budget)}`),
+      );
+    },
+  );
+project.command('usage <id>').action(async (id: string) => {
+  const u = await client().get<Json>(`/projects/${id}/usage`);
+  out(u, () =>
+    console.log(
+      `executions ${u.usage.executions}  cost $${u.usage.costUsd.toFixed(4)}${u.budget.usd ? ` of $${u.budget.usd}` : ''}  tokens ${u.usage.tokens}${u.budget.tokens ? ` of ${u.budget.tokens}` : ''}`,
+    ),
+  );
+});
 project.command('inspect <id>').action(async (id: string) => {
   const p = await client().get<Json>(`/projects/${id}`);
   const tasks = await client().get<Json[]>(`/tasks?projectId=${id}`);
   out({ project: p, tasks }, () => {
     console.log(`${p.name} (${p.id})\nrepo: ${p.repositoryPath} @ ${p.defaultBranch}`);
+    console.log(
+      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}`,
+    );
     table(tasks.map((t) => ({ key: t.key, id: t.id, state: t.state, risk: t.risk, title: t.title })));
   });
 });
@@ -320,6 +366,19 @@ task
       ),
     );
     if (o.wait && !SUCCESS_STATES.has(r.task.state)) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+task
+  .command('graph <file>')
+  .description(
+    'Create tasks with dependencies from a JSON file: {"tasks":[{"ref":"api",...,"dependsOn":["db"]}]}',
+  )
+  .requiredOption('--project <id>')
+  .action(async (file: string, o: { project: string }) => {
+    const body = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    const created = await client().post<Json[]>(`/projects/${o.project}/task-graph`, body);
+    out(created, () =>
+      table(created.map((c) => ({ ref: c.ref, key: c.task.key, state: c.task.state, id: c.task.id }))),
+    );
   });
 program
   .command('prs')

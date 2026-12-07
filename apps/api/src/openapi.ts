@@ -4,6 +4,8 @@ import {
   AgentExecutionResultSchema,
   FactoryEventSchema,
   ProjectCreateSchema,
+  ProjectUpdateSchema,
+  TaskGraphCreateSchema,
   ProviderCapabilitiesSchema,
   ProviderHealthSchema,
   ReviewResultSchema,
@@ -52,6 +54,21 @@ export function openApiDocument() {
   });
   r.registerPath({ method: 'get', path: '/projects', responses: ok });
   r.registerPath({ method: 'get', path: '/projects/{id}', request: { params: id }, responses: ok });
+  r.registerPath({
+    method: 'patch',
+    path: '/projects/{id}',
+    description: 'Change scheduling (auto-run) or budget',
+    request: { params: id, body: json(ProjectUpdateSchema.meta({ id: 'ProjectUpdate' })) },
+    responses: ok,
+  });
+  r.registerPath({ method: 'get', path: '/projects/{id}/usage', request: { params: id }, responses: ok });
+  r.registerPath({
+    method: 'post',
+    path: '/projects/{id}/task-graph',
+    description: 'Create tasks with dependencies at once; cycles are rejected before anything is created',
+    request: { params: id, body: json(TaskGraphCreateSchema.meta({ id: 'TaskGraphCreate' })) },
+    responses: ok,
+  });
   r.registerPath({ method: 'post', path: '/tasks', request: { body: json(TaskCreate) }, responses: ok });
   r.registerPath({
     method: 'get',

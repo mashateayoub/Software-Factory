@@ -173,7 +173,7 @@ describe('merge: APPROVED → MERGING → MERGED → COMPLETED', () => {
   it('refuses when the branch moved after approval, and refuses unapproved tasks', async () => {
     const h = await harness();
     const pending = await h.service.createTask(multiplyTask(h.projectId, { key: 'TASK-900' }), 'test');
-    await h.service.runNow(pending.id);
+    // Never run: a READY task is not approved. (Running it would make it own src/** and test/**.)
     await expect(h.service.mergeNow(pending.id, 'alice')).rejects.toMatchObject({
       code: 'INVALID_TRANSITION',
     });

@@ -1,6 +1,4 @@
-// Load .env for local test runs (CI provides real environment variables).
-try {
-  process.loadEnvFile('.env');
-} catch {
-  /* no .env file: rely on the environment */
-}
+// Per-worker setup: load .env and use the isolated test schema (see test-database.ts).
+import { useTestDatabase } from './test-database.js';
+
+useTestDatabase();

@@ -59,6 +59,23 @@ export type Integration = z.infer<typeof IntegrationSchema>;
 export const PlanningModeSchema = z.enum(['auto', 'none', 'single', 'dual']);
 export type PlanningMode = z.infer<typeof PlanningModeSchema>;
 
+export const SchedulingSchema = z
+  .object({
+    /** Start READY tasks automatically (including dependents released when prerequisites complete). */
+    autoRun: z.boolean().default(false),
+  })
+  .default({ autoRun: false });
+export type Scheduling = z.infer<typeof SchedulingSchema>;
+
+/** Project ceilings on reported provider usage; new executions stop once one is reached. */
+export const BudgetSchema = z
+  .object({
+    usd: z.number().positive().optional(),
+    tokens: z.number().int().positive().optional(),
+  })
+  .default({});
+export type Budget = z.infer<typeof BudgetSchema>;
+
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(10_000).default(''),
@@ -69,7 +86,14 @@ export const ProjectCreateSchema = z.object({
     .default([])
     .describe('Deterministic quality-gate commands run in each task worktree'),
   integration: IntegrationSchema.describe('How approved work reaches the default branch'),
+  scheduling: SchedulingSchema,
+  budget: BudgetSchema,
 });
+
+export const ProjectUpdateSchema = z
+  .object({ scheduling: SchedulingSchema.optional(), budget: BudgetSchema.optional() })
+  .refine((v) => v.scheduling !== undefined || v.budget !== undefined, 'nothing to update');
+export type ProjectUpdate = z.infer<typeof ProjectUpdateSchema>;
 export type ProjectCreate = z.infer<typeof ProjectCreateSchema>;
 
 export const TaskCreateSchema = z.object({
@@ -94,3 +118,20 @@ export const TaskCreateSchema = z.object({
   planning: PlanningModeSchema.default('auto'),
 });
 export type TaskCreate = z.infer<typeof TaskCreateSchema>;
+
+/**
+ * Several tasks created at once (e.g. an epic decomposition). `ref` names a task inside the graph;
+ * `dependsOn` lists refs from the same graph or ids of existing tasks in the project.
+ */
+export const TaskGraphCreateSchema = z.object({
+  tasks: z
+    .array(
+      TaskCreateSchema.omit({ projectId: true, dependsOn: true }).extend({
+        ref: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+        dependsOn: z.array(z.string().min(1)).default([]),
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+export type TaskGraphCreate = z.infer<typeof TaskGraphCreateSchema>;

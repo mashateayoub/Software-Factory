@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { resolve } from 'node:path';
 import { JobWorker } from '@factory/orchestration';
@@ -25,6 +25,10 @@ const writesCorrect = {
 
 describe.skipIf(!enabled)('vertical slice on PostgreSQL (PrismaFactoryStore)', () => {
   afterAll(async () => prisma.$disconnect());
+  // Jobs are claimed oldest-first from one table: start every test with an empty queue (test schema only).
+  beforeEach(async () => {
+    await prisma.job.deleteMany({});
+  });
 
   it('persists the full slice, including a repair cycle, findings and audit trail', async () => {
     const store = new PrismaFactoryStore(prisma);
@@ -104,6 +108,10 @@ describe.skipIf(!enabled)('vertical slice on PostgreSQL (PrismaFactoryStore)', (
 
 describe.skipIf(!enabled)('pull-request integration on PostgreSQL', () => {
   afterAll(async () => prisma.$disconnect());
+  // Jobs are claimed oldest-first from one table: start every test with an empty queue (test schema only).
+  beforeEach(async () => {
+    await prisma.job.deleteMany({});
+  });
 
   it('persists the integration config and the pull request on the task', async () => {
     const store = new PrismaFactoryStore(prisma);
@@ -130,5 +138,46 @@ describe.skipIf(!enabled)('pull-request integration on PostgreSQL', () => {
       pullRequestNumber: 1,
       pullRequestUrl: 'https://github.example/acme/tiny/pull/1',
     });
+  });
+});
+
+describe.skipIf(!enabled)('M4 scheduling on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+  // Jobs are claimed oldest-first from one table: start every test with an empty queue (test schema only).
+  beforeEach(async () => {
+    await prisma.job.deleteMany({});
+  });
+
+  it('aggregates project usage, persists settings and defers jobs without using attempts', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => ({ ...writesCorrect, usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.015 } }),
+      review: (req) => ({
+        structuredOutput: approve(req.acceptanceCriteria),
+        usage: { inputTokens: 40, outputTokens: 5, costUsd: 0.005 },
+      }),
+    });
+    await h.service.updateProject(
+      h.projectId,
+      { scheduling: { autoRun: false }, budget: { usd: 5, tokens: 10_000 } },
+      'lead',
+    );
+    expect(await store.getProject(h.projectId)).toMatchObject({
+      scheduling: { autoRun: false },
+      budget: { usd: 5, tokens: 10_000 },
+    });
+    const owner = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(owner.id);
+    const usage = await store.projectUsage(h.projectId);
+    expect(usage).toMatchObject({ tokens: 155, executions: 2 });
+    expect(usage.costUsd).toBeCloseTo(0.02);
+
+    const waiting = await h.service.createTask(multiplyTask(h.projectId, { title: 'Other' }), 'test');
+    await h.service.enqueueRun(waiting.id, 'alice');
+    const job = await store.claimJob('w-defer', 60_000);
+    await new JobWorker(store, h.orchestrator, { owner: 'w-defer', deferMs: 60_000 }).process(job!);
+    expect(await store.getJob(job!.id)).toMatchObject({ status: 'queued', attempts: 0 });
+    expect((await store.getTask(waiting.id))?.state).toBe('READY');
   });
 });

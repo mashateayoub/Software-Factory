@@ -14,6 +14,8 @@ export interface JobWorkerOptions {
   concurrency?: number;
   /** Backoff base for retries of infrastructure failures (ms). */
   retryBaseMs?: number;
+  /** Base delay before re-trying a task deferred by file ownership (ms, plus up to the same again as jitter). */
+  deferMs?: number;
 }
 
 /** Deterministic caller errors: retrying cannot fix them, so the job is dead-lettered at once. */
@@ -96,6 +98,22 @@ export class JobWorker {
       );
     } catch (e) {
       const message = (e as Error).message;
+      if (e instanceof FactoryError && e.details.deferred === true) {
+        // Waiting for another task's file scope is not a failure: requeue without using an attempt.
+        const base = this.opts.deferMs ?? 15_000;
+        await this.store.releaseJob(job.id, this.owner, base + Math.floor(Math.random() * base), message);
+        const task = await this.store.getTask(job.taskId);
+        if (task) {
+          const ev = makeEvent(
+            'job.deferred',
+            { projectId: task.projectId, taskId: task.id, correlationId: job.id },
+            'job-worker',
+            { jobId: job.id, reason: message },
+          );
+          await this.store.appendAudit(ev);
+        }
+        return;
+      }
       const permanent = e instanceof FactoryError && PERMANENT.has(e.code);
       const retryIn = permanent
         ? null

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient, type Task as TaskRow } from '@prisma/client';
 import {
+  BudgetSchema,
   FactoryError,
   IntegrationSchema,
+  SchedulingSchema,
   type AgentExecutionResult,
   type FactoryEvent,
   type GateResult,
@@ -177,6 +179,8 @@ export class PrismaFactoryStore implements FactoryStore {
         defaultBranch: p.defaultBranch,
         gates: json(p.gates),
         integration: json(p.integration),
+        scheduling: json(p.scheduling),
+        budget: json(p.budget),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -191,7 +195,31 @@ export class PrismaFactoryStore implements FactoryStore {
       defaultBranch: r.defaultBranch,
       gates: r.gates as unknown as ProjectRecord['gates'],
       integration: IntegrationSchema.parse(r.integration),
+      scheduling: SchedulingSchema.parse(r.scheduling),
+      budget: BudgetSchema.parse(r.budget),
       createdAt: r.createdAt.toISOString(),
+    };
+  }
+  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget'>>) {
+    const r = await this.prisma.project.update({
+      where: { id },
+      data: {
+        ...(patch.scheduling ? { scheduling: json(patch.scheduling) } : {}),
+        ...(patch.budget ? { budget: json(patch.budget) } : {}),
+      },
+    });
+    return this.toProject(r);
+  }
+  async projectUsage(projectId: string) {
+    const a = await this.prisma.agentExecution.aggregate({
+      where: { projectId },
+      _sum: { costUsd: true, inputTokens: true, outputTokens: true },
+      _count: { _all: true },
+    });
+    return {
+      costUsd: Number(a._sum.costUsd ?? 0),
+      tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0),
+      executions: a._count._all,
     };
   }
   async getProject(id: string) {
@@ -521,6 +549,22 @@ export class PrismaFactoryStore implements FactoryStore {
       where: { id, leaseOwner: owner },
       data: { status, leaseOwner: null, leaseExpiresAt: null },
     });
+  }
+  async releaseJob(id: string, owner: string, delayMs: number, note: string) {
+    await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running' },
+      data: {
+        status: 'queued',
+        attempts: { decrement: 1 },
+        lastError: note.slice(0, 4000),
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        runAfter: new Date(Date.now() + delayMs),
+      },
+    });
+    const job = await this.prisma.job.findUnique({ where: { id } });
+    if (!job) throw new FactoryError('NOT_FOUND', `job ${id}`);
+    return toJob(job);
   }
   async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
     const job = await this.prisma.job.findUnique({ where: { id } });
