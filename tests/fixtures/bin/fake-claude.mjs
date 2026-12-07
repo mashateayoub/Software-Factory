@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+// Fake `claude` CLI for adapter tests. Driven by FAKE_* env vars.
+import { readFileSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify(args));
+if (args[0] === '--version') { console.log('2.1.337 (Claude Code)'); process.exit(0); }
+if (args[0] === '--help') { console.log('-p, --print\n--output-format stream-json\n--json-schema\n--resume\n--permission-mode\n--max-budget-usd\n--allowedTools\n--mcp-config'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: process.env.FAKE_AUTH !== 'none', authMethod: 'claude.ai', apiProvider: 'firstParty' }, null, 2)); process.exit(0); }
+if (args[0] === '-p') {
+  readFileSync(0, 'utf8');
+  const lines = process.env.FAKE_FIXTURE ? readFileSync(process.env.FAKE_FIXTURE, 'utf8').split('\n').filter(Boolean) : [];
+  for (const l of lines) console.log(l);
+  const sleep = Number(process.env.FAKE_SLEEP_MS ?? 0);
+  setTimeout(() => process.exit(Number(process.env.FAKE_EXIT ?? 0)), sleep);
+} else { console.error('unknown args', args); process.exit(2); }

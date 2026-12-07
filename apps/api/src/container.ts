@@ -1,0 +1,93 @@
+import { resolve } from 'node:path';
+import type { ProviderId } from '@factory/contracts';
+import { ClaudeCodeProvider } from '@factory/claude-provider';
+import { CodexProvider } from '@factory/codex-provider';
+import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { DEMO_MOCK_SCRIPT, MockAgentProvider } from '@factory/mock-provider';
+import {
+  DEFAULT_ORCHESTRATOR_CONFIG,
+  EventBus,
+  FactoryService,
+  JobWorker,
+  Orchestrator,
+  ProviderRegistry,
+  type FactoryStore,
+} from '@factory/orchestration';
+import type { AgentProvider } from '@factory/provider-sdk';
+import { WorkspaceManager } from '@factory/workspace-manager';
+
+export interface Container {
+  prisma: PrismaClient | null;
+  store: FactoryStore;
+  bus: EventBus;
+  providers: ProviderRegistry;
+  orchestrator: Orchestrator;
+  service: FactoryService;
+  worker: JobWorker;
+  close(): Promise<void>;
+}
+
+const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d);
+
+/** Composition root: the only place that knows concrete adapters and the database. */
+export function createContainer(
+  env: NodeJS.ProcessEnv = process.env,
+  overrides: { store?: FactoryStore; providers?: AgentProvider[] } = {},
+): Container {
+  const prisma = overrides.store ? null : new PrismaClient();
+  const store = overrides.store ?? new PrismaFactoryStore(prisma!);
+  const enabled = (env.FACTORY_PROVIDERS ?? 'codex,claude-code,mock')
+    .split(',')
+    .map((s) => s.trim()) as ProviderId[];
+  const adapters: AgentProvider[] =
+    overrides.providers ??
+    (
+      [
+        enabled.includes('codex') ? new CodexProvider() : null,
+        enabled.includes('claude-code') ? new ClaudeCodeProvider() : null,
+        enabled.includes('mock') ? new MockAgentProvider(DEMO_MOCK_SCRIPT) : null,
+      ] as Array<AgentProvider | null>
+    ).filter((p): p is AgentProvider => p !== null);
+  const bus = new EventBus();
+  const providers = new ProviderRegistry(adapters);
+  const autonomy = num(env.FACTORY_AUTONOMY_LEVEL, 2);
+  const orchestrator = new Orchestrator({
+    store,
+    providers,
+    workspaces: new WorkspaceManager(resolve(env.FACTORY_WORKSPACE_ROOT ?? './var/workspaces')),
+    bus,
+    artifactRoot: resolve(env.FACTORY_ARTIFACT_ROOT ?? './var/artifacts'),
+    config: {
+      ...DEFAULT_ORCHESTRATOR_CONFIG,
+      autonomyLevel: (autonomy >= 0 && autonomy <= 4 ? autonomy : 2) as 0 | 1 | 2 | 3 | 4,
+      // The mock provider is never a routing fallback: it runs only when a task requests it explicitly.
+      providerPreference: ['codex', 'claude-code'],
+      executionTimeoutMs: num(
+        env.FACTORY_EXECUTION_TIMEOUT_MS,
+        DEFAULT_ORCHESTRATOR_CONFIG.executionTimeoutMs,
+      ),
+      ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
+      models: {
+        ...(env.FACTORY_CODEX_MODEL ? { codex: env.FACTORY_CODEX_MODEL } : {}),
+        ...(env.FACTORY_CLAUDE_MODEL ? { 'claude-code': env.FACTORY_CLAUDE_MODEL } : {}),
+      },
+    },
+  });
+  const service = new FactoryService(store, orchestrator, providers, bus);
+  const worker = new JobWorker(store, orchestrator, {
+    concurrency: num(env.FACTORY_MAX_PARALLEL_EXECUTIONS, 2),
+  });
+  return {
+    prisma,
+    store,
+    bus,
+    providers,
+    orchestrator,
+    service,
+    worker,
+    async close() {
+      await worker.stop();
+      await prisma?.$disconnect();
+    },
+  };
+}

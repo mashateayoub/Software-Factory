@@ -1,0 +1,380 @@
+import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
+import {
+  FactoryError,
+  ProjectCreateSchema,
+  TaskCreateSchema,
+  type ProviderCapabilities,
+  type ProviderHealth,
+  type TaskState,
+} from '@factory/contracts';
+import { classifyRisk, transition } from '@factory/domain';
+import { git } from '@factory/workspace-manager';
+import { makeEvent, type EventBus } from './events.js';
+import type { ProviderRegistry } from './providers.js';
+import type { Orchestrator } from './run-task.js';
+import type { ApprovalRecord, FactoryStore, ProjectRecord, TaskRecord } from './store.js';
+
+const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'project';
+
+const RETRYABLE_STATES: TaskState[] = [
+  'FAILED',
+  'BLOCKED',
+  'TIMED_OUT',
+  'BUDGET_EXHAUSTED',
+  'POLICY_VIOLATION',
+  'PAUSED',
+  'MERGE_CONFLICT',
+];
+
+/**
+ * Application service used by both the API and the CLI (through the API). All business rules
+ * live here or below; transports stay thin.
+ */
+export class FactoryService {
+  constructor(
+    private readonly store: FactoryStore,
+    private readonly orchestrator: Orchestrator,
+    private readonly providers: ProviderRegistry,
+    private readonly bus: EventBus,
+  ) {}
+
+  private async publishAudit(e: ReturnType<typeof makeEvent>) {
+    await this.store.appendAudit(e);
+    this.bus.publish(e);
+  }
+
+  async createProject(input: unknown, actor: string): Promise<ProjectRecord> {
+    const p = ProjectCreateSchema.parse(input);
+    if (!isAbsolute(p.repositoryPath))
+      throw new FactoryError('VALIDATION_FAILED', 'repositoryPath must be absolute');
+    const repo = resolve(p.repositoryPath);
+    if (
+      !(await stat(repo).then(
+        (s) => s.isDirectory(),
+        () => false,
+      ))
+    )
+      throw new FactoryError('VALIDATION_FAILED', `${repo} is not a directory`);
+    const top = (await git(repo, ['rev-parse', '--show-toplevel'], { allowFailure: true })).stdout.trim();
+    if (!top) throw new FactoryError('VALIDATION_FAILED', `${repo} is not a git repository`);
+    await git(repo, ['rev-parse', '--verify', `${p.defaultBranch}^{commit}`]);
+    const existing = await this.store.listProjects();
+    let slug = slugify(p.name);
+    if (existing.some((x) => x.slug === slug)) slug = `${slug}-${randomUUID().slice(0, 6)}`;
+    const project = await this.store.createProject({
+      slug,
+      name: p.name,
+      description: p.description,
+      repositoryPath: top,
+      defaultBranch: p.defaultBranch,
+      gates: p.gates,
+    });
+    await this.publishAudit(
+      makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
+        name: project.name,
+        slug,
+        repositoryPath: top,
+      }),
+    );
+    return project;
+  }
+
+  listProjects() {
+    return this.store.listProjects();
+  }
+
+  async getProject(id: string) {
+    const p = await this.store.getProject(id);
+    if (!p) throw new FactoryError('NOT_FOUND', `project ${id} not found`);
+    return p;
+  }
+
+  /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
+  async createTask(input: unknown, actor: string): Promise<TaskRecord> {
+    const t = TaskCreateSchema.parse(input);
+    const project = await this.getProject(t.projectId);
+    const deps = await Promise.all(t.dependsOn.map((id) => this.store.getTask(id)));
+    deps.forEach((d, i) => {
+      if (!d || d.projectId !== project.id)
+        throw new FactoryError('VALIDATION_FAILED', `dependency ${t.dependsOn[i]} not found in project`);
+    });
+    const risk = classifyRisk(t);
+    const key = t.key ?? (await this.store.nextTaskKey(project.id));
+    const taskId = randomUUID();
+    const correlationId = randomUUID();
+    const created = await this.store.createTask(
+      {
+        projectId: project.id,
+        key,
+        kind: t.kind,
+        title: t.title,
+        objective: t.objective,
+        description: t.description,
+        acceptanceCriteria: t.acceptanceCriteria,
+        allowedPaths: t.allowedPaths,
+        requiredTests: t.requiredTests,
+        role: t.role,
+        risk: risk.level,
+        riskReasons: risk.reasons,
+        implementerProvider: t.implementerProvider ?? null,
+        reviewerProvider: t.reviewerProvider ?? null,
+        dependsOn: t.dependsOn,
+      },
+      makeEvent('task.created', { projectId: project.id, taskId, correlationId }, actor, {
+        key,
+        title: t.title,
+        risk: risk.level,
+        riskReasons: risk.reasons,
+      }),
+    );
+    let task = created;
+    const move = async (to: TaskState, reason: string, evidence: Record<string, unknown> = {}) => {
+      transition(task.state, to, reason, evidence);
+      const e = makeEvent(
+        'task.transitioned',
+        { projectId: project.id, taskId: task.id, correlationId },
+        actor,
+        { from: task.state, to, reason, evidence },
+      );
+      task = await this.store.transitionTask(task.id, task.state, to, e);
+      this.bus.publish(e);
+    };
+    // Gate A (specification quality) — schema already guarantees criteria and scope exist.
+    await move('SPECIFIED', 'Gate A: objective, acceptance criteria and file scope present', {
+      acceptanceCriteria: t.acceptanceCriteria.length,
+    });
+    await move('PLANNED', 'single-task plan with explicit dependencies', { dependsOn: t.dependsOn });
+    const unmet = deps.filter((d) => d && d.state !== 'COMPLETED').map((d) => d!.key);
+    if (unmet.length) await move('BLOCKED', `waiting for dependencies: ${unmet.join(', ')}`, { unmet });
+    else await move('READY', 'all dependencies satisfied');
+    return task;
+  }
+
+  async getTask(id: string) {
+    const t = await this.store.getTask(id);
+    if (!t) throw new FactoryError('NOT_FOUND', `task ${id} not found`);
+    return t;
+  }
+
+  listTasks(filter: { projectId?: string; state?: TaskState } = {}) {
+    return this.store.listTasks(filter);
+  }
+
+  async taskDetail(id: string) {
+    const task = await this.getTask(id);
+    const [executions, gates, reviews, approvals, audit] = await Promise.all([
+      this.store.listExecutions(id),
+      this.store.listGateResults(id),
+      this.store.listReviews(id),
+      this.store.listApprovals({ taskId: id }),
+      this.store.listAudit({ taskId: id, limit: 500 }),
+    ]);
+    return { task, executions, gates, reviews, approvals, audit, running: this.orchestrator.isRunning(id) };
+  }
+
+  /** Enqueue a durable run (idempotent per task run). */
+  async enqueueRun(taskId: string, actor: string) {
+    const task = await this.getTask(taskId);
+    if (
+      task.state !== 'READY' &&
+      !['ASSIGNED', 'EXECUTING', 'VALIDATING', 'REVIEWING', 'REWORK_REQUIRED'].includes(task.state)
+    )
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `task ${task.key} is ${task.state}; only READY (or interrupted) tasks can run`,
+      );
+    const job = await this.store.enqueueJob({
+      type: 'run_task',
+      taskId,
+      idempotencyKey: `${taskId}:run${task.runNumber}`,
+    });
+    await this.publishAudit(
+      makeEvent('job.enqueued', { projectId: task.projectId, taskId, correlationId: job.id }, actor, {
+        jobId: job.id,
+      }),
+    );
+    return job;
+  }
+
+  /** Run synchronously in this process (used by tests and `--wait`). */
+  async runNow(taskId: string) {
+    return this.orchestrator.runTask(taskId);
+  }
+
+  cancelTask(taskId: string, actor: string) {
+    return this.orchestrator.cancel(taskId, actor);
+  }
+
+  /** Start a new run of a failed/blocked task: new checkpoints, repair counter reset, same branch. */
+  async retryTask(taskId: string, actor: string, reason = 'retry requested') {
+    const task = await this.getTask(taskId);
+    if (!RETRYABLE_STATES.includes(task.state))
+      throw new FactoryError('INVALID_TRANSITION', `task in ${task.state} cannot be retried`);
+    transition(task.state, 'READY', reason);
+    // After a merge conflict the next run starts over from the current target on a fresh branch.
+    const archived =
+      task.state === 'MERGE_CONFLICT' ? await this.orchestrator.archiveConflictingBranch(task) : null;
+    const e = makeEvent(
+      'task.transitioned',
+      { projectId: task.projectId, taskId, correlationId: randomUUID() },
+      actor,
+      { from: task.state, to: 'READY', reason, newRun: task.runNumber + 1, ...(archived ?? {}) },
+    );
+    const updated = await this.store.transitionTask(taskId, task.state, 'READY', e, {
+      runNumber: task.runNumber + 1,
+      reviewCycles: 0,
+      ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
+    });
+    this.bus.publish(e);
+    return updated;
+  }
+
+  /** Enqueue a durable merge of an APPROVED task (or resume an interrupted MERGING one). */
+  async enqueueMerge(taskId: string, actor: string) {
+    const task = await this.getTask(taskId);
+    if (task.state !== 'APPROVED' && task.state !== 'MERGING')
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `task ${task.key} is ${task.state}; only APPROVED tasks can be merged`,
+      );
+    // A fresh key per request: a merge refused earlier (e.g. dirty checkout) can be requested again;
+    // concurrent merges are prevented by the compare-and-set on APPROVED → MERGING.
+    const job = await this.store.enqueueJob({
+      type: 'merge_task',
+      taskId,
+      idempotencyKey: `${taskId}:merge:${randomUUID()}`,
+    });
+    await this.publishAudit(
+      makeEvent('job.enqueued', { projectId: task.projectId, taskId, correlationId: job.id }, actor, {
+        jobId: job.id,
+        type: 'merge_task',
+      }),
+    );
+    return job;
+  }
+
+  /** Merge synchronously in this process (used by tests and `--wait`). */
+  mergeNow(taskId: string, actor: string) {
+    return this.orchestrator.mergeTask(taskId, { actor });
+  }
+
+  listApprovals(filter: { status?: ApprovalRecord['status']; taskId?: string } = {}) {
+    return this.store.listApprovals(filter);
+  }
+
+  /**
+   * Decide an approval. Approvals are bound to the exact branch head; if the branch moved since the
+   * request, the approval is expired instead of being reused for a different artifact.
+   */
+  async decideApproval(
+    id: string,
+    decision: 'approve' | 'reject',
+    actor: string,
+    note: string | null,
+    opts: { merge?: boolean } = {},
+  ) {
+    const approval = await this.store.getApproval(id);
+    if (!approval) throw new FactoryError('NOT_FOUND', `approval ${id} not found`);
+    if (approval.status !== 'pending')
+      throw new FactoryError('VALIDATION_FAILED', `approval already ${approval.status}`);
+    const task = await this.getTask(approval.taskId);
+    const project = await this.getProject(task.projectId);
+    const correlationId = randomUUID();
+    const ids = { projectId: task.projectId, taskId: task.id, correlationId };
+    if (Date.parse(approval.expiresAt) < Date.now()) {
+      await this.store.decideApproval(id, 'expired', 'system', 'approval window elapsed');
+      throw new FactoryError('VALIDATION_FAILED', 'approval expired');
+    }
+    const head = (
+      await git(project.repositoryPath, ['rev-parse', '--verify', `refs/heads/${approval.boundRef}`], {
+        allowFailure: true,
+      })
+    ).stdout.trim();
+    if (head !== approval.boundSha) {
+      await this.store.decideApproval(
+        id,
+        'expired',
+        'system',
+        `branch moved from ${approval.boundSha} to ${head || 'missing'}`,
+      );
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'approval no longer matches the branch head; request a new review',
+      );
+    }
+    if (task.state !== 'APPROVAL_PENDING')
+      throw new FactoryError('INVALID_TRANSITION', `task is ${task.state}`);
+    if (decision === 'approve') {
+      const decided = await this.store.decideApproval(id, 'approved', actor, note);
+      transition(task.state, 'APPROVED', 'human approval');
+      await this.store.transitionTask(
+        task.id,
+        task.state,
+        'APPROVED',
+        makeEvent('task.transitioned', ids, actor, {
+          from: task.state,
+          to: 'APPROVED',
+          reason: `approved by ${actor}`,
+          approvalId: id,
+          boundSha: approval.boundSha,
+        }),
+      );
+      await this.publishAudit(makeEvent('approval.granted', ids, actor, { approvalId: id, note }));
+      if (opts.merge) await this.enqueueMerge(task.id, actor);
+      return decided;
+    }
+    const decided = await this.store.decideApproval(id, 'rejected', actor, note);
+    await this.store.transitionTask(
+      task.id,
+      'APPROVAL_PENDING',
+      'REWORK_REQUIRED',
+      makeEvent('task.transitioned', ids, actor, {
+        from: 'APPROVAL_PENDING',
+        to: 'REWORK_REQUIRED',
+        reason: `rejected by ${actor}: ${note ?? ''}`,
+      }),
+    );
+    await this.store.transitionTask(
+      task.id,
+      'REWORK_REQUIRED',
+      'BLOCKED',
+      makeEvent('task.transitioned', ids, actor, {
+        from: 'REWORK_REQUIRED',
+        to: 'BLOCKED',
+        reason: 'awaiting human direction after rejection (use retry to start a new run)',
+      }),
+    );
+    await this.publishAudit(makeEvent('approval.rejected', ids, actor, { approvalId: id, note }));
+    return decided;
+  }
+
+  async providerStatus(
+    force = false,
+  ): Promise<Array<{ health: ProviderHealth; capabilities: ProviderCapabilities | null }>> {
+    const health = await this.providers.healthAll(force);
+    return Promise.all(
+      health.map(async (h) => ({
+        health: h,
+        capabilities: await this.providers
+          .get(h.provider)
+          .getCapabilities()
+          .catch(() => null),
+      })),
+    );
+  }
+
+  audit(filter: { taskId?: string; projectId?: string; limit?: number }) {
+    return this.store.listAudit(filter);
+  }
+
+  getExecution(id: string) {
+    return this.store.getExecution(id);
+  }
+}

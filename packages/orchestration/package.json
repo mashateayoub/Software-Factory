@@ -1,0 +1,17 @@
+{
+  "name": "@factory/orchestration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "*",
+    "@factory/domain": "*",
+    "@factory/provider-sdk": "*",
+    "@factory/policy-engine": "*",
+    "@factory/workspace-manager": "*",
+    "@factory/quality-gates": "*"
+  }
+}

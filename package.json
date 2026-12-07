@@ -1,0 +1,40 @@
+{
+  "name": "software-factory",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AI Software Factory: orchestrates Codex and Claude Code under deterministic, human-governed workflows.",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:live": "FACTORY_LIVE_TESTS=1 vitest run tests/live --testTimeout=1800000",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "api": "tsx apps/api/src/main.ts",
+    "factory": "tsx apps/cli/src/main.ts"
+  },
+  "prisma": {
+    "schema": "prisma/schema.prisma"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.2",
+    "prisma": "^6.19.3",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^3.2.7"
+  }
+}

@@ -1,0 +1,94 @@
+# Software Factory
+
+An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claude Code** through interchangeable provider adapters, under deterministic, human-governed workflows.
+
+> **Status:** Milestones 0–1, the first end-to-end vertical slice and the controlled merge step are delivered and verified (see [.factory/PROJECT_STATE.md](.factory/PROJECT_STATE.md)). Everything else in the master plan is **planned, not built**. See [.factory/NEXT_ACTIONS.md](.factory/NEXT_ACTIONS.md).
+
+## What works today
+
+```
+project → task (risk-classified, Gate A) → provider routing (explainable)
+  → isolated git worktree (factory/<kind>/TASK-nnn)
+  → implementation (Codex | Claude Code | mock) → file-scope policy check → factory commit
+  → deterministic gates (C: lint/build, D: tests — allowlisted argv commands)
+  → independent review on a different provider (read-only, no self-assessment)
+  → repair ≤ 3 cycles → APPROVAL_PENDING (approval bound to branch head) → human approve/reject
+  → merge: fast-forward, or merge commit + gates re-run if the target moved
+    → MERGED → COMPLETED (worktree cleaned, dependents released) | MERGE_CONFLICT | FAILED
+```
+
+Every step is checkpointed in PostgreSQL (crash-safe resume), every state change is validated by the domain state machine and recorded in an append-only audit log, and agent events are streamed live (SSE) and stored as redacted artifacts.
+
+## Quick start
+
+Prerequisites: Node ≥ 20.11, npm 10, Docker, git. Optional, for live runs: `codex` (logged in) and/or `claude` (logged in).
+
+```bash
+cp .env.example .env
+npm ci
+docker compose up -d db
+npx prisma migrate deploy
+npm test                      # unit + integration (mock providers) + PostgreSQL tests
+npm run api                   # API + durable job worker on http://127.0.0.1:3100
+npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
+```
+
+### Drive a task with the CLI
+
+```bash
+F=./apps/cli/bin/factory.mjs
+P=$($F --json project create --name demo --repo /abs/path/to/git/repo --gate 'D:unit:npm test' | jq -r .id)
+T=$($F --json task create --project $P --title "Add multiply" \
+      --objective "Add multiply(a,b) to src/math.js with tests" \
+      --criteria "multiply(2,3) === 6" --allow 'src/**' --allow 'test/**' | jq -r .id)
+$F task run $T              # enqueue a durable job (use --wait to run inline)
+$F logs $T --follow         # live events
+$F task inspect $T          # executions, gates, reviews, approvals
+$F approvals list
+$F approvals approve <approval-id> --note "LGTM" --merge   # --merge also enqueues the merge
+$F task merge $T --wait    # or merge an APPROVED task explicitly
+```
+
+The merge updates the project's default branch. If that branch is checked out in your repository it is fast-forwarded in place, and only when the checkout has no uncommitted changes (otherwise the merge is refused and the task stays APPROVED). After `MERGE_CONFLICT`, `factory task retry` archives the conflicting branch as `factory/archive/<key>-run<n>` and re-implements from the current target.
+
+Without `--implementer`/`--reviewer`, routing prefers Codex to implement and Claude Code to review. The **mock** provider runs only when a task explicitly asks for it (`--implementer mock --reviewer mock`); it writes a clearly labelled placeholder file and is never used as a fallback.
+
+## Layout
+
+| Path                                                          | Purpose                                                                             |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `packages/contracts`                                          | Zod contracts (execution request/events/result, review, task state, events, errors) |
+| `packages/domain`                                             | Task state machine, risk classifier (pure)                                          |
+| `packages/provider-sdk`                                       | `AgentProvider` interface, shell-free subprocess runner, redaction, prompt builder  |
+| `packages/codex-provider`, `claude-provider`, `mock-provider` | Provider adapters                                                                   |
+| `packages/policy-engine`                                      | Forbidden provider flags, gate command policy, file scope, autonomy levels          |
+| `packages/workspace-manager`                                  | Git worktrees, writer locks, diffs, factory commits                                 |
+| `packages/quality-gates`                                      | Deterministic gates C/D with stored evidence                                        |
+| `packages/orchestration`                                      | `runTask` workflow, router, job worker, `FactoryService`, store port                |
+| `packages/db`                                                 | Prisma client + `PrismaFactoryStore`                                                |
+| `apps/api`                                                    | NestJS REST + SSE + OpenAPI (`/openapi.json`)                                       |
+| `apps/cli`                                                    | `factory` CLI (thin HTTP client)                                                    |
+| `prisma/`                                                     | Schema and migrations                                                               |
+| `.factory/`                                                   | Constitution, policies, project state for cross-session continuity                  |
+| `docs/`                                                       | Architecture, ADRs                                                                  |
+
+## Tests
+
+- `npm test`: fast deterministic suite. It uses mock providers and fake `codex`/`claude` binaries that replay recorded JSONL. PostgreSQL tests run when `DATABASE_URL` is set.
+- `npm run test:live`: **opt-in** live runs against the real CLIs. They consume your quota, and Claude runs are capped at $0.50 per execution.
+
+## Configuration (`.env`)
+
+| Variable                                           | Default                  | Meaning                                                  |
+| -------------------------------------------------- | ------------------------ | -------------------------------------------------------- |
+| `DATABASE_URL`                                     | compose DB on :5433      | PostgreSQL                                               |
+| `FACTORY_API_PORT` / `FACTORY_API_HOST`            | 3100 / 127.0.0.1         | API bind                                                 |
+| `FACTORY_API_TOKEN`                                | unset                    | If set, a bearer token is required (except `/health`)    |
+| `FACTORY_PROVIDERS`                                | `codex,claude-code,mock` | Adapters to register                                     |
+| `FACTORY_AUTONOMY_LEVEL`                           | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)  |
+| `FACTORY_MAX_PARALLEL_EXECUTIONS`                  | 2                        | Worker concurrency                                       |
+| `FACTORY_EXECUTION_TIMEOUT_MS`                     | 1200000                  | Per-execution timeout                                    |
+| `FACTORY_MAX_BUDGET_USD`                           | unset                    | Per-execution budget passed to providers that support it |
+| `FACTORY_CODEX_MODEL` / `FACTORY_CLAUDE_MODEL`     | provider default         | Model overrides                                          |
+| `FACTORY_WORKSPACE_ROOT` / `FACTORY_ARTIFACT_ROOT` | `./var/...`              | Worktrees and artifacts                                  |
+| `FACTORY_WORKER`                                   | 1                        | Set to `0` to run the API without a worker               |

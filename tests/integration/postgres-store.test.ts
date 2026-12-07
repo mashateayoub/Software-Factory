@@ -1,0 +1,101 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { JobWorker } from '@factory/orchestration';
+import {
+  CORRECT_MATH,
+  MULTIPLY_TEST,
+  approve,
+  changesRequired,
+  createHarness,
+  implReport,
+  multiplyTask,
+} from '../support/harness.js';
+
+const enabled = Boolean(process.env.DATABASE_URL);
+const prisma = enabled ? new PrismaClient() : (undefined as unknown as PrismaClient);
+const writesCorrect = {
+  edits: [
+    { path: 'src/math.js', content: CORRECT_MATH },
+    { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+  ],
+  structuredOutput: implReport(),
+};
+
+describe.skipIf(!enabled)('vertical slice on PostgreSQL (PrismaFactoryStore)', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('persists the full slice, including a repair cycle, findings and audit trail', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req, i) => ({
+        structuredOutput: i === 0 ? changesRequired() : approve(req.acceptanceCriteria),
+      }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    const done = await h.service.runNow(task.id);
+    expect(done.state).toBe('APPROVAL_PENDING');
+    expect(done.reviewCycles).toBe(1);
+    const d = await h.service.taskDetail(task.id);
+    expect(d.executions).toHaveLength(4);
+    expect(d.reviews.map((r) => r.review.verdict)).toEqual(['changes_required', 'approved']);
+    const findings = await prisma.reviewFinding.findMany({ where: { review: { taskId: task.id } } });
+    expect(findings.map((f) => f.severity)).toEqual(['high']);
+    expect(d.audit.filter((e) => e.type === 'task.transitioned').at(-1)?.payload.to).toBe('APPROVAL_PENDING');
+    // Stale compare-and-set is rejected (no lost updates).
+    await expect(store.transitionTask(task.id, 'READY', 'ASSIGNED', d.audit[0]!)).rejects.toThrow(
+      /expected READY/,
+    );
+    // Approval decision persisted.
+    await h.service.decideApproval(d.approvals[0]!.id, 'approve', 'alice', null);
+    expect((await store.getTask(task.id))?.state).toBe('APPROVED');
+
+    // Merge through a durable merge_task job: MERGING → MERGED → COMPLETED, evidence persisted.
+    await h.service.enqueueMerge(task.id, 'alice');
+    const job = await store.claimJob('w-merge', 60_000);
+    expect(job?.type).toBe('merge_task');
+    await new JobWorker(store, h.orchestrator, { owner: 'w-merge' }).process(job!);
+    const merged = await store.getTask(task.id);
+    expect(merged).toMatchObject({ state: 'COMPLETED', worktreePath: null });
+    const step = await store.getStep(task.id, 1, 'merge', 0);
+    expect(step?.output).toMatchObject({ via: 'fast-forward:checkout-fast-forward' });
+  });
+
+  it('job leases: concurrent claimers never get the same job; expired leases are reclaimable', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const t1 = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    const t2 = await h.service.createTask(multiplyTask(h.projectId, { title: 'second' }), 'test');
+    const j1 = await h.service.enqueueRun(t1.id, 'test');
+    const j2 = await h.service.enqueueRun(t2.id, 'test');
+    expect((await h.service.enqueueRun(t1.id, 'test')).id).toBe(j1.id);
+    const ours = new Set([j1.id, j2.id]);
+    // Other suites may leave queued jobs; claim until we have ours, each claimer distinct.
+    const claimed: string[] = [];
+    for (let i = 0; i < 20 && claimed.filter((id) => ours.has(id)).length < 2; i++) {
+      const [a, b] = await Promise.all([store.claimJob('w-a', 50), store.claimJob('w-b', 50)]);
+      if (a && b) expect(a.id).not.toBe(b.id);
+      for (const j of [a, b]) if (j) claimed.push(j.id);
+    }
+    expect(claimed.filter((id) => ours.has(id)).sort()).toEqual([...ours].sort());
+    await new Promise((r) => setTimeout(r, 120)); // let the 50ms leases expire
+    const reclaimed = await store.claimJob('w-c', 60_000);
+    expect(reclaimed).not.toBeNull();
+    expect(reclaimed!.attempts).toBeGreaterThanOrEqual(2);
+    // A worker can finish the reclaimed job: runTask is resumable/idempotent.
+    if (ours.has(reclaimed!.id)) {
+      await new JobWorker(store, h.orchestrator, { owner: 'w-c' }).process(reclaimed!);
+      expect((await store.getJob(reclaimed!.id))?.status).toBe('succeeded');
+    }
+    // Leave no claimable jobs behind for other workers sharing this database.
+    await prisma.job.updateMany({
+      where: { id: { in: [...ours] }, status: { in: ['queued', 'running'] } },
+      data: { status: 'cancelled', leaseOwner: null },
+    });
+  });
+});

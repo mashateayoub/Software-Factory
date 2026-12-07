@@ -1,0 +1,282 @@
+// Software Factory control-plane schema (Milestones 0–1 + first vertical slice).
+// Large logs/diffs live in object storage (var/artifacts); rows keep paths + hashes only.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaskState {
+  DRAFT
+  SPECIFIED
+  PLANNED
+  READY
+  ASSIGNED
+  EXECUTING
+  VALIDATING
+  REVIEWING
+  REWORK_REQUIRED
+  APPROVAL_PENDING
+  APPROVED
+  MERGING
+  MERGED
+  COMPLETED
+  BLOCKED
+  FAILED
+  CANCELLED
+  PAUSED
+  TIMED_OUT
+  BUDGET_EXHAUSTED
+  POLICY_VIOLATION
+  MERGE_CONFLICT
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+  dead
+  cancelled
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+}
+
+model Project {
+  id             String   @id @db.Uuid
+  slug           String   @unique
+  name           String
+  description    String   @default("")
+  repositoryPath String
+  defaultBranch  String
+  /// GateCommand[] — deterministic quality-gate commands (argv arrays)
+  gates          Json     @default("[]")
+  createdAt      DateTime @default(now())
+
+  tasks      Task[]
+  approvals  Approval[]
+  executions AgentExecution[]
+}
+
+model Task {
+  id                  String    @id @db.Uuid
+  projectId           String    @db.Uuid
+  key                 String
+  kind                String
+  title               String
+  objective           String
+  description         String    @default("")
+  acceptanceCriteria  Json
+  allowedPaths        Json
+  requiredTests       Json      @default("[]")
+  role                String
+  risk                String
+  riskReasons         Json      @default("[]")
+  implementerProvider String?
+  reviewerProvider    String?
+  state               TaskState @default(DRAFT)
+  runNumber           Int       @default(1)
+  reviewCycles        Int       @default(0)
+  branch              String?
+  baselineSha         String?
+  worktreePath        String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  project      Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  dependsOn    TaskDependency[]   @relation("dependent")
+  dependents   TaskDependency[]   @relation("prerequisite")
+  steps        WorkflowStep[]
+  executions   AgentExecution[]
+  gateResults  QualityGateResult[]
+  reviews      Review[]
+  approvals    Approval[]
+  jobs         Job[]
+
+  @@unique([projectId, key])
+  @@index([projectId, state])
+  @@index([state])
+}
+
+model TaskDependency {
+  taskId      String @db.Uuid
+  dependsOnId String @db.Uuid
+
+  task      Task @relation("dependent", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn Task @relation("prerequisite", fields: [dependsOnId], references: [id], onDelete: Restrict)
+
+  @@id([taskId, dependsOnId])
+  @@index([dependsOnId])
+}
+
+/// Durable checkpoint of one orchestration step (idempotent per task run + step + cycle).
+model WorkflowStep {
+  taskId      String   @db.Uuid
+  runNumber   Int
+  name        String
+  cycle       Int
+  output      Json
+  completedAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, runNumber, name, cycle])
+}
+
+model AgentExecution {
+  id              String    @id @db.Uuid
+  projectId       String    @db.Uuid
+  taskId          String    @db.Uuid
+  provider        String
+  providerVersion String?
+  mode            String
+  runNumber       Int
+  cycle           Int
+  correlationId   String
+  status          String
+  startedAt       DateTime
+  finishedAt      DateTime?
+  /// Normalized AgentExecutionResult (summary, files, usage, error); events live in eventsArtifact.
+  result          Json?
+  eventsArtifact  String?
+  costUsd         Decimal?  @db.Decimal(12, 6)
+  inputTokens     Int?
+  outputTokens    Int?
+  usageSource     String?
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  task    Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  reviews Review[]
+
+  @@index([taskId, startedAt])
+  @@index([provider, status])
+}
+
+model QualityGateResult {
+  id        String   @id @db.Uuid
+  taskId    String   @db.Uuid
+  runNumber Int
+  cycle     Int
+  gate      String
+  status    String
+  blocking  Boolean
+  /// GateResult incl. command evidence (tails only; full logs in artifacts)
+  result    Json
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, runNumber, cycle])
+}
+
+model Review {
+  id          String   @id @db.Uuid
+  taskId      String   @db.Uuid
+  executionId String   @db.Uuid
+  provider    String
+  runNumber   Int
+  cycle       Int
+  verdict     String
+  review      Json
+  createdAt   DateTime @default(now())
+
+  task      Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  execution AgentExecution  @relation(fields: [executionId], references: [id], onDelete: Restrict)
+  findings  ReviewFinding[]
+
+  @@index([taskId])
+}
+
+model ReviewFinding {
+  id             String @id @db.Uuid
+  reviewId       String @db.Uuid
+  findingId      String
+  severity       String
+  category       String
+  file           String
+  lineStart      Int?
+  description    String
+  evidence       String
+  recommendation String
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId])
+  @@index([severity])
+}
+
+model Approval {
+  id            String         @id @db.Uuid
+  projectId     String         @db.Uuid
+  taskId        String         @db.Uuid
+  action        String
+  status        ApprovalStatus @default(pending)
+  risk          String
+  justification String
+  boundRef      String
+  boundSha      String
+  evidence      Json
+  requiredRole  String
+  requestedBy   String
+  expiresAt     DateTime
+  decidedBy     String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  createdAt     DateTime       @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  task    Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([taskId])
+}
+
+/// Append-only audit/event log (payloads are redacted before insert).
+model AuditEvent {
+  id             String   @id @db.Uuid
+  type           String
+  at             DateTime
+  projectId      String
+  workflowId     String?
+  taskId         String?
+  executionId    String?
+  correlationId  String
+  actor          String
+  payloadVersion Int
+  payload        Json
+  seq            BigInt   @default(autoincrement())
+
+  @@index([taskId, seq])
+  @@index([projectId, seq])
+  @@index([type])
+}
+
+/// Durable job queue with leases (claimed via SELECT ... FOR UPDATE SKIP LOCKED).
+model Job {
+  id             String    @id @db.Uuid
+  type           String
+  taskId         String    @db.Uuid
+  status         JobStatus @default(queued)
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3)
+  runAfter       DateTime  @default(now())
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  idempotencyKey String    @unique
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAfter])
+}

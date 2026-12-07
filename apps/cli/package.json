@@ -1,0 +1,17 @@
+{
+  "name": "@factory/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "*",
+    "commander": "^12.1.0",
+    "@factory/provider-sdk": "*"
+  },
+  "bin": {
+    "factory": "./bin/factory.mjs"
+  }
+}

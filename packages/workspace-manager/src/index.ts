@@ -1,0 +1,339 @@
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { FactoryError, type TaskKind } from '@factory/contracts';
+import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
+
+const FACTORY_AUTHOR = [
+  '-c',
+  'user.name=Software Factory',
+  '-c',
+  'user.email=factory@localhost',
+  '-c',
+  'commit.gpgsign=false',
+];
+
+export async function git(
+  cwd: string,
+  args: string[],
+  opts: { allowFailure?: boolean; timeoutMs?: number } = {},
+): Promise<ProcessOutcome> {
+  const r = await runProcess(['git', ...args], {
+    cwd,
+    env: minimalEnv(['GIT_CONFIG_NOSYSTEM']),
+    timeoutMs: opts.timeoutMs ?? 60_000,
+  });
+  if (r.exitCode !== 0 && !opts.allowFailure)
+    throw new FactoryError(
+      'WORKSPACE_ERROR',
+      `git ${args[0]} failed: ${r.stderr.trim() || r.stdout.trim()}`,
+      { args, exitCode: r.exitCode },
+    );
+  return r;
+}
+
+export interface Workspace {
+  path: string;
+  branch: string;
+  baselineSha: string;
+  repoPath: string;
+  lockPath: string;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+}
+
+export interface WorkspaceDiff {
+  files: ChangedFile[];
+  patch: string;
+  headSha: string;
+}
+
+const BRANCH_PREFIX: Record<TaskKind, string> = {
+  feature: 'feature',
+  fix: 'fix',
+  refactor: 'refactor',
+  security: 'security',
+  docs: 'docs',
+  test: 'test',
+};
+
+export const branchName = (kind: TaskKind, taskKey: string) => `factory/${BRANCH_PREFIX[kind]}/${taskKey}`;
+
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * One git worktree per task, one writer per worktree (exclusive lock file).
+ * The repository's own working tree is never written to, with one exception: an approved
+ * merge fast-forwards a checked-out target branch, and only when that checkout is clean.
+ */
+export class WorkspaceManager {
+  readonly root: string;
+  constructor(root: string) {
+    this.root = resolve(root);
+  }
+
+  private paths(projectSlug: string, taskKey: string) {
+    if (!SAFE_SEGMENT.test(projectSlug) || !SAFE_SEGMENT.test(taskKey))
+      throw new FactoryError('VALIDATION_FAILED', 'project slug and task key must be simple path segments');
+    const base = join(this.root, projectSlug);
+    return { worktree: join(base, 'worktrees', taskKey), lock: join(base, 'locks', `${taskKey}.lock`) };
+  }
+
+  async resolveRef(repoPath: string, ref: string): Promise<string> {
+    return (await git(repoPath, ['rev-parse', '--verify', `${ref}^{commit}`])).stdout.trim();
+  }
+
+  /** Create (or re-attach to, after a crash) the task's worktree and take the writer lock. */
+  async acquire(opts: {
+    projectSlug: string;
+    repoPath: string;
+    baseRef: string;
+    taskKey: string;
+    kind: TaskKind;
+    owner: string;
+    baselineSha?: string;
+  }): Promise<Workspace> {
+    const { worktree, lock } = this.paths(opts.projectSlug, opts.taskKey);
+    await mkdir(join(this.root, opts.projectSlug, 'locks'), { recursive: true });
+    await this.lock(lock, opts.owner);
+    try {
+      const branch = branchName(opts.kind, opts.taskKey);
+      const exists = await stat(worktree).then(
+        () => true,
+        () => false,
+      );
+      if (exists) {
+        // Only re-attach to a directory that git knows as a worktree of *this* repository.
+        const list = (await git(opts.repoPath, ['worktree', 'list', '--porcelain'])).stdout;
+        const registered = list.split('\n').some((l) => l === `worktree ${worktree}`);
+        if (!registered)
+          throw new FactoryError(
+            'WORKSPACE_ERROR',
+            `${worktree} exists but is not a worktree of ${opts.repoPath}; refusing to reuse or delete it`,
+            { worktree },
+          );
+        const current = (await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim();
+        if (current !== branch)
+          throw new FactoryError(
+            'WORKSPACE_ERROR',
+            `worktree ${worktree} is on ${current}, expected ${branch}`,
+          );
+        const baselineSha =
+          opts.baselineSha ?? (await git(opts.repoPath, ['merge-base', opts.baseRef, branch])).stdout.trim();
+        return { path: worktree, branch, baselineSha, repoPath: opts.repoPath, lockPath: lock };
+      }
+      const baselineSha = opts.baselineSha ?? (await this.resolveRef(opts.repoPath, opts.baseRef));
+      const branchExists =
+        (
+          await git(opts.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], {
+            allowFailure: true,
+          })
+        ).exitCode === 0;
+      await mkdir(join(this.root, opts.projectSlug, 'worktrees'), { recursive: true });
+      await git(
+        opts.repoPath,
+        branchExists
+          ? ['worktree', 'add', worktree, branch]
+          : ['worktree', 'add', '-b', branch, worktree, baselineSha],
+      );
+      return { path: worktree, branch, baselineSha, repoPath: opts.repoPath, lockPath: lock };
+    } catch (e) {
+      await rm(lock, { force: true });
+      throw e;
+    }
+  }
+
+  private async lock(lockPath: string, owner: string): Promise<void> {
+    try {
+      const fh = await open(lockPath, 'wx');
+      await fh.writeFile(JSON.stringify({ owner, pid: process.pid, at: new Date().toISOString() }));
+      await fh.close();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      const holder = JSON.parse(await readFile(lockPath, 'utf8').catch(() => '{}')) as { owner?: string };
+      if (holder.owner === owner) return; // re-entrant for the same lease owner (crash recovery)
+      throw new FactoryError('WORKSPACE_LOCKED', `workspace locked by ${holder.owner ?? 'unknown'}`, {
+        lockPath,
+      });
+    }
+  }
+
+  async release(ws: Pick<Workspace, 'lockPath'>): Promise<void> {
+    await rm(ws.lockPath, { force: true });
+  }
+
+  /** All changes relative to the baseline, including uncommitted and untracked files. */
+  async diff(ws: Workspace): Promise<WorkspaceDiff> {
+    await git(ws.path, ['add', '--intent-to-add', '--all']);
+    const nameStatus = (await git(ws.path, ['diff', '--name-status', '--no-renames', ws.baselineSha])).stdout;
+    const patch = (await git(ws.path, ['diff', '--no-color', '--no-renames', ws.baselineSha])).stdout;
+    const files: ChangedFile[] = nameStatus
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [code, ...rest] = l.split('\t');
+        const status = code?.startsWith('A')
+          ? 'added'
+          : code?.startsWith('D')
+            ? 'deleted'
+            : code?.startsWith('R')
+              ? 'renamed'
+              : 'modified';
+        return { path: rest.join('\t'), status } as ChangedFile;
+      });
+    const headSha = (await git(ws.path, ['rev-parse', 'HEAD'])).stdout.trim();
+    return { files, patch, headSha };
+  }
+
+  /** Commit everything in the worktree as the factory (never as an agent). Returns the new HEAD or null if nothing changed. */
+  async commit(ws: Workspace, message: string): Promise<string | null> {
+    await git(ws.path, ['add', '--all']);
+    const staged = await git(ws.path, ['diff', '--cached', '--quiet'], { allowFailure: true });
+    if (staged.exitCode === 0) return null;
+    await git(ws.path, [...FACTORY_AUTHOR, 'commit', '--no-verify', '-m', message]);
+    return (await git(ws.path, ['rev-parse', 'HEAD'])).stdout.trim();
+  }
+
+  /** Discard uncommitted changes (e.g. after a rejected scope violation). Committed history is kept. */
+  async resetToHead(ws: Workspace): Promise<void> {
+    await git(ws.path, ['reset', '--hard', 'HEAD']);
+    await git(ws.path, ['clean', '-fd']);
+  }
+
+  /** True when the target branch moved since the baseline (revalidation required before merge). */
+  async baselineMoved(ws: Workspace, targetRef: string): Promise<boolean> {
+    return (await this.resolveRef(ws.repoPath, targetRef)) !== ws.baselineSha;
+  }
+
+  /** Remove the worktree directory; the branch is kept for review/PR. */
+  async cleanup(ws: Workspace): Promise<void> {
+    await git(ws.repoPath, ['worktree', 'remove', '--force', ws.path], { allowFailure: true });
+    await this.release(ws);
+  }
+
+  /** Remove a task's worktree by its recorded path, only if git knows it as a worktree of this repo. */
+  async removeWorktree(repoPath: string, worktreePath: string): Promise<boolean> {
+    const list = (await git(repoPath, ['worktree', 'list', '--porcelain'])).stdout;
+    if (!list.split('\n').some((l) => l === `worktree ${worktreePath}`)) return false;
+    await git(repoPath, ['worktree', 'remove', '--force', worktreePath]);
+    return true;
+  }
+
+  /** Rename a branch out of the way (keeping its history) so the task can restart from the target. */
+  async archiveBranch(repoPath: string, branch: string, archiveName: string): Promise<void> {
+    await git(repoPath, ['check-ref-format', '--branch', archiveName]);
+    await git(repoPath, ['branch', '-m', branch, archiveName]);
+  }
+
+  /** The worktree (if any) that has `branch` checked out, and whether it has uncommitted tracked changes. */
+  async checkoutOf(repoPath: string, branch: string): Promise<{ path: string; clean: boolean } | null> {
+    const list = (await git(repoPath, ['worktree', 'list', '--porcelain'])).stdout;
+    let path: string | null = null;
+    for (const line of list.split('\n')) {
+      if (line.startsWith('worktree ')) path = line.slice('worktree '.length);
+      else if (line === `branch refs/heads/${branch}` && path) {
+        const dirty = (await git(path, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+        return { path, clean: dirty === '' };
+      }
+    }
+    return null;
+  }
+
+  async isAncestor(repoPath: string, ancestor: string, descendant: string): Promise<boolean> {
+    return (
+      (await git(repoPath, ['merge-base', '--is-ancestor', ancestor, descendant], { allowFailure: true }))
+        .exitCode === 0
+    );
+  }
+
+  /**
+   * Integrate `headSha` into `targetBranch` without touching any human checkout:
+   * fast-forward when the target has not moved, otherwise build a merge commit in a throwaway
+   * detached worktree (returned so the caller can revalidate it before publishing).
+   */
+  async prepareIntegration(opts: {
+    projectSlug: string;
+    repoPath: string;
+    targetBranch: string;
+    headSha: string;
+    taskKey: string;
+    message: string;
+  }): Promise<Integration> {
+    const targetSha = await this.resolveRef(opts.repoPath, `refs/heads/${opts.targetBranch}`);
+    if (await this.isAncestor(opts.repoPath, opts.headSha, targetSha))
+      return { kind: 'already-merged', targetSha };
+    if (await this.isAncestor(opts.repoPath, targetSha, opts.headSha))
+      return { kind: 'fast-forward', targetSha, newSha: opts.headSha };
+    if (!SAFE_SEGMENT.test(opts.projectSlug) || !SAFE_SEGMENT.test(opts.taskKey))
+      throw new FactoryError('VALIDATION_FAILED', 'project slug and task key must be simple path segments');
+    await git(opts.repoPath, ['worktree', 'prune']);
+    const dir = join(this.root, opts.projectSlug, 'merges');
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${opts.taskKey}-${Date.now().toString(36)}`);
+    await git(opts.repoPath, ['worktree', 'add', '--detach', path, targetSha]);
+    const merged = await git(
+      path,
+      [...FACTORY_AUTHOR, 'merge', '--no-ff', '--no-verify', '-m', opts.message, opts.headSha],
+      { allowFailure: true },
+    );
+    if (merged.exitCode !== 0) {
+      const files = (
+        await git(path, ['diff', '--name-only', '--diff-filter=U'], { allowFailure: true })
+      ).stdout
+        .split('\n')
+        .filter(Boolean);
+      await git(path, ['merge', '--abort'], { allowFailure: true });
+      await this.removeWorktree(opts.repoPath, path);
+      return {
+        kind: 'conflict',
+        targetSha,
+        files,
+        detail: (merged.stdout + merged.stderr).trim().slice(-2000),
+      };
+    }
+    const newSha = (await git(path, ['rev-parse', 'HEAD'])).stdout.trim();
+    return { kind: 'merge', targetSha, newSha, path };
+  }
+
+  /**
+   * Move `targetBranch` from `expectedSha` to `newSha` (which must descend from it).
+   * A checked-out target is fast-forwarded in place only when clean; otherwise the ref is
+   * compare-and-swapped, so a concurrent move of the target is never overwritten.
+   */
+  async publish(opts: {
+    repoPath: string;
+    targetBranch: string;
+    newSha: string;
+    expectedSha: string;
+  }): Promise<{ via: 'checkout-fast-forward' | 'update-ref'; checkout: string | null }> {
+    const checkout = await this.checkoutOf(opts.repoPath, opts.targetBranch);
+    if (checkout) {
+      if (!checkout.clean)
+        throw new FactoryError(
+          'WORKSPACE_ERROR',
+          `${opts.targetBranch} is checked out at ${checkout.path} with uncommitted changes; commit or stash them, then merge again`,
+          { checkout: checkout.path },
+        );
+      const head = (await git(checkout.path, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (head !== opts.expectedSha)
+        throw new FactoryError('WORKSPACE_ERROR', `${opts.targetBranch} moved during the merge; merge again`);
+      await git(checkout.path, ['merge', '--ff-only', '--no-verify', opts.newSha]);
+      return { via: 'checkout-fast-forward', checkout: checkout.path };
+    }
+    await git(opts.repoPath, [
+      'update-ref',
+      `refs/heads/${opts.targetBranch}`,
+      opts.newSha,
+      opts.expectedSha,
+    ]);
+    return { via: 'update-ref', checkout: null };
+  }
+}
+
+export type Integration =
+  | { kind: 'already-merged'; targetSha: string }
+  | { kind: 'fast-forward'; targetSha: string; newSha: string }
+  | { kind: 'merge'; targetSha: string; newSha: string; path: string }
+  | { kind: 'conflict'; targetSha: string; files: string[]; detail: string };

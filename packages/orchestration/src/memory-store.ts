@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { FactoryError, type FactoryEvent, type TaskState } from '@factory/contracts';
+import type {
+  ApprovalRecord,
+  ExecutionRecord,
+  FactoryStore,
+  GateRecord,
+  JobRecord,
+  JobType,
+  NewTask,
+  ProjectRecord,
+  ReviewRecord,
+  StepRecord,
+  TaskRecord,
+} from './store.js';
+
+const iso = () => new Date().toISOString();
+const clone = <T>(v: T): T => structuredClone(v);
+
+/** In-memory FactoryStore for unit tests and local experiments. Same semantics as the Prisma store. */
+export class InMemoryFactoryStore implements FactoryStore {
+  projects = new Map<string, ProjectRecord>();
+  tasks = new Map<string, TaskRecord>();
+  steps = new Map<string, StepRecord>();
+  executions = new Map<string, ExecutionRecord>();
+  gates: GateRecord[] = [];
+  reviews: ReviewRecord[] = [];
+  approvals = new Map<string, ApprovalRecord>();
+  audit: FactoryEvent[] = [];
+  jobs = new Map<string, JobRecord>();
+
+  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
+    if ([...this.projects.values()].some((x) => x.slug === p.slug))
+      throw new FactoryError('VALIDATION_FAILED', `project slug ${p.slug} exists`);
+    const rec = { ...clone(p), id: randomUUID(), createdAt: iso() };
+    this.projects.set(rec.id, rec);
+    return clone(rec);
+  }
+  async getProject(id: string) {
+    return clone(this.projects.get(id) ?? null);
+  }
+  async listProjects() {
+    return clone([...this.projects.values()]);
+  }
+
+  async createTask(t: NewTask, initialAudit: FactoryEvent) {
+    const rec: TaskRecord = {
+      ...clone(t),
+      id: initialAudit.taskId ?? randomUUID(),
+      state: 'DRAFT',
+      runNumber: 1,
+      reviewCycles: 0,
+      branch: null,
+      baselineSha: null,
+      worktreePath: null,
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
+    this.tasks.set(rec.id, rec);
+    this.audit.push(clone({ ...initialAudit, taskId: rec.id }));
+    return clone(rec);
+  }
+  async getTask(id: string) {
+    return clone(this.tasks.get(id) ?? null);
+  }
+  async listTasks(filter: { projectId?: string; state?: TaskState } = {}) {
+    return clone(
+      [...this.tasks.values()].filter(
+        (t) =>
+          (!filter.projectId || t.projectId === filter.projectId) &&
+          (!filter.state || t.state === filter.state),
+      ),
+    );
+  }
+  async nextTaskKey(projectId: string) {
+    const n = [...this.tasks.values()].filter((t) => t.projectId === projectId).length + 1;
+    return `TASK-${String(n).padStart(3, '0')}`;
+  }
+  async transitionTask(
+    id: string,
+    from: TaskState,
+    to: TaskState,
+    audit: FactoryEvent,
+    patch: Partial<TaskRecord> = {},
+  ) {
+    const t = this.tasks.get(id);
+    if (!t) throw new FactoryError('NOT_FOUND', `task ${id}`);
+    if (t.state !== from)
+      throw new FactoryError('INVALID_TRANSITION', `task ${id} is ${t.state}, expected ${from}`);
+    Object.assign(t, clone(patch), { state: to, updatedAt: iso() });
+    this.audit.push(clone(audit));
+    return clone(t);
+  }
+  async updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>) {
+    const t = this.tasks.get(id);
+    if (!t) throw new FactoryError('NOT_FOUND', `task ${id}`);
+    Object.assign(t, clone(patch), { updatedAt: iso() });
+    return clone(t);
+  }
+
+  private stepKey = (taskId: string, run: number, name: string, cycle: number) =>
+    `${taskId}|${run}|${name}|${cycle}`;
+  async getStep(taskId: string, runNumber: number, name: string, cycle: number) {
+    return clone(this.steps.get(this.stepKey(taskId, runNumber, name, cycle)) ?? null);
+  }
+  async completeStep(s: Omit<StepRecord, 'completedAt'>) {
+    const key = this.stepKey(s.taskId, s.runNumber, s.name, s.cycle);
+    const existing = this.steps.get(key);
+    if (existing) return clone(existing);
+    const rec = { ...clone(s), completedAt: iso() };
+    this.steps.set(key, rec);
+    return clone(rec);
+  }
+
+  async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {
+    const rec: ExecutionRecord = { ...clone(e), status: 'running', finishedAt: null, result: null };
+    this.executions.set(rec.id, rec);
+    return clone(rec);
+  }
+  async finishExecution(id: string, result: ExecutionRecord['result'] & object) {
+    const e = this.executions.get(id);
+    if (!e) throw new FactoryError('NOT_FOUND', `execution ${id}`);
+    Object.assign(e, { status: result.status, result: clone(result), finishedAt: iso() });
+    return clone(e);
+  }
+  async getExecution(id: string) {
+    return clone(this.executions.get(id) ?? null);
+  }
+  async listExecutions(taskId: string) {
+    return clone([...this.executions.values()].filter((e) => e.taskId === taskId));
+  }
+
+  async saveGateResults(taskId: string, runNumber: number, cycle: number, results: GateRecord['result'][]) {
+    const recs = results.map((result) => ({
+      id: randomUUID(),
+      taskId,
+      runNumber,
+      cycle,
+      result: clone(result),
+      createdAt: iso(),
+    }));
+    this.gates.push(...recs);
+    return clone(recs);
+  }
+  async listGateResults(taskId: string) {
+    return clone(this.gates.filter((g) => g.taskId === taskId));
+  }
+
+  async saveReview(r: Omit<ReviewRecord, 'id' | 'createdAt'>) {
+    const rec = { ...clone(r), id: randomUUID(), createdAt: iso() };
+    this.reviews.push(rec);
+    return clone(rec);
+  }
+  async listReviews(taskId: string) {
+    return clone(this.reviews.filter((r) => r.taskId === taskId));
+  }
+
+  async createApproval(
+    a: Omit<ApprovalRecord, 'id' | 'createdAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionNote'>,
+  ) {
+    const rec: ApprovalRecord = {
+      ...clone(a),
+      id: randomUUID(),
+      status: 'pending',
+      decidedBy: null,
+      decidedAt: null,
+      decisionNote: null,
+      createdAt: iso(),
+    };
+    this.approvals.set(rec.id, rec);
+    return clone(rec);
+  }
+  async getApproval(id: string) {
+    return clone(this.approvals.get(id) ?? null);
+  }
+  async listApprovals(filter: { status?: ApprovalRecord['status']; taskId?: string } = {}) {
+    return clone(
+      [...this.approvals.values()].filter(
+        (a) =>
+          (!filter.status || a.status === filter.status) && (!filter.taskId || a.taskId === filter.taskId),
+      ),
+    );
+  }
+  async decideApproval(
+    id: string,
+    status: 'approved' | 'rejected' | 'expired',
+    by: string,
+    note: string | null,
+  ) {
+    const a = this.approvals.get(id);
+    if (!a) throw new FactoryError('NOT_FOUND', `approval ${id}`);
+    if (a.status !== 'pending')
+      throw new FactoryError('VALIDATION_FAILED', `approval ${id} already ${a.status}`);
+    Object.assign(a, { status, decidedBy: by, decidedAt: iso(), decisionNote: note });
+    return clone(a);
+  }
+
+  async appendAudit(e: FactoryEvent) {
+    this.audit.push(clone(e));
+  }
+  async listAudit(filter: { taskId?: string; projectId?: string; limit?: number }) {
+    const all = this.audit.filter(
+      (e) =>
+        (!filter.taskId || e.taskId === filter.taskId) &&
+        (!filter.projectId || e.projectId === filter.projectId),
+    );
+    return clone(all.slice(-(filter.limit ?? 500)));
+  }
+
+  async enqueueJob(j: { type: JobType; taskId: string; idempotencyKey: string; maxAttempts?: number }) {
+    const existing = [...this.jobs.values()].find((x) => x.idempotencyKey === j.idempotencyKey);
+    if (existing) return clone(existing);
+    const rec: JobRecord = {
+      id: randomUUID(),
+      type: j.type,
+      taskId: j.taskId,
+      status: 'queued',
+      attempts: 0,
+      maxAttempts: j.maxAttempts ?? 3,
+      runAfter: iso(),
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      idempotencyKey: j.idempotencyKey,
+      lastError: null,
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
+    this.jobs.set(rec.id, rec);
+    return clone(rec);
+  }
+  async claimJob(owner: string, leaseMs: number) {
+    const now = Date.now();
+    const due = [...this.jobs.values()]
+      .filter(
+        (j) =>
+          (j.status === 'queued' && Date.parse(j.runAfter) <= now) ||
+          (j.status === 'running' && j.leaseExpiresAt && Date.parse(j.leaseExpiresAt) < now),
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    if (!due) return null;
+    Object.assign(due, {
+      status: 'running',
+      attempts: due.attempts + 1,
+      leaseOwner: owner,
+      leaseExpiresAt: new Date(now + leaseMs).toISOString(),
+      updatedAt: iso(),
+    });
+    return clone(due);
+  }
+  async heartbeatJob(id: string, owner: string, leaseMs: number) {
+    const j = this.jobs.get(id);
+    if (!j || j.leaseOwner !== owner || j.status !== 'running') return false;
+    j.leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString();
+    return true;
+  }
+  async completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled') {
+    const j = this.jobs.get(id);
+    if (j && j.leaseOwner === owner)
+      Object.assign(j, { status, leaseOwner: null, leaseExpiresAt: null, updatedAt: iso() });
+  }
+  async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
+    const j = this.jobs.get(id);
+    if (!j) throw new FactoryError('NOT_FOUND', `job ${id}`);
+    if (j.leaseOwner !== owner) return clone(j);
+    const dead = retryInMs === null || j.attempts >= j.maxAttempts;
+    Object.assign(j, {
+      status: dead ? 'dead' : 'queued',
+      lastError: error,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      runAfter: new Date(Date.now() + (retryInMs ?? 0)).toISOString(),
+      updatedAt: iso(),
+    });
+    return clone(j);
+  }
+  async getJob(id: string) {
+    return clone(this.jobs.get(id) ?? null);
+  }
+}

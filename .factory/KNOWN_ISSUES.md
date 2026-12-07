@@ -1,0 +1,13 @@
+# Known issues and limitations
+
+1. **Local merge only, no pull requests.** `task merge` integrates into the local default branch; there is no push or `gh pr` flow yet. Merge conflicts are not resolved by an agent: retry re-implements from the current target (the old branch is archived).
+2. **Single-task runs.** Dependents are released to READY when a prerequisite completes, but they are not run automatically, and there is no DAG cycle detection yet (M4).
+3. **Review findings are not independently verified** by deterministic reproduction before being returned to the implementer (planned in M3/M7).
+4. **Gate E (security scans) and gate C defaults** are not configured automatically; projects declare gate commands explicitly.
+5. **Claude Code cost:** user-level settings and plugins load into factory runs (`--setting-sources user`), inflating cached context. See RISKS R5.
+6. **Codex usage is tokens only** (no USD); cost-based budgets apply to Claude only. Codex usage is `source: reported` tokens.
+7. **No cleanup policy** for `var/workspaces` and `var/artifacts`; worktrees are kept for inspection.
+8. **Approval expiry** is checked when someone decides, not by a background sweeper.
+9. **CLI and API run TypeScript through tsx** (no build artefact); a bundled CLI is needed to install it outside the repo.
+10. **CI workflow is untested on GitHub** (the repo has no remote yet).
+11. **Prisma 6 dev-tool advisories** (RISKS R4).

@@ -1,0 +1,229 @@
+import type {
+  AgentExecutionResult,
+  AgentRole,
+  ExecutionMode,
+  FactoryEvent,
+  GateResult,
+  ProviderId,
+  ReviewResult,
+  RiskLevel,
+  TaskKind,
+  TaskState,
+} from '@factory/contracts';
+import type { GateCommand } from '@factory/quality-gates';
+
+export interface ProjectRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  repositoryPath: string;
+  defaultBranch: string;
+  gates: GateCommand[];
+  createdAt: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  projectId: string;
+  key: string;
+  kind: TaskKind;
+  title: string;
+  objective: string;
+  description: string;
+  acceptanceCriteria: string[];
+  allowedPaths: string[];
+  requiredTests: string[];
+  role: AgentRole;
+  risk: RiskLevel;
+  riskReasons: string[];
+  implementerProvider: ProviderId | null;
+  reviewerProvider: ProviderId | null;
+  dependsOn: string[];
+  state: TaskState;
+  /** Incremented by each retry; workflow checkpoints are scoped to a run. */
+  runNumber: number;
+  /** Completed repair cycles in the current run. */
+  reviewCycles: number;
+  branch: string | null;
+  baselineSha: string | null;
+  worktreePath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExecutionRecordStatus = 'running' | AgentExecutionResult['status'];
+
+export interface ExecutionRecord {
+  id: string;
+  projectId: string;
+  taskId: string;
+  provider: ProviderId;
+  providerVersion: string | null;
+  mode: ExecutionMode;
+  runNumber: number;
+  cycle: number;
+  correlationId: string;
+  status: ExecutionRecordStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  result: AgentExecutionResult | null;
+  eventsArtifact: string | null;
+}
+
+export interface StepRecord {
+  taskId: string;
+  runNumber: number;
+  name: string;
+  cycle: number;
+  output: Record<string, unknown>;
+  completedAt: string;
+}
+
+export interface GateRecord {
+  id: string;
+  taskId: string;
+  runNumber: number;
+  cycle: number;
+  result: GateResult;
+  createdAt: string;
+}
+
+export interface ReviewRecord {
+  id: string;
+  taskId: string;
+  executionId: string;
+  provider: ProviderId;
+  runNumber: number;
+  cycle: number;
+  review: ReviewResult;
+  createdAt: string;
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired';
+
+export interface ApprovalRecord {
+  id: string;
+  projectId: string;
+  taskId: string;
+  action: 'merge';
+  status: ApprovalStatus;
+  risk: RiskLevel;
+  justification: string;
+  /** The exact artifact this approval is bound to (branch head). */
+  boundRef: string;
+  boundSha: string;
+  evidence: Record<string, unknown>;
+  requiredRole: string;
+  requestedBy: string;
+  expiresAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+}
+
+export type JobType = 'run_task' | 'merge_task';
+
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
+
+export interface JobRecord {
+  id: string;
+  type: JobType;
+  taskId: string;
+  status: JobStatus;
+  attempts: number;
+  maxAttempts: number;
+  runAfter: string;
+  leaseOwner: string | null;
+  leaseExpiresAt: string | null;
+  idempotencyKey: string;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewTask = Omit<
+  TaskRecord,
+  | 'id'
+  | 'state'
+  | 'runNumber'
+  | 'reviewCycles'
+  | 'branch'
+  | 'baselineSha'
+  | 'worktreePath'
+  | 'createdAt'
+  | 'updatedAt'
+>;
+
+/**
+ * Persistence port for the control plane. Implementations must make `transitionTask`
+ * atomic (compare-and-set on the current state + audit event in one transaction).
+ */
+export interface FactoryStore {
+  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
+  getProject(id: string): Promise<ProjectRecord | null>;
+  listProjects(): Promise<ProjectRecord[]>;
+
+  createTask(t: NewTask, initialAudit: FactoryEvent): Promise<TaskRecord>;
+  getTask(id: string): Promise<TaskRecord | null>;
+  listTasks(filter?: { projectId?: string; state?: TaskState }): Promise<TaskRecord[]>;
+  nextTaskKey(projectId: string): Promise<string>;
+  /** Compare-and-set the task state and append the audit event atomically. Throws if `from` is stale. */
+  transitionTask(
+    id: string,
+    from: TaskState,
+    to: TaskState,
+    audit: FactoryEvent,
+    patch?: Partial<TaskRecord>,
+  ): Promise<TaskRecord>;
+  updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>): Promise<TaskRecord>;
+
+  getStep(taskId: string, runNumber: number, name: string, cycle: number): Promise<StepRecord | null>;
+  completeStep(step: Omit<StepRecord, 'completedAt'>): Promise<StepRecord>;
+
+  createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>): Promise<ExecutionRecord>;
+  finishExecution(id: string, result: AgentExecutionResult): Promise<ExecutionRecord>;
+  getExecution(id: string): Promise<ExecutionRecord | null>;
+  listExecutions(taskId: string): Promise<ExecutionRecord[]>;
+
+  saveGateResults(
+    taskId: string,
+    runNumber: number,
+    cycle: number,
+    results: GateResult[],
+  ): Promise<GateRecord[]>;
+  listGateResults(taskId: string): Promise<GateRecord[]>;
+
+  saveReview(r: Omit<ReviewRecord, 'id' | 'createdAt'>): Promise<ReviewRecord>;
+  listReviews(taskId: string): Promise<ReviewRecord[]>;
+
+  createApproval(
+    a: Omit<ApprovalRecord, 'id' | 'createdAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionNote'>,
+  ): Promise<ApprovalRecord>;
+  getApproval(id: string): Promise<ApprovalRecord | null>;
+  listApprovals(filter?: { status?: ApprovalStatus; taskId?: string }): Promise<ApprovalRecord[]>;
+  decideApproval(
+    id: string,
+    status: 'approved' | 'rejected' | 'expired',
+    by: string,
+    note: string | null,
+  ): Promise<ApprovalRecord>;
+
+  appendAudit(e: FactoryEvent): Promise<void>;
+  listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;
+
+  /** Idempotent: returns the existing job when the key was already enqueued. */
+  enqueueJob(j: {
+    type: JobType;
+    taskId: string;
+    idempotencyKey: string;
+    maxAttempts?: number;
+  }): Promise<JobRecord>;
+  /** Claim one due job (queued, or running with an expired lease). */
+  claimJob(owner: string, leaseMs: number): Promise<JobRecord | null>;
+  heartbeatJob(id: string, owner: string, leaseMs: number): Promise<boolean>;
+  completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled'): Promise<void>;
+  failJob(id: string, owner: string, error: string, retryInMs: number | null): Promise<JobRecord>;
+  getJob(id: string): Promise<JobRecord | null>;
+}

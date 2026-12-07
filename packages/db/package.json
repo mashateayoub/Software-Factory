@@ -1,0 +1,14 @@
+{
+  "name": "@factory/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "@factory/contracts": "*",
+    "@factory/orchestration": "*"
+  }
+}

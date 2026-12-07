@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
+import { ReviewResultSchema } from '@factory/contracts';
+import { ClaudeCodeProvider } from '../src/index.js';
+import { fixture, makeRequest } from '../../../tests/support/request.js';
+
+const bin = fixture('bin/fake-claude.mjs');
+const provider = (env: Record<string, string> = {}) => new ClaudeCodeProvider({ binary: bin, extraEnv: env });
+
+/** Copy a fixture with its `/ws` paths rewritten to a real temp workspace. */
+function workspaceFixture(name: string) {
+  const ws = mkdtempSync(join(tmpdir(), 'claude-ws-'));
+  const file = join(ws, '..', `${name}-${Math.random().toString(36).slice(2)}.jsonl`);
+  writeFileSync(file, readFileSync(fixture(`jsonl/${name}.jsonl`), 'utf8').replaceAll('/ws/', `${ws}/`));
+  return { ws, file };
+}
+
+describe('ClaudeCodeProvider (fake binary)', () => {
+  it('discovers capabilities and auth method', async () => {
+    const p = provider();
+    expect(await p.getCapabilities()).toMatchObject({
+      installed: true,
+      version: '2.1.337',
+      structuredOutput: true,
+      budgetLimit: true,
+      toolAllowlist: true,
+    });
+    expect(await p.healthCheck()).toMatchObject({
+      status: 'healthy',
+      authenticated: true,
+      authMethod: 'claude.ai',
+    });
+  });
+
+  it('review: read-only tools, no write tools even if requested, structured findings parsed', async () => {
+    const { ws, file } = workspaceFixture('claude-review');
+    const argvOut = join(ws, '..', `argv-${Date.now()}.json`);
+    const p = provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut });
+    const r = await runToCompletion(
+      p,
+      makeRequest({
+        mode: 'review',
+        workspacePath: ws,
+        allowedTools: ['Read', 'Edit'],
+        outputSchema: toProviderJsonSchema(ReviewResultSchema),
+        maxBudgetUsd: 0.5,
+      }),
+    );
+    expect(r.status).toBe('succeeded');
+    expect(ReviewResultSchema.parse(r.structuredOutput).findings[0]?.severity).toBe('high');
+    expect(r.usage).toMatchObject({ source: 'reported', costUsd: 0.0123, inputTokens: 900 });
+    expect(r.commandsExecuted).toEqual(['git diff HEAD']);
+    const argv = JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    const allowed = argv[argv.indexOf('--allowedTools') + 1]!;
+    expect(allowed).toBe('Read');
+    expect(argv[argv.indexOf('--disallowedTools') + 1]).toMatch(/Edit/);
+    expect(argv).toEqual(
+      expect.arrayContaining([
+        '--permission-mode',
+        'dontAsk',
+        '--setting-sources',
+        'user',
+        '--strict-mcp-config',
+        '--max-budget-usd',
+        '0.5',
+      ]),
+    );
+    expect(argv.join(' ')).not.toMatch(/bypassPermissions|dangerously/);
+  });
+
+  it('implement: tracks file changes relative to the workspace and parses JSON from result text', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const r = await runToCompletion(
+      provider({ FAKE_FIXTURE: file }),
+      makeRequest({ workspacePath: ws, outputSchema: { type: 'object' } }),
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.filesCreated).toEqual(['src/new.js']);
+    expect(r.filesModified).toEqual(['src/math.js']);
+    expect(r.structuredOutput).toEqual({ summary: 'ok', testsAddedOrUpdated: [], remainingIssues: [] });
+  });
+
+  it('maps budget stop to budget_exhausted', async () => {
+    const r = await runToCompletion(
+      provider({ FAKE_FIXTURE: fixture('jsonl/claude-budget.jsonl'), FAKE_EXIT: '1' }),
+      makeRequest({ workspacePath: tmpdir() }),
+    );
+    expect(r.status).toBe('budget_exhausted');
+    expect(r.error?.code).toBe('BUDGET_EXHAUSTED');
+  });
+
+  it('fails when no result event arrives', async () => {
+    const r = await runToCompletion(provider({}), makeRequest({ workspacePath: tmpdir() }));
+    expect(r.status).toBe('failed');
+  });
+
+  it('enforces timeouts', async () => {
+    const r = await runToCompletion(
+      provider({ FAKE_SLEEP_MS: '10000' }),
+      makeRequest({ workspacePath: tmpdir(), timeoutMs: 400 }),
+    );
+    expect(r.status).toBe('timed_out');
+  });
+});

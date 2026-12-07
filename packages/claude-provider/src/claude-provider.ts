@@ -1,0 +1,295 @@
+import { relative, isAbsolute } from 'node:path';
+import {
+  UNKNOWN_USAGE,
+  type AgentExecutionEvent,
+  type AgentExecutionRequest,
+  type AgentExecutionResult,
+  type ProviderCapabilities,
+  type ProviderHealth,
+} from '@factory/contracts';
+import {
+  CancellationRegistry,
+  buildPrompt,
+  classifyCliFailure,
+  extractJson,
+  minimalEnv,
+  now,
+  parseJsonLine,
+  runProcess,
+  streamProcess,
+  tail,
+  type AgentProvider,
+  type ProcessOutcome,
+} from '@factory/provider-sdk';
+import { assertProviderArgvSafe } from '@factory/policy-engine';
+import { newClaudeState, parseClaudeLine, type ClaudeParseState } from './claude-events.js';
+
+export interface ClaudeCodeProviderOptions {
+  binary?: string;
+  extraEnv?: Record<string, string>;
+}
+
+const CLAUDE_ENV_KEYS = [
+  'CLAUDE_CONFIG_DIR',
+  'ANTHROPIC_API_KEY',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+];
+
+/** Read-only tools for reviewers/planners; git inspection only. */
+export const CLAUDE_READ_ONLY_TOOLS = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Bash(git diff:*)',
+  'Bash(git log:*)',
+  'Bash(git show:*)',
+  'Bash(git status:*)',
+];
+/** Default implementer tools: edit files in the worktree and run project test/lint commands. */
+export const CLAUDE_IMPLEMENT_TOOLS = [
+  ...CLAUDE_READ_ONLY_TOOLS,
+  'Edit',
+  'Write',
+  'Bash(npm test:*)',
+  'Bash(npm run:*)',
+  'Bash(npx vitest:*)',
+  'Bash(node --test:*)',
+];
+const WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+
+export class ClaudeCodeProvider implements AgentProvider {
+  readonly id = 'claude-code' as const;
+  private readonly binary: string;
+  private readonly cancellations = new CancellationRegistry();
+  private capabilities?: ProviderCapabilities;
+
+  constructor(private readonly opts: ClaudeCodeProviderOptions = {}) {
+    this.binary = opts.binary ?? 'claude';
+  }
+
+  private env() {
+    return minimalEnv(CLAUDE_ENV_KEYS, this.opts.extraEnv);
+  }
+
+  async getCapabilities(): Promise<ProviderCapabilities> {
+    if (this.capabilities) return this.capabilities;
+    const v = await runProcess([this.binary, '--version'], { env: this.env(), timeoutMs: 15_000 });
+    const installed = v.exitCode === 0;
+    const help = installed
+      ? (await runProcess([this.binary, '--help'], { env: this.env(), timeoutMs: 15_000 })).stdout
+      : '';
+    const has = (flag: string) => help.includes(flag);
+    this.capabilities = {
+      provider: 'claude-code',
+      installed,
+      version: installed ? (/(\d+\.\d+\.\d+[\w.-]*)/.exec(v.stdout)?.[1] ?? v.stdout.trim()) : null,
+      streaming: has('stream-json'),
+      structuredOutput: has('--json-schema'),
+      sessionResume: has('--resume'),
+      sandboxModes: has('--permission-mode') ? ['read-only', 'workspace-write'] : [],
+      budgetLimit: has('--max-budget-usd'),
+      toolAllowlist: has('--allowedTools') || has('--allowed-tools'),
+      mcp: has('--mcp-config'),
+      supportsModes: ['implement', 'review', 'plan'],
+    };
+    return this.capabilities;
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const caps = await this.getCapabilities();
+    const checkedAt = now();
+    if (!caps.installed)
+      return {
+        provider: 'claude-code',
+        status: 'unavailable',
+        installed: false,
+        authenticated: null,
+        authMethod: null,
+        version: null,
+        detail: 'claude binary not found',
+        checkedAt,
+      };
+    const r = await runProcess([this.binary, 'auth', 'status'], { env: this.env(), timeoutMs: 15_000 });
+    const status = parseJsonLine(r.stdout.replace(/\n/g, ' '));
+    const authenticated = status ? status.loggedIn === true : r.exitCode === 0 && /logged in/i.test(r.stdout);
+    const authMethod = status && typeof status.authMethod === 'string' ? status.authMethod : null;
+    return {
+      provider: 'claude-code',
+      status: authenticated ? 'healthy' : 'unavailable',
+      installed: true,
+      authenticated,
+      authMethod,
+      version: caps.version,
+      detail: authenticated
+        ? `authenticated (${authMethod ?? 'unknown method'})`
+        : 'not authenticated: run `claude auth login`',
+      checkedAt,
+    };
+  }
+
+  async cancel(executionId: string): Promise<void> {
+    this.cancellations.cancel(executionId);
+  }
+
+  /** Build argv. Read-only modes can never receive write tools, whatever the request says. */
+  buildArgv(req: AgentExecutionRequest): string[] {
+    const readOnly = req.mode !== 'implement' || req.policy.sandbox === 'read-only';
+    const requested = req.allowedTools.length
+      ? req.allowedTools
+      : readOnly
+        ? CLAUDE_READ_ONLY_TOOLS
+        : CLAUDE_IMPLEMENT_TOOLS;
+    const allowed = readOnly ? requested.filter((t) => !WRITE_TOOLS.includes(t.split('(')[0]!)) : requested;
+    const denied = [
+      ...new Set([...req.deniedTools, 'WebFetch', 'WebSearch', ...(readOnly ? WRITE_TOOLS : [])]),
+    ];
+    const argv = [
+      this.binary,
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--permission-mode',
+      'dontAsk',
+      '--setting-sources',
+      'user',
+      '--strict-mcp-config',
+      '--no-session-persistence',
+      '--allowedTools',
+      allowed.join(','),
+      '--disallowedTools',
+      denied.join(','),
+    ];
+    if (req.model) argv.push('--model', req.model);
+    if (req.maxBudgetUsd) argv.push('--max-budget-usd', String(req.maxBudgetUsd));
+    if (req.maxIterations) argv.push('--max-turns', String(req.maxIterations));
+    if (req.outputSchema) argv.push('--json-schema', JSON.stringify(req.outputSchema));
+    assertProviderArgvSafe(argv);
+    return argv;
+  }
+
+  async *execute(req: AgentExecutionRequest): AsyncGenerator<AgentExecutionEvent> {
+    const caps = await this.getCapabilities();
+    const controller = this.cancellations.register(req.executionId);
+    const state = newClaudeState();
+    try {
+      yield {
+        type: 'started',
+        executionId: req.executionId,
+        at: now(),
+        provider: 'claude-code',
+        ...(caps.version ? { providerVersion: caps.version } : {}),
+      };
+      const stream = streamProcess(this.buildArgv(req), {
+        cwd: req.workspacePath,
+        env: this.env(),
+        input: buildPrompt(req),
+        timeoutMs: req.timeoutMs,
+        signal: controller.signal,
+      });
+      let outcome: ProcessOutcome;
+      while (true) {
+        const next = await stream.next();
+        if (next.done) {
+          outcome = next.value;
+          break;
+        }
+        for (const e of parseClaudeLine(next.value, req.executionId, state)) yield e;
+      }
+      yield {
+        type: 'completed',
+        executionId: req.executionId,
+        at: now(),
+        result: this.toResult(outcome, state, req),
+      };
+    } finally {
+      this.cancellations.release(req.executionId);
+    }
+  }
+
+  private toResult(
+    o: ProcessOutcome,
+    state: ClaudeParseState,
+    req: AgentExecutionRequest,
+  ): AgentExecutionResult {
+    const rel = (p: string) => (isAbsolute(p) ? relative(req.workspacePath, p) : p);
+    const files = [...state.files.entries()].map(([p, k]) => [rel(p), k] as const);
+    const structuredOutput = req.outputSchema
+      ? (state.final?.structuredOutput ?? extractJson(state.final?.resultText))
+      : undefined;
+    const common = {
+      summary: (state.final?.resultText ?? '').slice(0, 4000),
+      filesCreated: files.filter(([, k]) => k === 'created').map(([p]) => p),
+      filesModified: files.filter(([, k]) => k === 'modified').map(([p]) => p),
+      filesDeleted: [],
+      commandsExecuted: state.commands,
+      structuredOutput,
+      remainingIssues: [],
+      providerMetadata: {
+        sessionId: state.sessionId,
+        model: state.model,
+        numTurns: state.final?.numTurns,
+        resultSubtype: state.final?.subtype,
+        exitCode: o.exitCode,
+        stderrTail: tail(o.stderr, 2000),
+      },
+      usage: state.usage ?? { ...UNKNOWN_USAGE, durationMs: o.durationMs },
+    };
+    if (o.timedOut)
+      return {
+        ...common,
+        status: 'timed_out',
+        error: { code: 'EXECUTION_TIMEOUT', message: `claude exceeded ${req.timeoutMs}ms`, retryable: true },
+      };
+    if (o.cancelled)
+      return {
+        ...common,
+        status: 'cancelled',
+        error: { code: 'EXECUTION_CANCELLED', message: 'cancelled', retryable: false },
+      };
+    if (o.spawnFailed)
+      return {
+        ...common,
+        status: 'failed',
+        error: {
+          code: 'PROVIDER_UNAVAILABLE',
+          message: 'claude binary could not be started',
+          retryable: true,
+        },
+      };
+    const subtype = state.final?.subtype ?? '';
+    if (/budget/i.test(subtype))
+      return {
+        ...common,
+        status: 'budget_exhausted',
+        error: { code: 'BUDGET_EXHAUSTED', message: `claude stopped: ${subtype}`, retryable: false },
+      };
+    if (o.exitCode !== 0 || !state.final || state.final.isError) {
+      const text = `${state.final?.resultText ?? ''}\n${o.stderr}`;
+      const code = classifyCliFailure(text);
+      const status = code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed';
+      return {
+        ...common,
+        status,
+        error: {
+          code,
+          message: tail(
+            state.final?.resultText ||
+              o.stderr ||
+              `claude exited ${o.exitCode} (${subtype || 'no result event'})`,
+            1000,
+          ),
+          retryable: code !== 'PROVIDER_AUTH_FAILED',
+        },
+      };
+    }
+    if (req.outputSchema && structuredOutput === undefined)
+      return {
+        ...common,
+        status: 'failed',
+        error: { code: 'PROVIDER_INVALID_OUTPUT', message: 'no structured output returned', retryable: true },
+      };
+    return { ...common, status: 'succeeded' };
+  }
+}

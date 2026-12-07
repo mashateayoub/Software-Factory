@@ -1,0 +1,138 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { MockAgentProvider } from '@factory/mock-provider';
+import { InMemoryFactoryStore } from '@factory/orchestration';
+import { createApp } from '../src/app.js';
+import { createContainer, type Container } from '../src/container.js';
+import {
+  CORRECT_MATH,
+  MULTIPLY_TEST,
+  approve,
+  createTinyRepo,
+  implReport,
+} from '../../../tests/support/harness.js';
+
+let app: INestApplication;
+let c: Container;
+let base: string;
+const token = 'test-token-1234567890';
+const call = async (method: string, path: string, body?: unknown, auth = true) => {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      'x-factory-actor': 'alice',
+      ...(auth ? { authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose JSON for assertions
+  return { status: res.status, body: (await res.json().catch(() => null)) as any };
+};
+
+beforeAll(async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'factory-api-'));
+  c = createContainer(
+    { FACTORY_WORKSPACE_ROOT: join(tmp, 'ws'), FACTORY_ARTIFACT_ROOT: join(tmp, 'art') } as NodeJS.ProcessEnv,
+    {
+      store: new InMemoryFactoryStore(),
+      providers: [
+        new MockAgentProvider(
+          () => ({
+            edits: [
+              { path: 'src/math.js', content: CORRECT_MATH },
+              { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+            ],
+            structuredOutput: implReport(),
+          }),
+          { id: 'codex' },
+        ),
+        new MockAgentProvider((req) => ({ structuredOutput: approve(req.acceptanceCriteria) }), {
+          id: 'claude-code',
+        }),
+      ],
+    },
+  );
+  app = await createApp(c, { token, logger: false });
+  await app.listen(0, '127.0.0.1');
+  base = await app.getUrl();
+  base = base.replace('[::1]', '127.0.0.1');
+});
+afterAll(async () => {
+  await c.close();
+  await app.close();
+});
+
+describe('Factory API', () => {
+  it('health is public, everything else requires the token', async () => {
+    expect((await call('GET', '/health', undefined, false)).body.status).toBe('ok');
+    expect((await call('GET', '/projects', undefined, false)).status).toBe(403);
+  });
+
+  it('serves an OpenAPI document generated from the contracts', async () => {
+    const { body } = await call('GET', '/openapi.json');
+    expect(body.openapi).toBe('3.1.0');
+    expect(Object.keys(body.paths)).toContain('/tasks/{id}/run');
+    expect(Object.keys(body.components.schemas)).toEqual(
+      expect.arrayContaining(['TaskCreate', 'ReviewResult']),
+    );
+  });
+
+  it('runs the vertical slice over HTTP and records the actor', async () => {
+    const repo = await createTinyRepo();
+    const project = await call('POST', '/projects', {
+      name: 'api tiny',
+      repositoryPath: repo,
+      gates: [{ gate: 'D', name: 'test', argv: ['node', '--test'], timeoutMs: 60000 }],
+    });
+    expect(project.status, JSON.stringify(project.body)).toBe(201);
+    const task = await call('POST', '/tasks', {
+      projectId: project.body.id,
+      title: 'Add multiply',
+      objective: 'multiply',
+      acceptanceCriteria: ['multiply(2,3)=6'],
+      allowedPaths: ['src/**', 'test/**'],
+    });
+    expect(task.body.state, JSON.stringify(task.body)).toBe('READY');
+    const run = await call('POST', `/tasks/${task.body.id}/run`, { wait: true });
+    expect(run.body.task?.state, JSON.stringify(run.body)).toBe('APPROVAL_PENDING');
+    const approvals = await call('GET', '/approvals?status=pending');
+    expect(approvals.body).toHaveLength(1);
+    const decided = await call('POST', `/approvals/${approvals.body[0].id}/approve`, { note: 'ship it' });
+    expect(decided.body).toMatchObject({ status: 'approved', decidedBy: 'alice' });
+    const detail = await call('GET', `/tasks/${task.body.id}`);
+    expect(detail.body.task.state).toBe('APPROVED');
+    const events = await call('GET', `/executions/${detail.body.executions[0].id}/events`);
+    expect(events.body.map((e: { type: string }) => e.type)).toContain('file_change');
+    const audit = await call('GET', `/audit?taskId=${task.body.id}`);
+    expect(
+      audit.body.some(
+        (e: { actor: string; type: string }) => e.actor === 'alice' && e.type === 'approval.granted',
+      ),
+    ).toBe(true);
+  });
+
+  it('maps errors to HTTP status codes', async () => {
+    expect((await call('GET', '/tasks/does-not-exist')).status).toBe(404);
+    expect((await call('POST', '/tasks', { title: 'missing fields' })).status).toBe(400);
+    expect(
+      (await call('POST', '/projects', { name: 'x', repositoryPath: '/definitely/not/a/repo' })).status,
+    ).toBe(400);
+  });
+
+  it('rejects illegal transitions with 409', async () => {
+    const repo = await createTinyRepo();
+    const project = await call('POST', '/projects', { name: 'api tiny 2', repositoryPath: repo });
+    const task = await call('POST', '/tasks', {
+      projectId: project.body.id,
+      title: 't',
+      objective: 'o',
+      acceptanceCriteria: ['a'],
+      allowedPaths: ['src/**'],
+    });
+    expect((await call('POST', `/tasks/${task.body.id}/retry`, {})).status).toBe(409);
+  });
+});
