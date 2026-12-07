@@ -1,6 +1,6 @@
 # Next actions (highest value first)
 
-1. **Unblock CI on GitHub (user action).** Actions runs on this account's private repositories end in `startup_failure` with zero jobs; check Settings → Billing and plans (payment method, spending limit). Then re-run CI on PR #1.
+1. **Register the Jenkins job (user action).** With a Jenkins API token and a Jenkins credential that can read the GitHub repository: `JENKINS_USER=… JENKINS_API_TOKEN=… JENKINS_GIT_CREDENTIALS_ID=… ci/jenkins-setup.sh`. `ci/run-ci.sh` already passes locally.
 2. ~~Reduce provider run cost (R5).~~ Done (ADR 0008).
 3. **Findings verification.** Before a repair, ask a QA execution or a deterministic command to reproduce high/critical findings; record verified/unverified on `ReviewFinding`.
 4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.

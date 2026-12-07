@@ -1,9 +1,9 @@
 name: ci
 
+# CI runs on the local Jenkins (Jenkinsfile, ci/run-ci.sh). GitHub Actions is limited on this
+# account, so this workflow only runs when started by hand.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

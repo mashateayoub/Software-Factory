@@ -57,30 +57,106 @@ export function checkFileScope(
   return violations;
 }
 
-const WILDCARD = /[*?[\]{}]/;
-
 /**
- * Whether two file globs may match a common path. Conservative: when both patterns contain
- * wildcards beyond a shared literal prefix, they are assumed to overlap.
+ * Glob → NFA with the same semantics as globToRegExp: `*` = any run of non-'/' chars, `?` = one
+ * non-'/' char, a double star = any run of chars, and a double star followed by '/' = empty or any
+ * run ending in '/'. Everything else is literal.
  */
-export function globsMayOverlap(a: string, b: string): boolean {
-  const norm = (g: string) => g.replace(/^\.\//, '').replace(/\/+$/, '');
-  const [ga, gb] = [norm(a), norm(b)];
-  const sa = ga.split('/');
-  const sb = gb.split('/');
-  for (let i = 0; i < Math.min(sa.length, sb.length); i++) {
-    if (WILDCARD.test(sa[i]!) || WILDCARD.test(sb[i]!)) break;
-    if (sa[i] !== sb[i]) return false;
-  }
-  const exactA = !WILDCARD.test(ga);
-  const exactB = !WILDCARD.test(gb);
-  if (exactA && exactB) return ga === gb || gb.startsWith(`${ga}/`) || ga.startsWith(`${gb}/`);
-  if (exactA) return globToRegExp(gb).test(ga);
-  if (exactB) return globToRegExp(ga).test(gb);
-  return true;
+type CharClass = { lit: string } | 'nonslash' | 'any';
+interface Nfa {
+  eps: number[][];
+  edges: Array<Array<{ cls: CharClass; to: number }>>;
+  final: number;
 }
 
-/** Pairs of globs from two file scopes that may overlap (empty = the scopes are disjoint). */
+function globToNfa(glob: string): Nfa {
+  const eps: number[][] = [[]];
+  const edges: Nfa['edges'] = [[]];
+  const state = () => {
+    eps.push([]);
+    edges.push([]);
+    return eps.length - 1;
+  };
+  let cur = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === '*' && glob[i + 1] === '*') {
+      i++;
+      const next = state();
+      if (glob[i + 1] === '/') {
+        i++;
+        const inner = state(); // (?:.*/)? : skip, or any chars then '/'
+        eps[cur]!.push(next, inner);
+        edges[inner]!.push({ cls: 'any', to: inner }, { cls: { lit: '/' }, to: next });
+      } else {
+        eps[cur]!.push(next); // .*
+        edges[cur]!.push({ cls: 'any', to: cur });
+      }
+      cur = next;
+    } else if (c === '*') {
+      const next = state();
+      eps[cur]!.push(next);
+      edges[cur]!.push({ cls: 'nonslash', to: cur });
+      cur = next;
+    } else {
+      const next = state();
+      edges[cur]!.push({ cls: c === '?' ? 'nonslash' : { lit: c }, to: next });
+      cur = next;
+    }
+  }
+  return { eps, edges, final: cur };
+}
+
+function closure(n: Nfa, states: Iterable<number>): Set<number> {
+  const out = new Set(states);
+  const stack = [...out];
+  while (stack.length) {
+    for (const t of n.eps[stack.pop()!]!) {
+      if (out.has(t)) continue;
+      out.add(t);
+      stack.push(t);
+    }
+  }
+  return out;
+}
+
+/** Is there a character accepted by both classes? */
+function compatible(a: CharClass, b: CharClass): boolean {
+  if (a === 'any' || b === 'any') return true;
+  if (a === 'nonslash' && b === 'nonslash') return true;
+  if (a === 'nonslash') return (b as { lit: string }).lit !== '/';
+  if (b === 'nonslash') return a.lit !== '/';
+  return a.lit === b.lit;
+}
+
+/**
+ * Exact: true if some path matches both globs, i.e. two tasks with these patterns could modify
+ * the same file. Product-automaton reachability over the two globs' NFAs.
+ */
+export function globsOverlap(a: string, b: string): boolean {
+  const [na, nb] = [globToNfa(a), globToNfa(b)];
+  const seen = new Set<string>();
+  const queue: Array<[number, number]> = [];
+  const push = (x: number, y: number) => {
+    for (const cx of closure(na, [x]))
+      for (const cy of closure(nb, [y])) {
+        const k = `${cx},${cy}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        queue.push([cx, cy]);
+      }
+  };
+  push(0, 0);
+  while (queue.length) {
+    const [x, y] = queue.shift()!;
+    if (x === na.final && y === nb.final) return true;
+    for (const ea of na.edges[x]!)
+      for (const eb of nb.edges[y]!) if (compatible(ea.cls, eb.cls)) push(ea.to, eb.to);
+  }
+  return false;
+}
+
+/** Pairs of globs from two file scopes that can match a common path (empty = disjoint scopes). */
 export function scopeOverlaps(a: readonly string[], b: readonly string[]): Array<[string, string]> {
-  return a.flatMap((x) => b.filter((y) => globsMayOverlap(x, y)).map((y) => [x, y] as [string, string]));
+  return a.flatMap((x) => b.filter((y) => globsOverlap(x, y)).map((y) => [x, y] as [string, string]));
 }
