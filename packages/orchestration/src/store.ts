@@ -1,6 +1,7 @@
 import type {
   AgentExecutionResult,
   Integration,
+  PlanningMode,
   AgentRole,
   ExecutionMode,
   FactoryEvent,
@@ -42,6 +43,7 @@ export interface TaskRecord {
   implementerProvider: ProviderId | null;
   reviewerProvider: ProviderId | null;
   dependsOn: string[];
+  planning: PlanningMode;
   state: TaskState;
   /** Incremented by each retry; workflow checkpoints are scoped to a run. */
   runNumber: number;

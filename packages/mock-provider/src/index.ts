@@ -26,25 +26,37 @@ export interface MockStep {
 /** Decide the behaviour of each call. `callIndex` counts calls per mode, starting at 0. */
 export type MockScript = (req: AgentExecutionRequest, callIndex: number) => MockStep;
 
+/** A minimal schema-valid plan (mock planners propose no file changes unless scripted). */
+export const mockPlan = (filesToChange: string[] = []) => ({
+  summary: 'mock plan',
+  steps: [{ description: 'mock step', files: filesToChange }],
+  filesToChange,
+  testStrategy: 'run the configured quality gates',
+  risks: [],
+  openQuestions: [],
+});
+
 export const DEFAULT_MOCK_SCRIPT: MockScript = (req) =>
-  req.mode === 'review'
-    ? {
-        structuredOutput: {
-          verdict: 'approved',
-          findings: [],
-          requirementsValidated: req.acceptanceCriteria,
-          remainingRisks: [],
-        },
-        summary: 'mock review: approved',
-      }
-    : {
-        structuredOutput: {
-          summary: 'mock implementation: no changes',
-          testsAddedOrUpdated: [],
-          remainingIssues: [],
-        },
-        summary: 'mock implementation',
-      };
+  req.mode === 'plan'
+    ? { structuredOutput: mockPlan(), summary: 'mock plan' }
+    : req.mode === 'review'
+      ? {
+          structuredOutput: {
+            verdict: 'approved',
+            findings: [],
+            requirementsValidated: req.acceptanceCriteria,
+            remainingRisks: [],
+          },
+          summary: 'mock review: approved',
+        }
+      : {
+          structuredOutput: {
+            summary: 'mock implementation: no changes',
+            testsAddedOrUpdated: [],
+            remainingIssues: [],
+          },
+          summary: 'mock implementation',
+        };
 
 /**
  * Deterministic provider for integration tests. It really writes files into the workspace
@@ -222,6 +234,7 @@ export const DEMO_MOCK_SCRIPT: MockScript = (req) => {
   const glob =
     /Allowed file scope: ([^\n]+)/.exec(req.taskSpecification)?.[1]?.split(', ')[0] ?? 'factory-mock.txt';
   const path = demoTargetPath(glob, req.taskId);
+  if (req.mode === 'plan') return { structuredOutput: mockPlan([path]), summary: 'mock plan (placeholder)' };
   return {
     edits: [
       {

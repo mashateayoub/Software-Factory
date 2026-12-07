@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MockAgentProvider, type MockScript } from '@factory/mock-provider';
+import { MockAgentProvider, mockPlan, type MockScript } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
   EventBus,
@@ -103,6 +103,8 @@ export async function createHarness(opts: {
   review: MockScript;
   config?: Partial<OrchestratorConfig>;
   store?: FactoryStore;
+  /** Script for planning executions on either provider (default: a plan touching src/math.js). */
+  plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
   /** Add a bare repository as `origin` (pushed with main) before the project is created. */
   withRemote?: boolean;
   integration?: { mode: 'local-merge' | 'pull-request'; remote?: string; draft?: boolean };
@@ -117,8 +119,15 @@ export async function createHarness(opts: {
     await git(repo, ['push', '-q', 'origin', 'main']);
   }
   // Two deterministic stand-ins registered under the real provider ids so routing/cross-review logic is exercised.
-  const implementer = new MockAgentProvider(opts.implement, { id: 'codex' });
-  const reviewer = new MockAgentProvider(opts.review, { id: 'claude-code' });
+  // Planning executions get a default plan unless the test scripts them (opts.plan).
+  const withPlan =
+    (script: MockScript, provider: 'codex' | 'claude-code'): MockScript =>
+    (req, i) =>
+      req.mode === 'plan'
+        ? (opts.plan?.(req, i, provider) ?? { structuredOutput: mockPlan(['src/math.js']) })
+        : script(req, i);
+  const implementer = new MockAgentProvider(withPlan(opts.implement, 'codex'), { id: 'codex' });
+  const reviewer = new MockAgentProvider(withPlan(opts.review, 'claude-code'), { id: 'claude-code' });
   const store = opts.store ?? new InMemoryFactoryStore();
   const bus = new EventBus();
   const providers = new ProviderRegistry([implementer, reviewer]);

@@ -52,6 +52,13 @@ export const IntegrationSchema = z
   .default({ mode: 'local-merge', remote: 'origin', draft: true });
 export type Integration = z.infer<typeof IntegrationSchema>;
 
+/**
+ * Planning before implementation. auto: dual independent planning for high/critical risk, none otherwise.
+ * single: the implementer plans first. dual: implementer and reviewer providers plan independently.
+ */
+export const PlanningModeSchema = z.enum(['auto', 'none', 'single', 'dual']);
+export type PlanningMode = z.infer<typeof PlanningModeSchema>;
+
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(10_000).default(''),
@@ -84,5 +91,6 @@ export const TaskCreateSchema = z.object({
   implementerProvider: ProviderIdSchema.optional(),
   reviewerProvider: ProviderIdSchema.optional(),
   dependsOn: z.array(IdSchema).default([]),
+  planning: PlanningModeSchema.default('auto'),
 });
 export type TaskCreate = z.infer<typeof TaskCreateSchema>;

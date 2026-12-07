@@ -188,6 +188,11 @@ task
   .addOption(new Option('--implementer <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(new Option('--reviewer <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(new Option('--risk <level>').choices(['low', 'medium', 'high', 'critical']))
+  .addOption(
+    new Option('--planning <mode>', 'plan before implementing (auto: dual planning for high/critical risk)')
+      .choices(['auto', 'none', 'single', 'dual'])
+      .default('auto'),
+  )
   .option('--depends-on <taskId>', 'dependency (repeatable)', collect, [])
   .action(async (o: Json) => {
     const t = await client().post<Json>('/tasks', {
@@ -199,13 +204,14 @@ task
       allowedPaths: o.allow,
       kind: o.kind,
       dependsOn: o.dependsOn,
+      planning: o.planning,
       ...(o.implementer ? { implementerProvider: o.implementer } : {}),
       ...(o.reviewer ? { reviewerProvider: o.reviewer } : {}),
       ...(o.risk ? { risk: o.risk } : {}),
     });
     out(t, () =>
       console.log(
-        `created ${t.key} (${t.id}) state=${t.state} risk=${t.risk}\n  ${t.riskReasons.join('\n  ')}`,
+        `created ${t.key} (${t.id}) state=${t.state} risk=${t.risk} planning=${t.planning}\n  ${t.riskReasons.join('\n  ')}`,
       ),
     );
   });

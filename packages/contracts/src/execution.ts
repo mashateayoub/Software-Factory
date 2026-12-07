@@ -21,6 +21,7 @@ export const ContextItemSchema = z.object({
     'test-evidence',
     'review-findings',
     'diff',
+    'plan',
     'other',
   ]),
   title: z.string(),
@@ -131,6 +132,17 @@ export const AgentExecutionResultSchema = z.object({
 export type AgentExecutionResult = z.infer<typeof AgentExecutionResultSchema>;
 
 /** What implementers are asked to return as their final structured message. */
+/** Structured output of a read-only planning execution. */
+export const ImplementationPlanSchema = z.object({
+  summary: z.string(),
+  steps: z.array(z.object({ description: z.string(), files: z.array(z.string()) })).min(1),
+  filesToChange: z.array(z.string()),
+  testStrategy: z.string(),
+  risks: z.array(z.string()),
+  openQuestions: z.array(z.string()),
+});
+export type ImplementationPlan = z.infer<typeof ImplementationPlanSchema>;
+
 export const ImplementationReportSchema = z.object({
   summary: z.string(),
   testsAddedOrUpdated: z.array(z.string()),

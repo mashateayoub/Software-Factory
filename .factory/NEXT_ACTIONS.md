@@ -1,6 +1,6 @@
 # Next actions (highest value first)
 
-1. **M3 completion — planning mode.** Local merge and PR mode are done. Add an optional `plan` execution before implementation (dual independent planning for high-risk tasks). Opt-in: verify PR mode once against a scratch GitHub repository (needs the user's go-ahead; it creates a real repo and PR).
+1. **M3 sign-off (opt-in).** Merge, PR mode and planning mode are done. Verify PR mode once against a scratch GitHub repository; this needs the user's go-ahead because it creates a real repository and pull request.
 2. **Reduce Claude run cost (R5).** Try `--settings <factory-settings.json>` with hooks and plugins disabled while keeping OAuth. Measure with `npm run test:live` and compare cost.
 3. **Findings verification.** Before a repair, ask a QA execution or a deterministic command to reproduce high/critical findings; record verified/unverified on `ReviewFinding`.
 4. **M4 scheduling.** DAG cycle detection on task creation (dependents are already released when a prerequisite completes via merge), optional auto-run of released tasks, parallel execution with explicit file ownership, budget enforcement per project.
@@ -13,6 +13,6 @@
 ## How to resume
 
 ```bash
-docker compose up -d db && npx prisma migrate deploy && npm test   # expect 111 passed, 2 skipped
+docker compose up -d db && npx prisma migrate deploy && npm test   # expect 115 passed, 2 skipped
 npm run api & ./apps/cli/bin/factory.mjs doctor
 ```

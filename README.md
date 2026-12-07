@@ -9,6 +9,7 @@ An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claud
 ```
 project → task (risk-classified, Gate A) → provider routing (explainable)
   → isolated git worktree (factory/<kind>/TASK-nnn)
+  → optional read-only planning (auto: two independent planners for high/critical risk)
   → implementation (Codex | Claude Code | mock) → file-scope policy check → factory commit
   → deterministic gates (C: lint/build, D: tests — allowlisted argv commands)
   → independent review on a different provider (read-only, no self-assessment)

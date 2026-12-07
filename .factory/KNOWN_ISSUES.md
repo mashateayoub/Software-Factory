@@ -11,3 +11,4 @@
 9. **CLI and API run TypeScript through tsx** (no build artefact); a bundled CLI is needed to install it outside the repo.
 10. **CI workflow is untested on GitHub** (the repo has no remote yet).
 11. **Prisma 6 dev-tool advisories** (RISKS R4).
+12. **Planning is advisory.** Plans are passed to the implementer, but open questions in a plan do not pause the task for a human, and there is no human plan approval step at autonomy level 1 yet.

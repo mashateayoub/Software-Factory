@@ -135,6 +135,7 @@ export class FactoryService {
         implementerProvider: t.implementerProvider ?? null,
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
+        planning: t.planning,
       },
       makeEvent('task.created', { projectId: project.id, taskId, correlationId }, actor, {
         key,

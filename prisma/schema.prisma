@@ -85,6 +85,8 @@ model Task {
   riskReasons         Json      @default("[]")
   implementerProvider String?
   reviewerProvider    String?
+  /// none | single | dual | auto (dual for high/critical risk)
+  planning            String    @default("auto")
   state               TaskState @default(DRAFT)
   runNumber           Int       @default(1)
   reviewCycles        Int       @default(0)

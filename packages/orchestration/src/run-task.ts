@@ -3,6 +3,7 @@ import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FactoryError,
+  ImplementationPlanSchema,
   ImplementationReportSchema,
   ReviewResultSchema,
   blockingFindings,
@@ -13,6 +14,7 @@ import {
   type ContextItem,
   type ExecutionMode,
   type GateResult,
+  type ImplementationPlan,
   type ProviderId,
   type ReviewResult,
   type TaskState,
@@ -285,9 +287,10 @@ class TaskRun {
     try {
       await this.route();
       await this.acquireWorkspace();
+      const planContext = await this.plan();
       const max = this.deps.config.maxRepairCycles;
       for (let cycle = this.task.reviewCycles; cycle <= max; cycle++) {
-        const impl = await this.implement(cycle);
+        const impl = await this.implement(cycle, planContext);
         const gates = await this.gates(cycle);
         if (!gates.passed) {
           await this.reworkOrEscalate(cycle, 'deterministic quality gates failed', { gates: gates.summary });
@@ -408,13 +411,19 @@ class TaskRun {
     context: ContextItem[],
   ): AgentExecutionRequest {
     const readOnly = mode !== 'implement';
+    const schema =
+      mode === 'review'
+        ? ReviewResultSchema
+        : mode === 'plan'
+          ? ImplementationPlanSchema
+          : ImplementationReportSchema;
     return {
       projectId: this.project.id,
       taskId: this.task.id,
       executionId,
       correlationId: this.correlationId,
       mode,
-      role: readOnly ? 'independent-reviewer' : this.task.role,
+      role: mode === 'review' ? 'independent-reviewer' : mode === 'plan' ? 'technical-lead' : this.task.role,
       ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
       systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
         '{{ALLOWED}}',
@@ -435,7 +444,7 @@ class TaskRun {
       ...(this.deps.config.maxBudgetUsdPerExecution
         ? { maxBudgetUsd: this.deps.config.maxBudgetUsdPerExecution }
         : {}),
-      outputSchema: toProviderJsonSchema(mode === 'review' ? ReviewResultSchema : ImplementationReportSchema),
+      outputSchema: toProviderJsonSchema(schema),
     };
   }
 
@@ -552,7 +561,103 @@ class TaskRun {
     return ctx;
   }
 
-  private async implement(cycle: number): Promise<{ headSha: string }> {
+  /** none | single | dual, resolving `auto` from the task's risk. */
+  private planningMode(): 'none' | 'single' | 'dual' {
+    const p = this.task.planning;
+    if (p !== 'auto') return p;
+    return this.task.risk === 'high' || this.task.risk === 'critical' ? 'dual' : 'none';
+  }
+
+  /**
+   * Optional read-only planning before implementation. In dual mode the implementer and reviewer
+   * providers plan independently; their proposed file sets are compared and anything outside the
+   * task's scope is flagged. Plans reach the implementer as untrusted context, never the reviewer.
+   */
+  private async plan(): Promise<ContextItem[]> {
+    const mode = this.planningMode();
+    if (mode === 'none') return [];
+    const out = await this.step('plan', 0, async () => {
+      await this.to('EXECUTING', `planning (${mode})`, { planning: mode });
+      const providers = [
+        ...new Set(
+          mode === 'dual'
+            ? [this.task.implementerProvider!, this.task.reviewerProvider!]
+            : [this.task.implementerProvider!],
+        ),
+      ];
+      const plans: Array<{
+        provider: ProviderId;
+        executionId: string;
+        plan: ImplementationPlan;
+        outOfScope: string[];
+      }> = [];
+      for (const provider of providers) {
+        const { executionId, result } = await this.runExecution('plan', provider, 0, []);
+        await this.stopOnFailure(result, 'planning', executionId);
+        const parsed = ImplementationPlanSchema.safeParse(result.structuredOutput);
+        if (!parsed.success) {
+          await this.to('FAILED', 'planner returned output that does not match the plan schema', {
+            executionId,
+            issues: parsed.error.issues.slice(0, 5),
+          });
+          throw new StopRun();
+        }
+        const outOfScope = checkFileScope(parsed.data.filesToChange, this.task.allowedPaths).map(
+          (v) => v.path,
+        );
+        plans.push({ provider, executionId, plan: parsed.data, outOfScope });
+      }
+      let agreement: Record<string, unknown> | null = null;
+      if (plans.length === 2) {
+        const [a, b] = plans.map((p) => new Set(p.plan.filesToChange));
+        agreement = {
+          shared: [...a!].filter((f) => b!.has(f)),
+          only: {
+            [plans[0]!.provider]: [...a!].filter((f) => !b!.has(f)),
+            [plans[1]!.provider]: [...b!].filter((f) => !a!.has(f)),
+          },
+        };
+      }
+      await this.emit('plan.completed', {
+        mode,
+        providers,
+        outOfScope: plans.flatMap((p) => p.outOfScope),
+        agreement,
+        openQuestions: plans.flatMap((p) => p.plan.openQuestions),
+      });
+      return { mode, plans, agreement } as Record<string, unknown>;
+    });
+    const plans = out.plans as Array<{
+      provider: ProviderId;
+      plan: ImplementationPlan;
+      outOfScope: string[];
+    }>;
+    const warnings = [...new Set(plans.flatMap((p) => p.outOfScope))];
+    return [
+      {
+        kind: 'plan',
+        title:
+          plans.length > 1
+            ? 'Independent implementation plans (compare, then decide)'
+            : 'Implementation plan',
+        content: [
+          JSON.stringify(
+            plans.map((p) => ({ planner: p.provider, ...p.plan })),
+            null,
+            2,
+          ),
+          warnings.length
+            ? `\nThese proposed files are OUTSIDE the allowed scope and must not be changed: ${warnings.join(', ')}`
+            : '',
+          out.agreement ? `\nFile-set comparison: ${JSON.stringify(out.agreement)}` : '',
+        ].join(''),
+        trusted: false,
+        provenance: `planning execution(s) by ${plans.map((p) => p.provider).join(' and ')}`,
+      },
+    ];
+  }
+
+  private async implement(cycle: number, planContext: ContextItem[] = []): Promise<{ headSha: string }> {
     const out = await this.step('implement', cycle, async () => {
       await this.to('EXECUTING', cycle === 0 ? 'implementation started' : `repair cycle ${cycle} started`, {
         cycle,
@@ -560,12 +665,10 @@ class TaskRun {
       // Reconcile: discard uncommitted leftovers from a crashed attempt before executing again.
       await this.deps.workspaces.resetToHead(this.ws!);
       const provider = this.task.implementerProvider!;
-      const { executionId, result } = await this.runExecution(
-        'implement',
-        provider,
-        cycle,
-        await this.repairContext(cycle),
-      );
+      const { executionId, result } = await this.runExecution('implement', provider, cycle, [
+        ...planContext,
+        ...(await this.repairContext(cycle)),
+      ]);
       if (result.status !== 'succeeded') await this.deps.workspaces.resetToHead(this.ws!);
       await this.stopOnFailure(result, 'implementation', executionId);
 

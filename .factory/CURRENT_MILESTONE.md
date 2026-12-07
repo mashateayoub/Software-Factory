@@ -1,11 +1,13 @@
 # Current milestone
 
-**Completed:** M0 (Foundation), M1 (Dual-provider execution), and the vertical slice spanning M2 and part of M3 (isolated task execution, deterministic tests, independent cross-provider review, repair loop, approval).
+**Completed:** M0 (Foundation), M1 (Dual-provider execution), M2 (isolated task execution with deterministic tests and independent cross-provider review) and M3 (the autonomous engineering loop), except one opt-in live check.
 
-**Next:** finish Milestone 3, the autonomous engineering loop:
+Milestone 3 deliverables:
 
-1. ~~Merge activity: APPROVED → MERGING → MERGED with baseline revalidation, conflict → MERGE_CONFLICT.~~ **Done** (`tests/integration/merge.test.ts`).
-2. ~~Pull-request preparation via `gh` behind an approval.~~ **Done** (`tests/integration/pull-request.test.ts`); a live run against a scratch GitHub repository is still pending your go-ahead.
-3. Planning mode: an optional `plan` execution before implementation, with dual independent planning for high-risk tasks.
+1. Merge activity: APPROVED → MERGING → MERGED → COMPLETED, fast-forward or a revalidated merge commit, conflicts → MERGE_CONFLICT. **Done** (`tests/integration/merge.test.ts`).
+2. Pull-request integration via `gh` behind an approval. **Done** (`tests/integration/pull-request.test.ts`, fake `gh` and bare remote).
+3. Planning mode: optional read-only `plan` executions, dual independent planning for high-risk tasks. **Done** (`tests/integration/planning.test.ts`).
 
-Acceptance: the integration test drives a task to MERGED on a fixture repo, and a live run opens a draft PR on a scratch GitHub repo (opt-in).
+**Open for M3 sign-off:** a live run that opens a draft PR on a scratch GitHub repository. This is opt-in and needs the user's go-ahead because it creates a real repository and pull request.
+
+**Next milestone:** M4, multi-task scheduling: DAG cycle detection, optional auto-run of released dependents, parallel execution with explicit file ownership, per-project budgets.

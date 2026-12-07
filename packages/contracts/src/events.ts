@@ -6,6 +6,7 @@ export const FACTORY_EVENT_TYPES = [
   'task.transitioned',
   'task.assigned',
   'routing.decided',
+  'plan.completed',
   'workspace.created',
   'workspace.cleaned',
   'agent.execution.started',
