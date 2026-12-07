@@ -1,6 +1,6 @@
 # ADR 0010 — Dashboard: a Vite SPA served by the API ("Signal Box")
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted (2026-12-07). Visual design superseded by ADR 0011 (shadcn/ui); stack and serving decisions stand.
 
 ## Context
 

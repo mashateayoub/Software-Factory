@@ -1,0 +1,309 @@
+import type { ReactNode } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { ExternalLink } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { api, type ApiError } from '@/api';
+import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
+import { toneOf } from '@/line';
+import type { FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
+import { DiffView } from './DiffView';
+import { RiskBadge, StatusBadge } from './status';
+
+const RETRYABLE = new Set([
+  'FAILED',
+  'BLOCKED',
+  'TIMED_OUT',
+  'BUDGET_EXHAUSTED',
+  'POLICY_VIOLATION',
+  'PAUSED',
+  'MERGE_CONFLICT',
+]);
+
+export function TaskSheet(props: {
+  taskId: string | null;
+  tasks: ReadonlyMap<string, Task>;
+  events: FactoryEvent[];
+  onClose: () => void;
+}) {
+  // Non-modal: the board stays visible and live while a task is open.
+  return (
+    <Sheet modal={false} open={!!props.taskId} onOpenChange={(open) => !open && props.onClose()}>
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
+        {props.taskId && <TaskDetailView taskId={props.taskId} tasks={props.tasks} events={props.events} />}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task>; events: FactoryEvent[] }) {
+  const qc = useQueryClient();
+  const detail = useQuery({
+    queryKey: ['task', props.taskId],
+    queryFn: () => api.get<TaskDetail>(`/tasks/${props.taskId}`),
+  });
+  const diff = useQuery({
+    queryKey: ['diff', props.taskId],
+    queryFn: () => api.get<TaskDiff>(`/tasks/${props.taskId}/diff`),
+  });
+  const act = useMutation<unknown, ApiError, string>({
+    mutationFn: (verb) =>
+      api.post(`/tasks/${props.taskId}/${verb}`, verb === 'retry' ? { note: 'retry from dashboard' } : {}),
+    onSuccess: (_d, verb) => {
+      toast.success(`${verb[0]!.toUpperCase()}${verb.slice(1)} requested`);
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const d = detail.data;
+  if (!d)
+    return (
+      <SheetHeader>
+        <SheetTitle>{detail.error ? 'Could not load task' : 'Loading…'}</SheetTitle>
+        <SheetDescription>{detail.error ? (detail.error as Error).message : ''}</SheetDescription>
+        {!detail.error && <Skeleton className="h-40 w-full" />}
+      </SheetHeader>
+    );
+  const t = d.task;
+  const agent = props.events.filter((e) => e.taskId === t.id && e.type === 'agent.event').slice(0, 8);
+  return (
+    <>
+      <SheetHeader className="gap-2 border-b p-6">
+        <p className="font-mono text-xs text-muted-foreground">{t.key}</p>
+        <SheetTitle className="text-xl">{t.title}</SheetTitle>
+        <SheetDescription>{t.objective}</SheetDescription>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge state={t.state} />
+          <RiskBadge risk={t.risk} />
+          {d.running && <Badge variant="secondary">Agent working</Badge>}
+        </div>
+        <div className="flex flex-wrap gap-2 pt-2">
+          {t.state === 'READY' && (
+            <Button size="sm" onClick={() => act.mutate('run')} disabled={act.isPending}>
+              Run
+            </Button>
+          )}
+          {toneOf(t.state) === 'live' && t.state !== 'MERGING' && (
+            <Button size="sm" variant="outline" onClick={() => act.mutate('cancel')} disabled={act.isPending}>
+              Cancel
+            </Button>
+          )}
+          {RETRYABLE.has(t.state) && (
+            <Button size="sm" variant="outline" onClick={() => act.mutate('retry')} disabled={act.isPending}>
+              Retry
+            </Button>
+          )}
+          {(t.state === 'APPROVED' || t.state === 'MERGING') && (
+            <Button size="sm" onClick={() => act.mutate('merge')} disabled={act.isPending}>
+              {t.state === 'MERGING' ? 'Check merge' : 'Merge'}
+            </Button>
+          )}
+          {t.state === 'APPROVAL_PENDING' && (
+            <p className="text-sm text-muted-foreground">Waiting for approval in the Approvals panel.</p>
+          )}
+        </div>
+      </SheetHeader>
+
+      <Tabs defaultValue="overview" className="p-6">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="changes">
+            Changes{diff.data?.files.length ? ` (${diff.data.files.length})` : ''}
+          </TabsTrigger>
+          <TabsTrigger value="executions">Executions</TabsTrigger>
+          <TabsTrigger value="review">Review</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="grid gap-6 pt-4">
+          <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm">
+            <Row label="Agents">
+              {t.implementerProvider ?? '—'} implements, {t.reviewerProvider ?? '—'} reviews
+            </Row>
+            <Row label="Run">
+              #{t.runNumber}, {t.reviewCycles} repair cycle{t.reviewCycles === 1 ? '' : 's'}
+            </Row>
+            <Row label="Branch">
+              <span className="font-mono text-xs">{t.branch ?? '—'}</span>
+            </Row>
+            <Row label="File scope">
+              <span className="font-mono text-xs">{t.allowedPaths.join(', ')}</span>
+            </Row>
+            <Row label="Acceptance">
+              <ul className="list-disc pl-4">
+                {t.acceptanceCriteria.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </Row>
+            {t.pullRequestUrl && (
+              <Row label="Pull request">
+                <a
+                  href={t.pullRequestUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  {t.pullRequestUrl.replace(/^https?:\/\//, '')} <ExternalLink className="size-3" />
+                </a>
+              </Row>
+            )}
+          </dl>
+          {agent.length > 0 && (
+            <div className="grid gap-2">
+              <h3 className="text-sm font-medium">Live agent activity</h3>
+              <ol className="rounded-md bg-muted/50 p-3 font-mono text-xs">
+                {agent.map((e) => (
+                  <li key={e.id} className="truncate">
+                    {describeEvent(e, props.tasks)}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          <Separator />
+          <div className="grid gap-2">
+            <h3 className="text-sm font-medium">Timeline</h3>
+            <ol className="grid gap-0">
+              {[...d.audit].reverse().map((e) => (
+                <li key={e.id} className="flex gap-3 border-l py-1.5 pl-4 text-sm">
+                  <time
+                    className="w-16 shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+                    dateTime={e.at}
+                  >
+                    {clock(e.at)}
+                  </time>
+                  <span className="min-w-0 flex-1">{describeEvent(e, props.tasks)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{e.actor}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="changes" className="pt-4">
+          {diff.data ? <DiffView diff={diff.data} /> : <Skeleton className="h-32 w-full" />}
+        </TabsContent>
+
+        <TabsContent value="executions" className="pt-4">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Mode</TableHead>
+                <TableHead>Agent</TableHead>
+                <TableHead>Cycle</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Usage</TableHead>
+                <TableHead className="text-right">Started</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.executions.map((x) => {
+                const u = x.result?.usage;
+                const used = u?.costUsd
+                  ? usd(u.costUsd)
+                  : u?.inputTokens
+                    ? `${tokens((u.inputTokens ?? 0) + (u.outputTokens ?? 0))} tok`
+                    : '—';
+                return (
+                  <TableRow key={x.id}>
+                    <TableCell className="capitalize">{x.mode}</TableCell>
+                    <TableCell>{x.provider}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {x.runNumber}.{x.cycle}
+                    </TableCell>
+                    <TableCell>{x.status.replace('_', ' ')}</TableCell>
+                    <TableCell className="text-right font-mono text-xs">{used}</TableCell>
+                    <TableCell className="text-right font-mono text-xs">{clock(x.startedAt)}</TableCell>
+                  </TableRow>
+                );
+              })}
+              {!d.executions.length && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground">
+                    No executions yet.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TabsContent>
+
+        <TabsContent value="review" className="grid gap-4 pt-4">
+          {d.gates.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {d.gates.map((g) => (
+                <Badge key={g.id} variant="outline" className="font-normal" title={g.result.summary}>
+                  Run {g.runNumber}.{g.cycle} · Gate {g.result.gate}:{' '}
+                  {g.result.status.toLowerCase().replace('_', ' ')}
+                </Badge>
+              ))}
+            </div>
+          )}
+          {!d.reviews.length && <p className="text-sm text-muted-foreground">No independent review yet.</p>}
+          {d.reviews.map((r) => (
+            <div key={r.id} className="rounded-md border p-4">
+              <p className="text-sm font-medium">
+                Cycle {r.cycle} · reviewed by {r.provider}:{' '}
+                <span
+                  className={r.review.verdict === 'approved' ? 'text-status-clear' : 'text-status-stopped'}
+                >
+                  {r.review.verdict.replace('_', ' ')}
+                </span>
+              </p>
+              {r.review.findings.map((f) => (
+                <div
+                  key={f.id}
+                  className="mt-3 border-l-2 pl-3 text-sm"
+                  style={{
+                    borderColor:
+                      f.severity === 'critical' || f.severity === 'high'
+                        ? 'var(--status-stopped)'
+                        : undefined,
+                  }}
+                >
+                  <p className="text-xs text-muted-foreground uppercase">
+                    {f.severity} · {f.category}
+                    {f.file && (
+                      <span className="ml-1 font-mono normal-case">
+                        {f.file}
+                        {f.lineStart ? `:${f.lineStart}` : ''}
+                      </span>
+                    )}
+                  </p>
+                  <p>{f.description}</p>
+                  {f.recommendation && <p className="text-muted-foreground">{f.recommendation}</p>}
+                </div>
+              ))}
+              {!r.review.findings.length && (
+                <p className="mt-1 text-sm text-muted-foreground">No findings.</p>
+              )}
+            </div>
+          ))}
+          {d.approvals.map((a) => (
+            <p key={a.id} className="text-sm text-muted-foreground">
+              Approval {a.status}
+              {a.decidedBy ? ` by ${a.decidedBy}` : ''} at{' '}
+              <span className="font-mono">{shortSha(a.boundSha)}</span>
+            </p>
+          ))}
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}
+
+function Row(props: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{props.label}</dt>
+      <dd>{props.children}</dd>
+    </>
+  );
+}

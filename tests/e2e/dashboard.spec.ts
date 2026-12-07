@@ -17,57 +17,58 @@ async function projectId(page: Page): Promise<string> {
   return projects.find((p) => p.name === 'E2E line')!.id;
 }
 
-const station = (page: Page, name: string) =>
-  page.locator('.station').filter({ has: page.getByRole('heading', { name: new RegExp(`^${name}`) }) });
-const approvalCard = (page: Page, title: string) => page.locator('.approval').filter({ hasText: title });
+const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+const card = (page: Page, column_: string, title: string) =>
+  column(page, column_).getByRole('button', { name: new RegExp(title) });
+const approval = (page: Page, title: string) =>
+  page.getByRole('article', { name: new RegExp(`Approval for .*${title}`) });
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/ui/');
-  await expect(page.locator('.feed-lamp')).toHaveText(/live/i);
+  await expect(page.getByLabel(/Event stream: Live/)).toBeVisible();
 });
 
-test('specify, run, review and approve-and-merge a task from the dashboard', async ({ page }) => {
+test('specify, run, review, approve and merge a task from the dashboard', async ({ page }) => {
   await page.getByRole('button', { name: 'New task' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Specify a task' });
-  await sheet.getByLabel('Title').fill('Ledger core');
-  await sheet.getByLabel('Objective').fill('Introduce the ledger core');
-  await sheet.getByLabel(/Acceptance criteria/).fill('module exists');
-  await sheet.getByLabel(/File scope/).fill('core/**');
-  await sheet.getByRole('button', { name: 'Create task' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New task' });
+  await dialog.getByLabel('Title').fill('Ledger core');
+  await dialog.getByLabel('Objective').fill('Introduce the ledger core');
+  await dialog.getByLabel('Acceptance criteria').fill('module exists');
+  await dialog.getByLabel('File scope').fill('core/**');
+  await dialog.getByRole('button', { name: 'Create task' }).click();
 
-  // The drawer opens on the new task; it waits in the Queue.
-  const drawer = page.getByRole('dialog', { name: /TASK-\d+ Ledger core/ });
-  await expect(drawer.getByText('ready', { exact: true })).toBeVisible();
-  await expect(station(page, 'Queue').getByRole('button', { name: /Ledger core/ })).toBeVisible();
+  // The task sheet opens on the new task; it waits in the Backlog.
+  const sheet = page.getByRole('dialog', { name: 'Ledger core' });
+  await expect(sheet.getByText('Ready', { exact: true })).toBeVisible();
+  await expect(card(page, 'Backlog', 'Ledger core')).toBeVisible();
 
-  // Run it: the job worker implements, the gates and the cross-provider review pass, live updates move the token.
-  await drawer.getByRole('button', { name: 'Run' }).click();
-  await expect(station(page, 'Gate').getByRole('button', { name: /Ledger core/ })).toBeVisible();
-  await drawer.getByRole('tab', { name: 'diff' }).click();
-  await expect(drawer.getByText(/core\/factory-mock-.*\.txt/)).toBeVisible();
-  await drawer.getByRole('tab', { name: 'review' }).click();
-  await expect(drawer.getByText('approved', { exact: true })).toBeVisible();
-  await drawer.getByRole('button', { name: 'Close task' }).click();
+  // Run: the worker implements, gates and the cross-provider review pass; live updates move the card.
+  await sheet.getByRole('button', { name: 'Run' }).click();
+  await expect(card(page, 'Approval', 'Ledger core')).toBeVisible();
+  await sheet.getByRole('tab', { name: /Changes/ }).click();
+  await expect(sheet.getByText(/core\/factory-mock-.*\.txt/)).toBeVisible();
+  await sheet.getByRole('tab', { name: 'Review' }).click();
+  await expect(sheet.getByText('approved', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
 
-  // A quick click on the lever never approves.
-  const card = approvalCard(page, 'Ledger core');
-  const lever = card.getByRole('button', { name: /Approve & merge \(press and hold\)/ });
-  await lever.click();
-  await page.waitForTimeout(1500);
-  await expect(card).toBeVisible();
+  // Opening the confirmation and cancelling never approves.
+  const item = approval(page, 'Ledger core');
+  await item.getByRole('button', { name: 'Approve' }).click();
+  const confirm = page.getByRole('alertdialog', { name: /Approve TASK-\d+\?/ });
+  await expect(confirm).toContainText('binds to this exact commit');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(1000);
+  await expect(item).toBeVisible();
 
-  // A full press-and-hold approves; the merge job completes the task.
-  const box = (await lever.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(1300);
-  await page.mouse.up();
-  await expect(card).toHaveCount(0);
-  await expect(station(page, 'Done').getByRole('button', { name: /Ledger core/ })).toBeVisible();
-  await expect(page.locator('.log__list')).toContainText(/merged .* via fast-forward/);
+  // Confirming approves; the merge job completes the task.
+  await item.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and merge' }).click();
+  await expect(item).toHaveCount(0);
+  await expect(card(page, 'Done', 'Ledger core')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText(/merged .* via fast-forward/);
 });
 
-test('approve with the keyboard, and reject with a reason', async ({ page }) => {
+test('approve without merging, and reject with a reason', async ({ page }) => {
   const pid = await projectId(page);
   for (const [title, scope] of [
     ['Keyboard approval', 'kbd'],
@@ -80,31 +81,31 @@ test('approve with the keyboard, and reject with a reason', async ({ page }) => 
   }
   await page.reload();
 
-  const kbd = approvalCard(page, 'Keyboard approval');
-  await kbd.getByRole('checkbox', { name: /merge after approval/ }).uncheck();
-  const lever = kbd.getByRole('button', { name: /Approve \(press and hold\)/ });
-  await lever.focus();
-  await page.keyboard.down('Space');
-  await page.waitForTimeout(1300);
-  await page.keyboard.up('Space');
+  const kbd = approval(page, 'Keyboard approval');
+  await kbd.getByRole('button', { name: 'Approve' }).focus();
+  await page.keyboard.press('Enter');
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('checkbox', { name: 'Merge after approval' }).uncheck();
+  await confirm.getByRole('button', { name: 'Approve', exact: true }).focus();
+  await page.keyboard.press('Enter');
   await expect(kbd).toHaveCount(0);
-  await expect(
-    station(page, 'Gate').getByRole('button', { name: /Keyboard approval, approved/ }),
-  ).toBeVisible();
+  await expect(column(page, 'Approval').getByRole('button', { name: /Keyboard approval/ })).toContainText(
+    'Approved',
+  );
 
-  const rej = approvalCard(page, 'Rejected change');
-  await rej.getByRole('button', { name: 'Reject…' }).click();
-  await rej.getByLabel('Reason for rejection').fill('scope is wrong');
+  const rej = approval(page, 'Rejected change');
   await rej.getByRole('button', { name: 'Reject', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /Reject TASK-/ });
+  await dialog.getByLabel('Reason').fill('scope is wrong');
+  await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
   await expect(rej).toHaveCount(0);
-  await expect(
-    station(page, 'Queue').getByRole('button', { name: /Rejected change, blocked/ }),
-  ).toBeVisible();
+  await expect(card(page, 'Backlog', 'Rejected change')).toContainText('Blocked');
 });
 
-test('import a task graph, see it on the network map, and refuse a cycle', async ({ page }) => {
-  await page.getByRole('button', { name: 'Import graph' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Import a task graph' });
+test('import a task graph, see it in the dependency view, and refuse a cycle', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Import task graph' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import task graph' });
   const graph = {
     tasks: [
       { ref: 'db', ...spec('Graph storage', 'g-db') },
@@ -112,9 +113,9 @@ test('import a task graph, see it on the network map, and refuse a cycle', async
       { ref: 'ui', ...spec('Graph screens', 'g-ui'), dependsOn: ['api'] },
     ],
   };
-  await sheet.getByLabel('Graph JSON').fill(JSON.stringify(graph));
-  await sheet.getByRole('button', { name: 'Create tasks' }).click();
-  await expect(sheet.getByRole('table', { name: 'Created tasks' }).getByRole('row')).toHaveCount(4);
+  await dialog.getByLabel('Graph JSON').fill(JSON.stringify(graph));
+  await dialog.getByRole('button', { name: 'Create tasks' }).click();
+  await expect(dialog.getByRole('table', { name: 'Created tasks' }).getByRole('row')).toHaveCount(4);
 
   const cycle = {
     tasks: [
@@ -122,33 +123,34 @@ test('import a task graph, see it on the network map, and refuse a cycle', async
       { ref: 'b', ...spec('Loop B', 'lb'), dependsOn: ['a'] },
     ],
   };
-  await sheet.getByLabel('Graph JSON').fill(JSON.stringify(cycle));
-  await sheet.getByRole('button', { name: 'Create tasks' }).click();
-  await expect(sheet.getByRole('alert')).toHaveText(/dependency cycle: a → b → a/);
-  await sheet.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByLabel('Graph JSON').fill(JSON.stringify(cycle));
+  await dialog.getByRole('button', { name: 'Create tasks' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(/dependency cycle: a → b → a/);
+  await dialog.getByRole('button', { name: 'Done' }).click();
 
-  await page.getByRole('button', { name: 'network' }).click();
+  await page.getByRole('tab', { name: 'Dependencies' }).click();
   const map = page.getByRole('img', { name: /dependencies/ });
-  await expect(map.locator('.rail--danger')).toHaveCount(2); // db→api, api→ui: prerequisites not completed
+  await expect(map.locator('path[data-state="waiting"]')).toHaveCount(2);
   await map.getByRole('button', { name: /Graph API, blocked/ }).click();
-  await expect(page.getByRole('dialog', { name: /Graph API/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Graph API' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'line' }).click();
+  await page.getByRole('tab', { name: 'Board' }).click();
 });
 
 test('project settings: budget and auto-run', async ({ page }) => {
-  await page.getByRole('button', { name: 'Settings' }).click();
-  const sheet = page.getByRole('dialog', { name: 'E2E line' });
-  await sheet.getByLabel(/Budget \(USD\)/).fill('5');
-  await sheet.getByLabel(/Budget \(tokens\)/).fill('250000');
-  await sheet.getByRole('checkbox', { name: /Auto-run/ }).check();
-  await sheet.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByRole('group', { name: 'Budget usage' })).toContainText('/ $5.00');
-  await expect(page.getByRole('group', { name: 'Budget usage' })).toContainText('/ 250k tok');
-  await expect(page.locator('.masthead__meta')).toContainText('auto-run');
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Project settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Project settings' });
+  await dialog.getByLabel('Budget (USD)').fill('5');
+  await dialog.getByLabel('Budget (tokens)').fill('250000');
+  await dialog.getByRole('switch', { name: 'Auto-run' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const budget = page.getByRole('group', { name: 'Budget usage' });
+  await expect(budget).toContainText('of $5.00');
+  await expect(budget).toContainText('of 250k tokens');
 
-  // With auto-run on, a new READY task starts by itself and reaches the gate.
+  // With auto-run on, a new READY task starts by itself and reaches approval.
   const pid = await projectId(page);
   await page.request.post('/tasks', { data: { projectId: pid, ...spec('Auto started', 'auto') } });
-  await expect(station(page, 'Gate').getByRole('button', { name: /Auto started/ })).toBeVisible();
+  await expect(card(page, 'Approval', 'Auto started')).toBeVisible();
 });

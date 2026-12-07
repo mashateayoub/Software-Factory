@@ -1,9 +1,6 @@
 import type { Task, TaskState } from './model';
 
-/**
- * The workflow drawn as a railway line: each station groups adjacent task states.
- * States that stop the line (failures, conflicts, cancellations) sit on a siding.
- */
+/** Board columns: each groups adjacent task states; stopped work has its own column. */
 export interface Station {
   id: string;
   name: string;
@@ -14,26 +11,30 @@ export interface Station {
 export const STATIONS: readonly Station[] = [
   {
     id: 'queue',
-    name: 'Queue',
-    hint: 'specified, waiting or blocked',
+    name: 'Backlog',
+    hint: 'Ready, waiting or blocked',
     states: ['DRAFT', 'SPECIFIED', 'PLANNED', 'READY', 'BLOCKED', 'PAUSED'],
   },
-  { id: 'build', name: 'Build', hint: 'assigned and implementing', states: ['ASSIGNED', 'EXECUTING'] },
+  { id: 'build', name: 'In progress', hint: 'Planning and implementing', states: ['ASSIGNED', 'EXECUTING'] },
   {
     id: 'verify',
-    name: 'Verify',
-    hint: 'gates, review, rework',
+    name: 'In review',
+    hint: 'Quality gates and independent review',
     states: ['VALIDATING', 'REVIEWING', 'REWORK_REQUIRED'],
   },
-  { id: 'gate', name: 'Gate', hint: 'human approval', states: ['APPROVAL_PENDING', 'APPROVED'] },
-  { id: 'merge', name: 'Merge', hint: 'integrating', states: ['MERGING', 'MERGED'] },
-  { id: 'done', name: 'Done', hint: 'completed', states: ['COMPLETED'] },
+  {
+    id: 'gate',
+    name: 'Approval',
+    hint: 'Awaiting a human decision, then merging',
+    states: ['APPROVAL_PENDING', 'APPROVED', 'MERGING', 'MERGED'],
+  },
+  { id: 'done', name: 'Done', hint: 'Merged and completed', states: ['COMPLETED'] },
 ];
 
 export const SIDING: Station = {
   id: 'siding',
-  name: 'Siding',
-  hint: 'stopped: needs a decision',
+  name: 'Needs attention',
+  hint: 'Failed, cancelled or conflicting',
   states: ['FAILED', 'TIMED_OUT', 'BUDGET_EXHAUSTED', 'POLICY_VIOLATION', 'MERGE_CONFLICT', 'CANCELLED'],
 };
 
@@ -73,3 +74,8 @@ export function groupByStation(tasks: readonly Task[]): Array<{ station: Station
 }
 
 export const humanState = (s: TaskState) => s.toLowerCase().replace(/_/g, ' ');
+/** Sentence case for labels: "Approval pending". */
+export const stateLabel = (s: TaskState) => {
+  const h = humanState(s);
+  return h[0]!.toUpperCase() + h.slice(1);
+};

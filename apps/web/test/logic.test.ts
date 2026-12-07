@@ -46,15 +46,7 @@ describe('line model', () => {
     expect(toneOf('READY')).toBe('idle');
     const t = (key: string, state: TaskState, updatedAt: string) => ({ key, state, updatedAt }) as Task;
     const groups = groupByStation([t('A', 'READY', '1'), t('B', 'READY', '2'), t('C', 'FAILED', '1')]);
-    expect(groups.map((g) => g.station.id)).toEqual([
-      'queue',
-      'build',
-      'verify',
-      'gate',
-      'merge',
-      'done',
-      'siding',
-    ]);
+    expect(groups.map((g) => g.station.id)).toEqual(['queue', 'build', 'verify', 'gate', 'done', 'siding']);
     expect(groups[0]!.tasks.map((x) => x.key)).toEqual(['B', 'A']);
     expect(groups.at(-1)!.tasks.map((x) => x.key)).toEqual(['C']);
   });
