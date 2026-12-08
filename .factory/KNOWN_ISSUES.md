@@ -9,7 +9,7 @@
 7. **No cleanup policy** for `var/workspaces` and `var/artifacts`; worktrees are kept for inspection.
 8. **Approval expiry** is checked when someone decides, not by a background sweeper.
 9. **CLI and API run TypeScript through tsx** (no build artefact); a bundled CLI is needed to install it outside the repo.
-10. **CI runs on the local Jenkins, not GitHub Actions.** `Jenkinsfile` runs `ci/run-ci.sh` (containers only: CI image, throwaway PostgreSQL, lint, typecheck, format, tests, audit, gitleaks). Registering the job needs Jenkins credentials and a GitHub credential in Jenkins (`ci/jenkins-setup.sh`). GitHub Actions is manual-only because Actions is limited on the account.
+10. **CI runs on the local Jenkins, not GitHub Actions.** `Jenkinsfile` runs `ci/run-ci.sh` (containers only: CI image, throwaway PostgreSQL, lint, typecheck, format, tests, audit, gitleaks). Registering the job needs a Jenkins API token and a read-only GitHub token, read by `ci/jenkins-setup.sh` from a private env file. GitHub Actions is manual-only because Actions is limited on the account.
 11. **Prisma 6 dev-tool advisories** (RISKS R4).
 12. **Planning is advisory.** Plans are passed to the implementer, but open questions in a plan do not pause the task for a human, and there is no human plan approval step at autonomy level 1 yet.
 13. **Dashboard limits.** The project selector lists every project in the database, including leftovers from test runs made before tests moved to their own schema. The network map uses a simple layered layout (no edge-crossing minimisation), which is fine for tens of tasks.
