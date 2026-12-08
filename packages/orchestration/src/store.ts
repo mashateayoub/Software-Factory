@@ -2,10 +2,12 @@ import type {
   AgentExecutionResult,
   Budget,
   Integration,
+  Sandbox,
   Scheduling,
   PlanningMode,
   AgentRole,
   ExecutionMode,
+  FindingVerification,
   FactoryEvent,
   GateResult,
   ProviderId,
@@ -27,6 +29,7 @@ export interface ProjectRecord {
   integration: Integration;
   scheduling: Scheduling;
   budget: Budget;
+  sandbox: Sandbox;
   createdAt: string;
 }
 
@@ -108,6 +111,8 @@ export interface ReviewRecord {
   runNumber: number;
   cycle: number;
   review: ReviewResult;
+  /** Independent verification of the blocking findings, when it ran. */
+  verification: FindingVerification[] | null;
   createdAt: string;
 }
 
@@ -179,7 +184,7 @@ export interface FactoryStore {
   listProjects(): Promise<ProjectRecord[]>;
   updateProject(
     id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget'>>,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>,
   ): Promise<ProjectRecord>;
   /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
   projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;

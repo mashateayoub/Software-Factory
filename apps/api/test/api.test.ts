@@ -87,6 +87,7 @@ describe('Factory API', () => {
       name: 'api tiny',
       repositoryPath: repo,
       gates: [{ gate: 'D', name: 'test', argv: ['node', '--test'], timeoutMs: 60000 }],
+      sandbox: { mode: 'host' }, // CI runs these tests where Docker is not available
     });
     expect(project.status, JSON.stringify(project.body)).toBe(201);
     const task = await call('POST', '/tasks', {
@@ -144,6 +145,7 @@ describe('dashboard support', () => {
       name: `diff ${Date.now()}`,
       repositoryPath: repo,
       gates: [{ gate: 'D', name: 'node-test', argv: ['node', '--test'] }],
+      sandbox: { mode: 'host' },
     });
     const t = await call('POST', '/tasks', {
       projectId: p.body.id,

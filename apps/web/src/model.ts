@@ -33,6 +33,14 @@ export interface Project {
   integration: { mode: 'local-merge' | 'pull-request'; remote: string; draft: boolean };
   scheduling: { autoRun: boolean };
   budget: { usd?: number; tokens?: number };
+  sandbox: {
+    mode: 'container' | 'host';
+    image: string;
+    setup?: string[];
+    memoryMb: number;
+    cpus: number;
+    pidsLimit: number;
+  };
 }
 
 export interface Task {
@@ -135,6 +143,12 @@ export interface TaskDetail {
     provider: string;
     cycle: number;
     review: { verdict: string; findings: Finding[]; remainingRisks: string[] };
+    verification: Array<{
+      findingId: string;
+      verdict: 'confirmed' | 'refuted' | 'inconclusive';
+      evidence: string;
+      provider: string;
+    }> | null;
   }>;
   approvals: Approval[];
   audit: FactoryEvent[];

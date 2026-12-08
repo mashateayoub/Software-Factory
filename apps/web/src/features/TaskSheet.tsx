@@ -279,6 +279,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
                   </p>
                   <p>{f.description}</p>
                   {f.recommendation && <p className="text-muted-foreground">{f.recommendation}</p>}
+                  <Verification v={r.verification?.find((v) => v.findingId === f.id)} />
                 </div>
               ))}
               {!r.review.findings.length && (
@@ -305,5 +306,29 @@ function Row(props: { label: string; children: ReactNode }) {
       <dt className="text-muted-foreground">{props.label}</dt>
       <dd>{props.children}</dd>
     </>
+  );
+}
+
+const VERDICT_STYLE = {
+  confirmed: 'border-status-stopped/40 text-status-stopped',
+  refuted: 'border-status-clear/40 text-status-clear',
+  inconclusive: '',
+} as const;
+
+/** Independent verification of a blocking finding, when it ran. */
+function Verification({
+  v,
+}: {
+  v: NonNullable<TaskDetail['reviews'][number]['verification']>[number] | undefined;
+}) {
+  if (!v) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <Badge variant="outline" className={`font-normal ${VERDICT_STYLE[v.verdict]}`}>
+        {v.verdict === 'confirmed' ? 'Confirmed' : v.verdict === 'refuted' ? 'Refuted' : 'Inconclusive'} by{' '}
+        {v.provider}
+      </Badge>
+      <span>{v.evidence}</span>
+    </p>
   );
 }

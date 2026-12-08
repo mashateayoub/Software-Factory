@@ -4,6 +4,7 @@ import {
   BudgetSchema,
   FactoryError,
   IntegrationSchema,
+  SandboxSchema,
   SchedulingSchema,
   type AgentExecutionResult,
   type FactoryEvent,
@@ -181,6 +182,7 @@ export class PrismaFactoryStore implements FactoryStore {
         integration: json(p.integration),
         scheduling: json(p.scheduling),
         budget: json(p.budget),
+        sandbox: json(p.sandbox),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -197,15 +199,17 @@ export class PrismaFactoryStore implements FactoryStore {
       integration: IntegrationSchema.parse(r.integration),
       scheduling: SchedulingSchema.parse(r.scheduling),
       budget: BudgetSchema.parse(r.budget),
+      sandbox: SandboxSchema.parse(r.sandbox),
       createdAt: r.createdAt.toISOString(),
     };
   }
-  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget'>>) {
+  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>) {
     const r = await this.prisma.project.update({
       where: { id },
       data: {
         ...(patch.scheduling ? { scheduling: json(patch.scheduling) } : {}),
         ...(patch.budget ? { budget: json(patch.budget) } : {}),
+        ...(patch.sandbox ? { sandbox: json(patch.sandbox) } : {}),
       },
     });
     return this.toProject(r);
@@ -425,6 +429,7 @@ export class PrismaFactoryStore implements FactoryStore {
         cycle: r.cycle,
         verdict: r.review.verdict,
         review: json(r.review),
+        ...(r.verification ? { verification: json(r.verification) } : {}),
         findings: {
           create: r.review.findings.map((f) => ({
             id: randomUUID(),
@@ -436,6 +441,7 @@ export class PrismaFactoryStore implements FactoryStore {
             description: f.description,
             evidence: f.evidence,
             recommendation: f.recommendation,
+            verification: r.verification?.find((v) => v.findingId === f.id)?.verdict ?? null,
           })),
         },
       },
@@ -452,6 +458,7 @@ export class PrismaFactoryStore implements FactoryStore {
       runNumber: r.runNumber,
       cycle: r.cycle,
       review: r.review as ReviewRecord['review'],
+      verification: (r.verification as ReviewRecord['verification']) ?? null,
       createdAt: r.createdAt.toISOString(),
     }));
   }

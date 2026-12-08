@@ -334,7 +334,13 @@ export class TaskMerge {
       `run-${this.task.runNumber}`,
       'merge',
     );
-    const results = await runGates({ workspacePath: path, commands: this.project.gates, artifactDir });
+    // The change itself was already secret-scanned; revalidation re-runs the project's gates in its sandbox.
+    const results = await runGates({
+      workspacePath: path,
+      commands: this.project.gates,
+      artifactDir,
+      sandbox: this.project.sandbox,
+    });
     const passed = gatesPassed(results);
     const summary = results.map((r) => `${r.gate}:${r.status}`).join(' ');
     await this.deps.store.completeStep({

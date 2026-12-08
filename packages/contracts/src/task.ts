@@ -76,23 +76,55 @@ export const BudgetSchema = z
   .default({});
 export type Budget = z.infer<typeof BudgetSchema>;
 
+/**
+ * Where quality-gate commands run. `container` (default): a throwaway container with no network,
+ * a read-only view of the worktree and resource limits. `host`: explicit opt-out, no isolation.
+ */
+export const SandboxSchema = z
+  .object({
+    mode: z.enum(['container', 'host']).default('container'),
+    image: z
+      .string()
+      .regex(/^[\w./:@-]{1,200}$/)
+      .default('node:20-bookworm'),
+    /** Run with network before the gates (e.g. ["npm","ci"]); the network is removed afterwards. */
+    setup: z.array(z.string().min(1)).min(1).optional(),
+    memoryMb: z.number().int().min(256).max(65_536).default(2048),
+    cpus: z.number().min(0.5).max(64).default(2),
+    pidsLimit: z.number().int().min(64).max(65_536).default(512),
+  })
+  .default({ mode: 'container', image: 'node:20-bookworm', memoryMb: 2048, cpus: 2, pidsLimit: 512 });
+export type Sandbox = z.infer<typeof SandboxSchema>;
+
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(10_000).default(''),
   repositoryPath: z.string().min(1).describe('Absolute path to a local git repository the factory may use'),
   defaultBranch: z.string().min(1).default('main'),
   gates: z
-    .array(CommandSpecSchema.extend({ gate: z.enum(['C', 'D']) }))
+    .array(CommandSpecSchema.extend({ gate: z.enum(['C', 'D', 'E']) }))
     .default([])
     .describe('Deterministic quality-gate commands run in each task worktree'),
   integration: IntegrationSchema.describe('How approved work reaches the default branch'),
   scheduling: SchedulingSchema,
   budget: BudgetSchema,
+  sandbox: SandboxSchema,
 });
 
+/**
+ * PATCH body: only the sections present are changed. Uses the schemas without their defaults,
+ * because a default inside .optional() would silently reset sections the caller did not send.
+ */
 export const ProjectUpdateSchema = z
-  .object({ scheduling: SchedulingSchema.optional(), budget: BudgetSchema.optional() })
-  .refine((v) => v.scheduling !== undefined || v.budget !== undefined, 'nothing to update');
+  .object({
+    scheduling: SchedulingSchema.unwrap().optional(),
+    budget: BudgetSchema.unwrap().optional(),
+    sandbox: SandboxSchema.unwrap().optional(),
+  })
+  .refine(
+    (v) => v.scheduling !== undefined || v.budget !== undefined || v.sandbox !== undefined,
+    'nothing to update',
+  );
 export type ProjectUpdate = z.infer<typeof ProjectUpdateSchema>;
 export type ProjectCreate = z.infer<typeof ProjectCreateSchema>;
 

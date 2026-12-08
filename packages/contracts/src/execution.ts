@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AgentRoleSchema, IdSchema, ProviderIdSchema, UsageSchema } from './common.js';
 
-export const ExecutionModeSchema = z.enum(['implement', 'review', 'plan']);
+export const ExecutionModeSchema = z.enum(['implement', 'review', 'plan', 'verify']);
 export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
 
 export const ExecutionPolicySchema = z.object({

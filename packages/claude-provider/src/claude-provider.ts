@@ -27,7 +27,31 @@ import { newClaudeState, parseClaudeLine, type ClaudeParseState } from './claude
 export interface ClaudeCodeProviderOptions {
   binary?: string;
   extraEnv?: Record<string, string>;
+  /** Override sandbox detection (tests). Default: detected (bubblewrap on Linux, Seatbelt on macOS). */
+  shellSandbox?: boolean;
 }
+
+/**
+ * Claude Code's own shell sandbox for implement executions: commands may write only inside the
+ * workspace (and temp), and have no network. Auto-allow lets sandboxed commands run; explicit deny
+ * rules below still apply on top of it.
+ */
+export const CLAUDE_SANDBOX_SETTINGS = JSON.stringify({
+  sandbox: { enabled: true, autoAllowBashIfSandboxed: true },
+});
+/** Shell commands an implementer may never run, sandboxed or not. The factory owns git and the network. */
+export const CLAUDE_DENIED_SHELL = [
+  'Bash(git commit:*)',
+  'Bash(git push:*)',
+  'Bash(git reset:*)',
+  'Bash(git rebase:*)',
+  'Bash(git checkout:*)',
+  'Bash(curl:*)',
+  'Bash(wget:*)',
+  'Bash(ssh:*)',
+  'Bash(scp:*)',
+  'Bash(sudo:*)',
+];
 
 const CLAUDE_ENV_KEYS = [
   'CLAUDE_CONFIG_DIR',
@@ -65,6 +89,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   private capabilities?: ProviderCapabilities;
   /** Whether the installed CLI supports `--tools` (restricts which tool definitions are sent). */
   private supportsToolsFlag = false;
+  private shellSandbox = false;
 
   constructor(private readonly opts: ClaudeCodeProviderOptions = {}) {
     this.binary = opts.binary ?? 'claude';
@@ -83,6 +108,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       : '';
     const has = (flag: string) => help.includes(flag);
     this.supportsToolsFlag = /^\s*--tools\b/m.test(help);
+    this.shellSandbox = this.opts.shellSandbox ?? (await detectShellSandbox());
     this.capabilities = {
       provider: 'claude-code',
       installed,
@@ -94,7 +120,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       budgetLimit: has('--max-budget-usd'),
       toolAllowlist: has('--allowedTools') || has('--allowed-tools'),
       mcp: has('--mcp-config'),
-      supportsModes: ['implement', 'review', 'plan'],
+      supportsModes: ['implement', 'review', 'plan', 'verify'],
     };
     return this.capabilities;
   }
@@ -149,9 +175,22 @@ export class ClaudeCodeProvider implements AgentProvider {
       : readOnly
         ? CLAUDE_READ_ONLY_TOOLS
         : CLAUDE_IMPLEMENT_TOOLS;
-    const allowed = readOnly ? requested.filter((t) => !WRITE_TOOLS.includes(t.split('(')[0]!)) : requested;
+    // Implementers get a shell only inside Claude Code's sandbox; without one, no shell at all
+    // (the factory's quality gates still run the tests). Read-only modes keep their git read commands.
+    const sandboxedShell = !readOnly && this.shellSandbox;
+    const allowed = readOnly
+      ? requested.filter((t) => !WRITE_TOOLS.includes(t.split('(')[0]!))
+      : sandboxedShell
+        ? requested
+        : requested.filter((t) => t.split('(')[0] !== 'Bash');
     const denied = [
-      ...new Set([...req.deniedTools, 'WebFetch', 'WebSearch', ...(readOnly ? WRITE_TOOLS : [])]),
+      ...new Set([
+        ...req.deniedTools,
+        'WebFetch',
+        'WebSearch',
+        ...(readOnly ? WRITE_TOOLS : []),
+        ...(sandboxedShell ? CLAUDE_DENIED_SHELL : []),
+      ]),
     ];
     const argv = [
       this.binary,
@@ -172,6 +211,7 @@ export class ClaudeCodeProvider implements AgentProvider {
     ];
     if (opts.restrictToolDefinitions ?? this.supportsToolsFlag)
       argv.push('--tools', [...new Set(allowed.map((t) => t.split('(')[0]!))].join(','));
+    if (sandboxedShell) argv.push('--settings', CLAUDE_SANDBOX_SETTINGS);
     if (req.model) argv.push('--model', req.model);
     if (req.maxBudgetUsd) argv.push('--max-budget-usd', String(req.maxBudgetUsd));
     if (req.maxIterations) argv.push('--max-turns', String(req.maxIterations));
@@ -303,4 +343,11 @@ export class ClaudeCodeProvider implements AgentProvider {
       };
     return { ...common, status: 'succeeded' };
   }
+}
+
+/** Claude Code's sandbox uses bubblewrap on Linux and the built-in Seatbelt on macOS. */
+async function detectShellSandbox(): Promise<boolean> {
+  if (process.platform === 'darwin') return true;
+  if (process.platform !== 'linux') return false;
+  return (await runProcess(['bwrap', '--version'], { timeoutMs: 5_000 })).exitCode === 0;
 }

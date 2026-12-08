@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MockAgentProvider, mockPlan, type MockScript } from '@factory/mock-provider';
+import { MockAgentProvider, mockConfirmAll, mockPlan, type MockScript } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
   EventBus,
@@ -105,6 +105,11 @@ export async function createHarness(opts: {
   store?: FactoryStore;
   /** Script for planning executions on either provider (default: a plan touching src/math.js). */
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
+  sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
+  /** Script for verification executions (default: confirm every finding). */
+  verify?: (
+    ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
+  ) => ReturnType<MockScript>;
   /** Add a bare repository as `origin` (pushed with main) before the project is created. */
   withRemote?: boolean;
   integration?: { mode: 'local-merge' | 'pull-request'; remote?: string; draft?: boolean };
@@ -125,7 +130,9 @@ export async function createHarness(opts: {
     (req, i) =>
       req.mode === 'plan'
         ? (opts.plan?.(req, i, provider) ?? { structuredOutput: mockPlan(['src/math.js']) })
-        : script(req, i);
+        : req.mode === 'verify'
+          ? (opts.verify?.(req, i, provider) ?? { structuredOutput: mockConfirmAll(req) })
+          : script(req, i);
   const implementer = new MockAgentProvider(withPlan(opts.implement, 'codex'), { id: 'codex' });
   const reviewer = new MockAgentProvider(withPlan(opts.review, 'claude-code'), { id: 'claude-code' });
   const store = opts.store ?? new InMemoryFactoryStore();
@@ -154,6 +161,8 @@ export async function createHarness(opts: {
       defaultBranch: 'main',
       gates: [{ gate: 'D', name: 'node-test', argv: ['node', '--test'], timeoutMs: 60_000 }],
       ...(opts.integration ? { integration: opts.integration } : {}),
+      // Gates run on the host unless a test asks for the container sandbox (Docker may be absent in CI).
+      sandbox: opts.sandbox ?? { mode: 'host' },
     },
     'test',
   );

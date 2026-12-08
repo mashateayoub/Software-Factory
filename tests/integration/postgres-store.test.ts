@@ -44,7 +44,12 @@ describe.skipIf(!enabled)('vertical slice on PostgreSQL (PrismaFactoryStore)', (
     expect(done.state).toBe('APPROVAL_PENDING');
     expect(done.reviewCycles).toBe(1);
     const d = await h.service.taskDetail(task.id);
-    expect(d.executions).toHaveLength(4);
+    expect(d.executions.map((e) => e.mode)).toEqual(['implement', 'review', 'verify', 'implement', 'review']);
+    expect(d.reviews[0]!.verification).toEqual([
+      expect.objectContaining({ findingId: 'FINDING-001', verdict: 'confirmed' }),
+    ]);
+    const verified = await prisma.reviewFinding.findMany({ where: { review: { taskId: task.id } } });
+    expect(verified.map((f) => f.verification)).toEqual(['confirmed']);
     expect(d.reviews.map((r) => r.review.verdict)).toEqual(['changes_required', 'approved']);
     const findings = await prisma.reviewFinding.findMany({ where: { review: { taskId: task.id } } });
     expect(findings.map((f) => f.severity)).toEqual(['high']);

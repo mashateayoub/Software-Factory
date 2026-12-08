@@ -187,4 +187,17 @@ describe('M4 scheduling', () => {
     await h.service.retryTask(second.id, 'lead', 'budget raised');
     expect((await h.service.runNow(second.id)).state).toBe('APPROVAL_PENDING');
   });
+
+  it('changing one project setting leaves the others untouched', async () => {
+    const h = await harness();
+    await h.service.updateProject(h.projectId, { scheduling: { autoRun: true } }, 'lead');
+    await h.service.updateProject(h.projectId, { budget: { usd: 3 } }, 'lead');
+    expect(await h.service.getProject(h.projectId)).toMatchObject({
+      scheduling: { autoRun: true },
+      budget: { usd: 3 },
+      sandbox: { mode: 'host' },
+    });
+    await h.service.updateProject(h.projectId, { scheduling: { autoRun: false } }, 'lead');
+    expect((await h.service.getProject(h.projectId)).budget).toEqual({ usd: 3 });
+  });
 });

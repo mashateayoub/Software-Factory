@@ -89,6 +89,7 @@ export class FactoryService {
       integration: p.integration,
       scheduling: p.scheduling,
       budget: p.budget,
+      sandbox: p.sandbox,
     });
     await this.publishAudit(
       makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {

@@ -313,6 +313,8 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
     usd: p.budget.usd !== undefined ? String(p.budget.usd) : '',
     tokens: p.budget.tokens !== undefined ? String(p.budget.tokens) : '',
     actor: session.actor(),
+    isolated: p.sandbox.mode === 'container',
+    setup: p.sandbox.setup?.join(' ') ?? '',
   });
   const [f, setF] = useState(initial);
   // Re-sync the form each time the dialog opens.
@@ -324,6 +326,11 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
       session.setActor(f.actor);
       return api.patch<Project>(`/projects/${p.id}`, {
         scheduling: { autoRun: f.autoRun },
+        sandbox: {
+          ...p.sandbox,
+          mode: f.isolated ? 'container' : 'host',
+          setup: f.setup.trim() ? f.setup.trim().split(/\s+/) : undefined,
+        },
         budget: {
           ...(f.usd.trim() ? { usd: Number(f.usd) } : {}),
           ...(f.tokens.trim() ? { tokens: Math.round(Number(f.tokens)) } : {}),
@@ -382,6 +389,34 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
               />
             </Field>
           </div>
+          <div className="flex items-start justify-between gap-4">
+            <div className="grid gap-1">
+              <Label htmlFor="st-isolated">Run quality gates in an isolated container</Label>
+              <p className="text-xs text-muted-foreground">
+                Tests run in <span className="font-mono">{p.sandbox.image}</span> with no network and a
+                read-only copy of the code. Turning this off runs agent-written code directly on this machine.
+              </p>
+            </div>
+            <Switch
+              id="st-isolated"
+              checked={f.isolated}
+              onCheckedChange={(v) => setF((s) => ({ ...s, isolated: v }))}
+            />
+          </div>
+          {f.isolated && (
+            <Field
+              id="st-setup"
+              label="Setup command"
+              hint="Runs with network before the gates, e.g. npm ci. The network is removed afterwards."
+            >
+              <Input
+                id="st-setup"
+                className="font-mono text-xs"
+                value={f.setup}
+                onChange={(e) => setF((s) => ({ ...s, setup: e.target.value }))}
+              />
+            </Field>
+          )}
           <Field
             id="st-actor"
             label="Your name"

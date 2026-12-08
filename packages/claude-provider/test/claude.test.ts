@@ -8,7 +8,8 @@ import { ClaudeCodeProvider } from '../src/index.js';
 import { fixture, makeRequest } from '../../../tests/support/request.js';
 
 const bin = fixture('bin/fake-claude.mjs');
-const provider = (env: Record<string, string> = {}) => new ClaudeCodeProvider({ binary: bin, extraEnv: env });
+const provider = (env: Record<string, string> = {}, shellSandbox = true) =>
+  new ClaudeCodeProvider({ binary: bin, extraEnv: env, shellSandbox });
 
 /** Copy a fixture with its `/ws` paths rewritten to a real temp workspace. */
 function workspaceFixture(name: string) {
@@ -122,5 +123,36 @@ describe('ClaudeCodeProvider (fake binary)', () => {
       makeRequest({ workspacePath: tmpdir(), timeoutMs: 400 }),
     );
     expect(r.status).toBe('timed_out');
+  });
+
+  it('implementers get a shell only inside the sandbox; without one, no shell at all', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const argvOf = async (shellSandbox: boolean, mode: 'implement' | 'review') => {
+      const argvOut = join(ws, '..', `argv-${Math.random()}.json`);
+      await runToCompletion(
+        provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut }, shellSandbox),
+        makeRequest({ workspacePath: ws, mode }),
+      );
+      return JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    };
+    const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1] ?? '';
+
+    const sandboxed = await argvOf(true, 'implement');
+    expect(JSON.parse(after(sandboxed, '--settings'))).toEqual({
+      sandbox: { enabled: true, autoAllowBashIfSandboxed: true },
+    });
+    expect(after(sandboxed, '--allowedTools')).toContain('Bash(npm test:*)');
+    for (const denied of ['Bash(git push:*)', 'Bash(git commit:*)', 'Bash(curl:*)', 'Bash(sudo:*)'])
+      expect(after(sandboxed, '--disallowedTools')).toContain(denied);
+
+    const noSandbox = await argvOf(false, 'implement');
+    expect(noSandbox).not.toContain('--settings');
+    expect(after(noSandbox, '--allowedTools')).not.toContain('Bash');
+    expect(after(noSandbox, '--tools')).toBe('Read,Glob,Grep,Edit,Write');
+
+    // Read-only modes never get the sandbox's auto-allow (it would permit writes in the workspace).
+    const review = await argvOf(true, 'review');
+    expect(review).not.toContain('--settings');
+    expect(after(review, '--disallowedTools')).toMatch(/Edit/);
   });
 });

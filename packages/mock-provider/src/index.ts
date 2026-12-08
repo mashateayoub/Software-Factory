@@ -38,27 +38,43 @@ export const mockPlan = (filesToChange: string[] = []) => ({
   openQuestions: [],
 });
 
+/** Verify mode: confirm every finding handed over (the conservative answer). */
+export const mockConfirmAll = (req: AgentExecutionRequest) => {
+  const ctx = req.context.find((c) => c.kind === 'review-findings')?.content ?? '[]';
+  let ids: string[] = [];
+  try {
+    ids = (JSON.parse(ctx) as Array<{ id: string }>).map((f) => f.id);
+  } catch {
+    ids = [];
+  }
+  return {
+    verdicts: ids.map((findingId) => ({ findingId, verdict: 'confirmed', evidence: 'mock: not checked' })),
+  };
+};
+
 export const DEFAULT_MOCK_SCRIPT: MockScript = (req) =>
-  req.mode === 'plan'
-    ? { structuredOutput: mockPlan(), summary: 'mock plan' }
-    : req.mode === 'review'
-      ? {
-          structuredOutput: {
-            verdict: 'approved',
-            findings: [],
-            requirementsValidated: req.acceptanceCriteria,
-            remainingRisks: [],
-          },
-          summary: 'mock review: approved',
-        }
-      : {
-          structuredOutput: {
-            summary: 'mock implementation: no changes',
-            testsAddedOrUpdated: [],
-            remainingIssues: [],
-          },
-          summary: 'mock implementation',
-        };
+  req.mode === 'verify'
+    ? { structuredOutput: mockConfirmAll(req), summary: 'mock verification' }
+    : req.mode === 'plan'
+      ? { structuredOutput: mockPlan(), summary: 'mock plan' }
+      : req.mode === 'review'
+        ? {
+            structuredOutput: {
+              verdict: 'approved',
+              findings: [],
+              requirementsValidated: req.acceptanceCriteria,
+              remainingRisks: [],
+            },
+            summary: 'mock review: approved',
+          }
+        : {
+            structuredOutput: {
+              summary: 'mock implementation: no changes',
+              testsAddedOrUpdated: [],
+              remainingIssues: [],
+            },
+            summary: 'mock implementation',
+          };
 
 /**
  * Deterministic provider for integration tests. It really writes files into the workspace
@@ -89,7 +105,7 @@ export class MockAgentProvider implements AgentProvider {
       budgetLimit: true,
       toolAllowlist: true,
       mcp: false,
-      supportsModes: ['implement', 'review', 'plan'],
+      supportsModes: ['implement', 'review', 'plan', 'verify'],
     };
   }
 
@@ -233,7 +249,7 @@ export function demoTargetPath(allowedGlob: string, taskId: string): string {
  * the `mock` provider; it is never a routing fallback.
  */
 export const DEMO_MOCK_SCRIPT: MockScript = (req) => {
-  if (req.mode === 'review') return DEFAULT_MOCK_SCRIPT(req, 0);
+  if (req.mode === 'review' || req.mode === 'verify') return DEFAULT_MOCK_SCRIPT(req, 0);
   const glob =
     /Allowed file scope: ([^\n]+)/.exec(req.taskSpecification)?.[1]?.split(', ')[0] ?? 'factory-mock.txt';
   const path = demoTargetPath(glob, req.taskId);

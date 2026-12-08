@@ -6,6 +6,8 @@ import {
   ImplementationPlanSchema,
   ImplementationReportSchema,
   ReviewResultSchema,
+  VerificationResultSchema,
+  actionableFindings,
   blockingFindings,
   type AgentExecutionEvent,
   type AgentExecutionRequest,
@@ -13,6 +15,7 @@ import {
   type AutonomyLevel,
   type ContextItem,
   type ExecutionMode,
+  type FindingVerification,
   type GateResult,
   type ImplementationPlan,
   type ProviderId,
@@ -23,7 +26,7 @@ import { ACTIVE_STATES, transition } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/quality-gates';
-import type { PullRequestHost, Workspace, WorkspaceManager } from '@factory/workspace-manager';
+import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import { scopeConflicts } from './scheduling.js';
@@ -41,6 +44,8 @@ export interface OrchestratorConfig {
   approvalTtlMs: number;
   /** Optional model overrides per provider. */
   models?: Partial<Record<ProviderId, string>>;
+  /** Independently verify blocking review findings before a repair (default true). */
+  verifyFindings?: boolean;
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -439,14 +444,23 @@ class TaskRun {
         ? ReviewResultSchema
         : mode === 'plan'
           ? ImplementationPlanSchema
-          : ImplementationReportSchema;
+          : mode === 'verify'
+            ? VerificationResultSchema
+            : ImplementationReportSchema;
     return {
       projectId: this.project.id,
       taskId: this.task.id,
       executionId,
       correlationId: this.correlationId,
       mode,
-      role: mode === 'review' ? 'independent-reviewer' : mode === 'plan' ? 'technical-lead' : this.task.role,
+      role:
+        mode === 'review'
+          ? 'independent-reviewer'
+          : mode === 'plan'
+            ? 'technical-lead'
+            : mode === 'verify'
+              ? 'qa-engineer'
+              : this.task.role,
       ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
       systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
         '{{ALLOWED}}',
@@ -600,7 +614,12 @@ class TaskRun {
       ctx.push({
         kind: 'review-findings',
         title: 'Confirmed blocking review findings to fix',
-        content: JSON.stringify(blockingFindings(review), null, 2),
+        // Only findings that survived independent verification (refuted ones are not sent).
+        content: JSON.stringify(
+          actionableFindings(review, prevReview.output.verification as FindingVerification[] | null),
+          null,
+          2,
+        ),
         trusted: false,
         provenance: `independent review ${String(prevReview.output.reviewId)}`,
       });
@@ -709,8 +728,13 @@ class TaskRun {
       await this.to('EXECUTING', cycle === 0 ? 'implementation started' : `repair cycle ${cycle} started`, {
         cycle,
       });
-      // Reconcile: discard uncommitted leftovers from a crashed attempt before executing again.
-      await this.deps.workspaces.resetToHead(this.ws!);
+      // Reconcile: discard uncommitted leftovers from a crashed attempt before executing again, unless the
+      // previous cycle deliberately un-committed its change (a secret was found) for this repair to fix.
+      const carried =
+        cycle > 0
+          ? await this.deps.store.getStep(this.task.id, this.task.runNumber, 'gates', cycle - 1)
+          : null;
+      if (!carried?.output.droppedCommit) await this.deps.workspaces.resetToHead(this.ws!);
       const provider = this.task.implementerProvider!;
       const { executionId, result } = await this.runExecution('implement', provider, cycle, [
         ...planContext,
@@ -760,13 +784,20 @@ class TaskRun {
   private async gates(cycle: number): Promise<{ passed: boolean; summary: string }> {
     const out = await this.step('gates', cycle, async () => {
       await this.to('VALIDATING', 'running deterministic quality gates', { cycle });
+      // Gates run in the project's sandbox; gate E scans what this change adds for secrets.
+      const { patch } = await this.deps.workspaces.diff(this.ws!);
       const results: GateResult[] = await runGates({
         workspacePath: this.ws!.path,
         commands: this.project.gates,
         artifactDir: this.artifactDir(cycle),
+        sandbox: this.project.sandbox,
+        patch,
       });
       await this.deps.store.saveGateResults(this.task.id, this.task.runNumber, cycle, results);
       const passed = gatesPassed(results);
+      const droppedCommit = results.some((r) => r.gate === 'E' && r.blocking)
+        ? await this.dropSecretCommit(cycle)
+        : null;
       for (const r of results)
         await this.emit(r.blocking ? 'quality_gate.failed' : 'quality_gate.passed', {
           gate: r.gate,
@@ -778,9 +809,30 @@ class TaskRun {
         passed,
         summary: results.map((r) => `${r.gate}:${r.status}`).join(' '),
         evidenceText: renderGateEvidence(results),
+        ...(droppedCommit ? { droppedCommit } : {}),
       };
     });
     return { passed: out.passed === true, summary: String(out.summary) };
+  }
+
+  /**
+   * A commit that introduced a secret must never stay in the branch history (a fast-forward merge or a
+   * pushed pull request would publish it even after a later fix). Un-commit this cycle's commit and keep
+   * its files for the repair; the next commit replaces it.
+   */
+  private async dropSecretCommit(cycle: number): Promise<string | null> {
+    const impl = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'implement', cycle);
+    const commit = impl ? String(impl.output.headSha) : '';
+    const head = (await this.deps.workspaces.diff(this.ws!)).headSha;
+    if (!commit || head !== commit || commit === this.ws!.baselineSha) return null;
+    const parent = (await git(this.ws!.path, ['rev-parse', `${commit}^`])).stdout.trim();
+    await this.deps.workspaces.uncommit(this.ws!, parent);
+    await this.emit('policy.violation', {
+      violations: [
+        { reason: 'secret detected in the change; the commit was removed from the branch history', commit },
+      ],
+    });
+    return commit;
   }
 
   private async review(cycle: number, headSha: string): Promise<{ blocking: number; reviewId: string }> {
@@ -820,8 +872,12 @@ class TaskRun {
         throw new StopRun();
       }
       const review = parsed.data;
-      // A reviewer cannot approve while reporting blocking findings: blocking findings win.
-      const blocking = blockingFindings(review).length;
+      // A reviewer cannot approve while reporting blocking findings: blocking findings win, unless an
+      // independent verifier refutes them with evidence (critical findings are never dropped).
+      let verification: FindingVerification[] | null = null;
+      if (blockingFindings(review).length && this.deps.config.verifyFindings !== false)
+        verification = await this.verifyFindings(cycle, review, context);
+      const blocking = actionableFindings(review, verification).length;
       const saved = await this.deps.store.saveReview({
         taskId: this.task.id,
         executionId,
@@ -829,6 +885,7 @@ class TaskRun {
         runNumber: this.task.runNumber,
         cycle,
         review,
+        verification,
       });
       await this.emit('review.completed', {
         reviewId: saved.id,
@@ -838,9 +895,67 @@ class TaskRun {
         provider: reviewer,
         cycle,
       });
-      return { reviewId: saved.id, blocking, review, diffSha256: sha256(diff.patch) };
+      return { reviewId: saved.id, blocking, review, verification, diffSha256: sha256(diff.patch) };
     });
     return { blocking: Number(out.blocking), reviewId: String(out.reviewId) };
+  }
+
+  /**
+   * Ask an independent verifier to confirm or refute each blocking finding. The verifier is never the
+   * implementer's provider (no self-exoneration): a third provider if available, otherwise a fresh
+   * read-only session of the reviewer's provider. A failed or unreadable verification keeps every finding.
+   */
+  private async verifyFindings(
+    cycle: number,
+    review: ReviewResult,
+    reviewContext: ContextItem[],
+  ): Promise<FindingVerification[]> {
+    const findings = blockingFindings(review);
+    const healthy = new Set(
+      (await this.deps.providers.healthAll()).filter((h) => h.status === 'healthy').map((h) => h.provider),
+    );
+    const implementer = this.task.implementerProvider!;
+    const reviewer = this.task.reviewerProvider!;
+    const verifier =
+      this.deps.config.providerPreference.find(
+        (p) => healthy.has(p) && p !== implementer && p !== reviewer,
+      ) ?? reviewer;
+    const context: ContextItem[] = [
+      {
+        kind: 'review-findings',
+        title: 'Blocking findings to verify',
+        content: JSON.stringify(findings, null, 2),
+        trusted: false,
+        provenance: `independent review by ${reviewer}`,
+      },
+      ...reviewContext,
+    ];
+    const { executionId, result } = await this.runExecution('verify', verifier, cycle, context);
+    const parsed =
+      result.status === 'succeeded' ? VerificationResultSchema.safeParse(result.structuredOutput) : null;
+    const reason = !parsed
+      ? `verification ${result.status}`
+      : !parsed.success
+        ? 'unreadable verification output'
+        : '';
+    const verdicts: FindingVerification[] = findings.map((f) => {
+      const v = parsed?.success ? parsed.data.verdicts.find((x) => x.findingId === f.id) : undefined;
+      return {
+        findingId: f.id,
+        verdict: v?.verdict ?? 'inconclusive',
+        evidence: v?.evidence ?? (reason || 'not addressed by the verifier'),
+        provider: verifier,
+        executionId,
+      };
+    });
+    await this.emit('review.verified', {
+      verifier,
+      confirmed: verdicts.filter((v) => v.verdict === 'confirmed').length,
+      refuted: verdicts.filter((v) => v.verdict === 'refuted').length,
+      inconclusive: verdicts.filter((v) => v.verdict === 'inconclusive').length,
+      cycle,
+    });
+    return verdicts;
   }
 
   private async requestApproval(cycle: number, headSha: string, reviewId: string) {

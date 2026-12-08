@@ -17,6 +17,7 @@ export const FACTORY_EVENT_TYPES = [
   'quality_gate.passed',
   'quality_gate.failed',
   'review.completed',
+  'review.verified',
   'task.rework.requested',
   'task.escalated',
   'policy.violation',

@@ -123,6 +123,16 @@ project
   )
   .option('--remote <name>', 'git remote for pull-request integration', 'origin')
   .option('--no-draft', 'open pull requests ready for review instead of as drafts')
+  .addOption(
+    new Option('--sandbox <mode>', 'where quality-gate commands run')
+      .choices(['container', 'host'])
+      .default('container'),
+  )
+  .option('--sandbox-image <image>', 'container image for gate commands', 'node:20-bookworm')
+  .option(
+    '--setup <command>',
+    'run before the gates with network access, e.g. "npm ci" (network is removed afterwards)',
+  )
   .action(
     async (o: {
       name: string;
@@ -133,6 +143,9 @@ project
       integration: string;
       remote: string;
       draft: boolean;
+      sandbox: string;
+      sandboxImage: string;
+      setup?: string;
     }) => {
       const p = await client().post<Json>('/projects', {
         name: o.name,
@@ -141,6 +154,11 @@ project
         description: o.description,
         gates: o.gate.map(parseGate),
         integration: { mode: o.integration, remote: o.remote, draft: o.draft },
+        sandbox: {
+          mode: o.sandbox,
+          image: o.sandboxImage,
+          ...(o.setup ? { setup: o.setup.split(/\s+/).filter(Boolean) } : {}),
+        },
       });
       out(p, () =>
         console.log(`created project ${p.name} (${p.id}) slug=${p.slug} integration=${p.integration.mode}`),

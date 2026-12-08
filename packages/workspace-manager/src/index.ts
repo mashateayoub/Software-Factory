@@ -196,6 +196,14 @@ export class WorkspaceManager {
     return (await git(ws.path, ['rev-parse', 'HEAD'])).stdout.trim();
   }
 
+  /**
+   * Move the branch back to `sha` but keep the files as uncommitted changes. Used to drop a commit that
+   * must not stay in history (e.g. one that introduced a secret) while the repair keeps working on it.
+   */
+  async uncommit(ws: Workspace, sha: string): Promise<void> {
+    await git(ws.path, ['reset', '--mixed', '--quiet', sha]);
+  }
+
   /** Discard uncommitted changes (e.g. after a rejected scope violation). Committed history is kept. */
   async resetToHead(ws: Workspace): Promise<void> {
     await git(ws.path, ['reset', '--hard', 'HEAD']);

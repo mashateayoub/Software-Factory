@@ -12,8 +12,9 @@ project → task (risk-classified, Gate A) → provider routing (explainable)
   → (scheduling: dependency graphs, file ownership, auto-run, project budgets)
   → optional read-only planning (auto: two independent planners for high/critical risk)
   → implementation (Codex | Claude Code | mock) → file-scope policy check → factory commit
-  → deterministic gates (C: lint/build, D: tests — allowlisted argv commands)
+  → deterministic gates in an isolated container (C: lint/build, D: tests, E: secret scan of the change)
   → independent review on a different provider (read-only, no self-assessment)
+  → blocking findings verified independently before any repair
   → repair ≤ 3 cycles → APPROVAL_PENDING (approval bound to branch head) → human approve/reject
   → merge: fast-forward, or merge commit + gates re-run if the target moved
     → MERGED → COMPLETED (worktree cleaned, dependents released) | MERGE_CONFLICT | FAILED

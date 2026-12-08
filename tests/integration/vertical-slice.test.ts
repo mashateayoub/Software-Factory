@@ -165,7 +165,10 @@ describe('vertical slice: project → task → implement → gates → independe
     const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
     const done = await h.service.runNow(task.id);
     expect(done.state).toBe('BLOCKED');
-    expect(h.reviewer.requests).toHaveLength(2);
+    // Two reviews, each followed by an independent verification of its blocking finding (confirmed).
+    expect(h.reviewer.requests.map((r) => r.mode)).toEqual(['review', 'verify', 'review', 'verify']);
+    const verify = h.reviewer.requests[1]!;
+    expect(verify).toMatchObject({ role: 'qa-engineer', policy: { sandbox: 'read-only' } });
     const d = await h.service.taskDetail(task.id);
     expect(d.audit.some((e) => e.type === 'task.escalated')).toBe(true);
     expect(d.approvals).toHaveLength(0);

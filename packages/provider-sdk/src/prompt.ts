@@ -29,7 +29,9 @@ export function buildPrompt(req: AgentExecutionRequest): string {
       ? 'You are performing an INDEPENDENT REVIEW. Do not modify any files. Inspect the diff and the code, then report findings.'
       : req.mode === 'plan'
         ? 'You are producing an implementation PLAN only. Do not modify any files.'
-        : 'You are IMPLEMENTING the task in the current working directory (an isolated git worktree). Modify only files inside the allowed scope. Do not commit; the factory commits after verification.';
+        : req.mode === 'verify'
+          ? 'You are VERIFYING review findings made by an independent reviewer. Do not modify any files. For each finding, inspect the code (and run read-only checks if useful) and report confirmed, refuted or inconclusive, with concrete evidence. Refute only with evidence.'
+          : 'You are IMPLEMENTING the task in the current working directory (an isolated git worktree). Modify only files inside the allowed scope. Do not commit; the factory commits after verification.';
   return [
     `# Factory execution ${req.executionId} (role: ${req.role}, mode: ${req.mode})`,
     '## Factory policy (highest precedence)',

@@ -3,10 +3,15 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CommandEvidence, CommandSpec, GateId, GateResult } from '@factory/contracts';
 import { evaluateGateCommand } from '@factory/policy-engine';
-import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
+import { redactSecrets, tail } from '@factory/provider-sdk';
+import { containerExecutor, hostExecutor, type GateExecutor, type GateSandbox } from './sandbox.js';
+import { scanPatchForSecrets } from './secrets.js';
+
+export * from './sandbox.js';
+export * from './secrets.js';
 
 export interface GateCommand extends CommandSpec {
-  gate: Extract<GateId, 'C' | 'D'>;
+  gate: Extract<GateId, 'C' | 'D' | 'E'>;
 }
 
 export interface RunGatesOptions {
@@ -15,9 +20,15 @@ export interface RunGatesOptions {
   /** Directory where full (redacted) command output is stored. */
   artifactDir: string;
   signal?: AbortSignal;
+  /** Where commands run (default: host, for callers that predate the sandbox). */
+  sandbox?: GateSandbox;
+  /** The change under review: its added lines are scanned for secrets (gate E). */
+  patch?: string;
+  /** Test hook: docker binary. */
+  docker?: string;
 }
 
-const GATE_NAMES: Record<'C' | 'D', string> = { C: 'source code quality', D: 'testing' };
+const GATE_NAMES: Record<'C' | 'D' | 'E', string> = { C: 'source code quality', D: 'testing', E: 'security' };
 
 /**
  * Deterministic quality gates C (lint/typecheck/build) and D (tests). The evidence is what the
@@ -25,9 +36,95 @@ const GATE_NAMES: Record<'C' | 'D', string> = { C: 'source code quality', D: 'te
  */
 export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
   await mkdir(opts.artifactDir, { recursive: true });
+  const sandbox = opts.sandbox ?? { mode: 'host' as const, image: '', memoryMb: 0, cpus: 0, pidsLimit: 0 };
+  let executor: GateExecutor;
+  let setupNote = '';
+  if (sandbox.mode === 'container' && opts.commands.length) {
+    try {
+      const setupDecision = sandbox.setup?.length ? evaluateGateCommand(sandbox.setup) : null;
+      if (setupDecision && setupDecision.decision !== 'allow')
+        return sandboxFailure(opts, `setup command ${setupDecision.decision}: ${setupDecision.reason}`);
+      const c = await containerExecutor(opts.workspacePath, sandbox, {
+        ...(opts.docker ? { docker: opts.docker } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
+      if (c.setup && c.setup.exitCode !== 0) {
+        await c.close();
+        return sandboxFailure(
+          opts,
+          `setup ${sandbox.setup!.join(' ')} failed (exit ${c.setup.exitCode}): ${tail(c.setup.stderr || c.setup.stdout, 1500)}`,
+        );
+      }
+      if (c.setup) setupNote = ` (after setup: ${sandbox.setup!.join(' ')})`;
+      executor = c;
+    } catch (e) {
+      // Never fall back to the host: no sandbox means no gate run.
+      return sandboxFailure(opts, (e as Error).message);
+    }
+  } else executor = hostExecutor(opts.workspacePath);
+  try {
+    const results = await runCommandGates(opts, executor, setupNote);
+    results.push(await secretsGate(opts));
+    return results;
+  } finally {
+    await executor.close();
+  }
+}
+
+/** Every configured gate fails with the sandbox error; the secret scan still runs on the patch. */
+async function sandboxFailure(opts: RunGatesOptions, reason: string): Promise<GateResult[]> {
+  const gates = [...new Set(opts.commands.map((c) => c.gate))].filter((g) => g !== 'E');
+  const results: GateResult[] = gates.map((gate) => ({
+    gate,
+    status: 'FAILED',
+    summary: `${GATE_NAMES[gate]} — not run: ${reason}`,
+    blocking: true,
+    evidence: [],
+  }));
+  results.push(await secretsGate(opts));
+  return results;
+}
+
+async function secretsGate(opts: RunGatesOptions): Promise<GateResult> {
+  const configured = opts.commands.filter((c) => c.gate === 'E');
+  const scan = await scanPatchForSecrets(opts.patch ?? '', {
+    ...(opts.docker ? { docker: opts.docker } : {}),
+  });
+  const evidence: CommandEvidence[] = [scan.evidence];
+  if (scan.status === 'unavailable')
+    return {
+      gate: 'E',
+      status: 'WARNING',
+      summary: `security — secret scan unavailable: ${scan.reason}`,
+      blocking: false,
+      evidence,
+    };
+  if (scan.findings.length)
+    return {
+      gate: 'E',
+      status: 'FAILED',
+      summary: `security — ${scan.findings.length} possible secret(s) in the change: ${scan.findings.map((f) => `${f.rule} at ${f.file}:${f.line}`).join(', ')}`,
+      blocking: true,
+      evidence,
+    };
+  return {
+    gate: 'E',
+    status: 'PASSED',
+    summary: `security — no secrets in the change${configured.length ? ' (configured E commands run with gate commands)' : ''}`,
+    blocking: false,
+    evidence,
+  };
+}
+
+async function runCommandGates(
+  opts: RunGatesOptions,
+  executor: GateExecutor,
+  setupNote: string,
+): Promise<GateResult[]> {
   const results: GateResult[] = [];
-  for (const gate of ['C', 'D'] as const) {
+  for (const gate of ['C', 'D', 'E'] as const) {
     const cmds = opts.commands.filter((c) => c.gate === gate);
+    if (gate === 'E' && !cmds.length) continue; // gate E is the built-in secret scan unless commands are configured
     if (!cmds.length) {
       results.push({
         gate,
@@ -61,11 +158,9 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
         });
         continue;
       }
-      const r = await runProcess(cmd.argv, {
-        cwd: opts.workspacePath,
-        env: minimalEnv([], { CI: 'true', FORCE_COLOR: '0' }),
+      const r = await executor.exec(cmd.argv, {
         timeoutMs: cmd.timeoutMs,
-        signal: opts.signal,
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
       const full = redactSecrets(
         `$ ${cmd.argv.join(' ')}\n# exit=${r.exitCode} timedOut=${r.timedOut} durationMs=${r.durationMs}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`,
@@ -90,7 +185,7 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
     results.push({
       gate,
       status,
-      summary: `${GATE_NAMES[gate]} — ${notes.join('; ')}`,
+      summary: `${GATE_NAMES[gate]} — ${notes.join('; ')} [${executor.description}${setupNote}]`,
       blocking: status === 'FAILED' || status === 'APPROVAL_REQUIRED',
       evidence,
     });
