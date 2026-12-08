@@ -152,7 +152,7 @@ export class JobWorker {
       { jobId: job.id, attempts: job.attempts, error: message },
     );
     await this.store.appendAudit(e);
-    // Never fail a task whose run is still in progress in this process.
+    // Never fail a task whose run or merge is still in progress in this process.
     if (this.orchestrator.isActive(task.id)) return;
     const interrupted = ACTIVE_STATES.has(task.state) || task.state === 'READY' || task.state === 'MERGING';
     if (interrupted && canTransition(task.state, 'FAILED')) {

@@ -36,3 +36,37 @@ describe('Codex review 5 of PR #1: regressions', () => {
     expect((await sync).state).toBe('APPROVAL_PENDING');
   });
 });
+
+describe('Codex review 6 of PR #1: regressions', () => {
+  it('P2: a duplicate merge job while a merge is in progress is deferred and never fails the task', async () => {
+    class SlowApprovals extends InMemoryFactoryStore {
+      slow = false;
+      override async listApprovals(...a: Parameters<InMemoryFactoryStore['listApprovals']>) {
+        if (this.slow) {
+          this.slow = false;
+          await new Promise((r) => setTimeout(r, 500)); // the first merge is mid-flight
+        }
+        return super.listApprovals(...a);
+      }
+    }
+    const store = new SlowApprovals();
+    const h = await createHarness({
+      store,
+      implement: () => writes,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(task.id);
+    const [a] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
+    await h.service.decideApproval(a!.id, 'approve', 'lead', null);
+    store.slow = true;
+    const first = h.service.mergeNow(task.id, 'lead');
+    await new Promise((r) => setTimeout(r, 100));
+    await h.service.enqueueMerge(task.id, 'someone else');
+    const job = await store.claimJob('w1', 60_000);
+    await new JobWorker(store, h.orchestrator, { owner: 'w1', deferMs: 60_000 }).process(job!);
+    expect(await store.getJob(job!.id)).toMatchObject({ status: 'queued', attempts: 0 });
+    expect((await h.service.getTask(task.id)).state).not.toBe('FAILED');
+    expect((await first).state).toBe('COMPLETED');
+  });
+});

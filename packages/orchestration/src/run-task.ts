@@ -138,8 +138,11 @@ export class Orchestrator {
     const task = await this.mustTask(taskId);
     const project = await this.deps.store.getProject(task.projectId);
     if (!project) throw new FactoryError('NOT_FOUND', `project ${task.projectId} not found`);
+    // A merge in progress here: a duplicate merge job waits instead of failing (and never fails the task).
     if (this.merging.has(taskId))
-      throw new FactoryError('INVALID_TRANSITION', `task ${task.key} is already being merged`);
+      throw new FactoryError('WORKSPACE_LOCKED', `task ${task.key} is already being merged`, {
+        deferred: true,
+      });
     this.merging.add(taskId);
     try {
       return await new TaskMerge(
@@ -168,9 +171,9 @@ export class Orchestrator {
     return { archivedAs };
   }
 
-  /** Whether a run of this task is in progress in this process. */
+  /** Whether a run or a merge of this task is in progress in this process. */
   isActive(taskId: string): boolean {
-    return this.activeRuns.has(taskId);
+    return this.activeRuns.has(taskId) || this.merging.has(taskId);
   }
 
   isRunning(taskId: string): boolean {
