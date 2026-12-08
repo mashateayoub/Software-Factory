@@ -54,6 +54,10 @@ describe('CodexProvider (fake binary)', () => {
 
   it('reports unauthenticated state', async () => {
     expect((await provider({ FAKE_AUTH: 'none' }).healthCheck()).status).toBe('unavailable');
+    // Logged in, but the sandbox cannot start here: not healthy (executions would fail).
+    const noSandbox = await provider({ FAKE_SANDBOX: 'broken' }).healthCheck();
+    expect(noSandbox).toMatchObject({ status: 'unavailable', authenticated: true });
+    expect(noSandbox.detail).toMatch(/sandbox cannot start/);
   });
 
   it('runs exec with an explicit sandbox, stdin prompt and schema, and extracts structured output', async () => {

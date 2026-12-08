@@ -38,6 +38,16 @@ npm run api                   # API + durable job worker on http://127.0.0.1:310
 npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
 ```
 
+### Docker
+
+```bash
+docker compose up -d --build                                          # db + migrations + API/dashboard on :3100
+docker compose -f docker-compose.yml -f compose.providers.yml up -d   # with your Codex/Claude/gh logins
+docker compose run --rm cli doctor
+```
+
+See [docs/deployment/docker.md](docs/deployment/docker.md) for paths, agent sandboxes inside containers and security notes.
+
 ### Dashboard
 
 ```bash

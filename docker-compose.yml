@@ -1,3 +1,20 @@
+# Software Factory stack.
+#   docker compose up -d db                         # just PostgreSQL (for running the API on the host)
+#   docker compose up -d --build                    # db + migrations + API/worker/dashboard
+#   docker compose -f docker-compose.yml -f compose.providers.yml up -d   # + your Codex/Claude/gh logins
+#   docker compose run --rm cli doctor              # the CLI, against the API container
+# See docs/deployment/docker.md.
+
+x-factory-env: &factory-env
+  DATABASE_URL: postgresql://factory:factory@db:5432/factory?schema=public
+  # Identical paths inside and outside the container: the API hands worktree paths to the host's
+  # Docker when it starts gate sandboxes, so they must exist at the same place on the host.
+  FACTORY_WORKSPACE_ROOT: ${FACTORY_DATA_DIR:-${PWD}/var}/workspaces
+  FACTORY_ARTIFACT_ROOT: ${FACTORY_DATA_DIR:-${PWD}/var}/artifacts
+  FACTORY_AUTONOMY_LEVEL: ${FACTORY_AUTONOMY_LEVEL:-2}
+  FACTORY_PROVIDERS: ${FACTORY_PROVIDERS:-codex,claude-code,mock}
+  FACTORY_API_TOKEN: ${FACTORY_API_TOKEN:-}
+
 services:
   db:
     image: postgres:16-alpine
@@ -14,5 +31,56 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  migrate:
+    image: software-factory:local
+    build: .
+    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+    environment:
+      DATABASE_URL: postgresql://factory:factory@db:5432/factory?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    image: software-factory:local
+    build: .
+    init: true
+    # Run as your user so worktrees and artifacts on the host stay yours.
+    user: '${FACTORY_UID:-1000}:${FACTORY_GID:-1000}'
+    # Access to the host's Docker for gate sandboxes (see docs: this is root-equivalent on the host).
+    group_add:
+      - '${DOCKER_GID:-999}'
+    environment:
+      <<: *factory-env
+    ports:
+      - '127.0.0.1:${FACTORY_HTTP_PORT:-3100}:3100'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${FACTORY_DATA_DIR:-${PWD}/var}:${FACTORY_DATA_DIR:-${PWD}/var}
+      # Repositories the factory works on, mounted at their host paths.
+      - ${FACTORY_REPOS_DIR:-${HOME}/Projects}:${FACTORY_REPOS_DIR:-${HOME}/Projects}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  cli:
+    image: software-factory:local
+    profiles: ['tools']
+    entrypoint: ['node', 'apps/cli/bin/factory.mjs']
+    user: '${FACTORY_UID:-1000}:${FACTORY_GID:-1000}'
+    environment:
+      FACTORY_API_URL: http://api:3100
+      FACTORY_API_TOKEN: ${FACTORY_API_TOKEN:-}
+    volumes:
+      - ${FACTORY_REPOS_DIR:-${HOME}/Projects}:${FACTORY_REPOS_DIR:-${HOME}/Projects}:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   factory-db:

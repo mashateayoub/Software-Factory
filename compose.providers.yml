@@ -1,0 +1,11 @@
+# Opt-in: give the API container your existing Codex, Claude Code and GitHub CLI logins.
+#   docker compose -f docker-compose.yml -f compose.providers.yml up -d
+# The files are mounted, never copied into the image. Only the provider CLIs started by the
+# factory read them; they are not passed to agents as context or environment.
+services:
+  api:
+    volumes:
+      - ${HOME}/.codex:/home/node/.codex
+      - ${HOME}/.claude:/home/node/.claude
+      - ${HOME}/.claude.json:/home/node/.claude.json
+      - ${HOME}/.config/gh:/home/node/.config/gh:ro

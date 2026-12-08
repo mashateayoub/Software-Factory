@@ -138,6 +138,16 @@ export class CodexProvider implements AgentProvider {
     return this.capabilities;
   }
 
+  /** Start a no-op inside Codex's own sandbox (Linux only; no model call). */
+  private async sandboxWorks(): Promise<boolean> {
+    if (process.platform !== 'linux') return true;
+    const probe = await runProcess([this.binary, 'sandbox', '--', 'true'], {
+      env: this.env(),
+      timeoutMs: 15_000,
+    });
+    return probe.exitCode === 0;
+  }
+
   async healthCheck(): Promise<ProviderHealth> {
     const caps = await this.getCapabilities();
     const checkedAt = now();
@@ -156,6 +166,21 @@ export class CodexProvider implements AgentProvider {
     const text = `${r.stdout}\n${r.stderr}`;
     const authenticated = r.exitCode === 0 && /logged in/i.test(text) && !/not logged in/i.test(text);
     const authMethod = /chatgpt/i.test(text) ? 'chatgpt' : /api key/i.test(text) ? 'api-key' : null;
+    // Codex runs every execution in its sandbox; where it cannot start (e.g. a container that forbids
+    // user namespaces) executions would fail, so report the provider unavailable instead of healthy.
+    const sandbox = authenticated ? await this.sandboxWorks() : true;
+    if (!sandbox)
+      return {
+        provider: 'codex',
+        status: 'unavailable',
+        installed: true,
+        authenticated,
+        authMethod,
+        version: caps.version,
+        detail:
+          'codex sandbox cannot start here (user namespaces are not permitted); run the API on the host or see docs/deployment/docker.md',
+        checkedAt,
+      };
     return {
       provider: 'codex',
       status: authenticated ? 'healthy' : 'unavailable',

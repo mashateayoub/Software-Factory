@@ -1,0 +1,11 @@
+# Opt-in: let agent CLIs start their own sandboxes (bubblewrap) inside the API container.
+#   docker compose -f docker-compose.yml -f compose.providers.yml -f compose.agent-sandbox.yml up -d
+# Docker's default seccomp/AppArmor profiles forbid the user namespaces bubblewrap needs, so without
+# this Codex executions fail and Claude Code implementers get no shell. This relaxes the *container*
+# boundary to make the *agent* sandbox work: agent commands then have no network and can only write
+# where allowed. Prefer running the API on the host for real agent work (docs/deployment/docker.md).
+services:
+  api:
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
