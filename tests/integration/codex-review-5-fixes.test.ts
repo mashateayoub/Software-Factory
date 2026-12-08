@@ -1,0 +1,38 @@
+// Regression tests for the fifth Codex review of PR #1 (on a1349aa).
+import { describe, expect, it } from 'vitest';
+import { InMemoryFactoryStore, JobWorker } from '@factory/orchestration';
+import {
+  CORRECT_MATH,
+  MULTIPLY_TEST,
+  approve,
+  createHarness,
+  implReport,
+  multiplyTask,
+} from '../support/harness.js';
+
+const writes = {
+  edits: [
+    { path: 'src/math.js', content: CORRECT_MATH },
+    { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+  ],
+  structuredOutput: implReport(),
+};
+
+describe('Codex review 5 of PR #1: regressions', () => {
+  it('P2: a duplicate run job for a task already running is deferred, not failed', async () => {
+    const h = await createHarness({
+      implement: () => ({ ...writes, delayMs: 600 }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    const sync = h.service.runNow(task.id); // e.g. POST /tasks/:id/run {wait: true}
+    await new Promise((r) => setTimeout(r, 100));
+    await h.service.enqueueRun(task.id, 'someone else');
+    const store = h.store as InMemoryFactoryStore;
+    const job = await store.claimJob('w1', 60_000);
+    await new JobWorker(store, h.orchestrator, { owner: 'w1', deferMs: 60_000 }).process(job!);
+    expect(await store.getJob(job!.id)).toMatchObject({ status: 'queued', attempts: 0 }); // no attempt consumed
+    expect((await h.service.getTask(task.id)).state).not.toBe('FAILED');
+    expect((await sync).state).toBe('APPROVAL_PENDING');
+  });
+});

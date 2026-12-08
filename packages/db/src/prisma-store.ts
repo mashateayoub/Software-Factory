@@ -644,7 +644,7 @@ export class PrismaFactoryStore implements FactoryStore {
   }
   async completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled') {
     await this.prisma.job.updateMany({
-      where: { id, leaseOwner: owner },
+      where: { id, leaseOwner: owner, status: 'running' },
       data: { status, leaseOwner: null, leaseExpiresAt: null },
     });
   }
@@ -669,18 +669,19 @@ export class PrismaFactoryStore implements FactoryStore {
     if (!job) throw new FactoryError('NOT_FOUND', `job ${id}`);
     if (job.leaseOwner !== owner) return toJob(job);
     const dead = retryInMs === null || job.attempts >= job.maxAttempts;
-    return toJob(
-      await this.prisma.job.update({
-        where: { id },
-        data: {
-          status: dead ? 'dead' : 'queued',
-          lastError: error.slice(0, 4000),
-          leaseOwner: null,
-          leaseExpiresAt: null,
-          runAfter: new Date(Date.now() + (retryInMs ?? 0)),
-        },
-      }),
-    );
+    // Compare-and-set on the lease: if another worker reclaimed the job since the read above,
+    // leave its lease and status alone.
+    await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running', attempts: job.attempts },
+      data: {
+        status: dead ? 'dead' : 'queued',
+        lastError: error.slice(0, 4000),
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        runAfter: new Date(Date.now() + (retryInMs ?? 0)),
+      },
+    });
+    return toJob(await this.prisma.job.findUniqueOrThrow({ where: { id } }));
   }
   async getJob(id: string) {
     const r = await this.prisma.job.findUnique({ where: { id } });

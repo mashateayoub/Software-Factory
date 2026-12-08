@@ -324,7 +324,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   }
   async completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled') {
     const j = this.jobs.get(id);
-    if (j && j.leaseOwner === owner)
+    if (j && j.leaseOwner === owner && j.status === 'running')
       Object.assign(j, { status, leaseOwner: null, leaseExpiresAt: null, updatedAt: iso() });
   }
   async releaseJob(id: string, owner: string, delayMs: number, note: string) {
@@ -345,7 +345,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
     const j = this.jobs.get(id);
     if (!j) throw new FactoryError('NOT_FOUND', `job ${id}`);
-    if (j.leaseOwner !== owner) return clone(j);
+    if (j.leaseOwner !== owner || j.status !== 'running') return clone(j);
     const dead = retryInMs === null || j.attempts >= j.maxAttempts;
     Object.assign(j, {
       status: dead ? 'dead' : 'queued',

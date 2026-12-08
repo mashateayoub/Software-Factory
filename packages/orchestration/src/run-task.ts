@@ -168,6 +168,11 @@ export class Orchestrator {
     return { archivedAs };
   }
 
+  /** Whether a run of this task is in progress in this process. */
+  isActive(taskId: string): boolean {
+    return this.activeRuns.has(taskId);
+  }
+
   isRunning(taskId: string): boolean {
     return this.running.has(taskId);
   }
@@ -193,8 +198,10 @@ export class Orchestrator {
         'POLICY_VIOLATION',
         `autonomy level ${this.deps.config.autonomyLevel} does not allow implementation`,
       );
+    // Already running here (e.g. a synchronous run): a duplicate job waits instead of failing, so it
+    // never consumes attempts or dead-letters the task out from under the run that owns it.
     if (this.activeRuns.has(taskId))
-      throw new FactoryError('WORKSPACE_LOCKED', `task ${task.key} is already running`);
+      throw new FactoryError('WORKSPACE_LOCKED', `task ${task.key} is already running`, { deferred: true });
     // Dependencies are checked again at run time: a READY task must never overtake its prerequisites.
     if (task.state === 'READY') {
       const unmet = await this.unmetDependencies(task);

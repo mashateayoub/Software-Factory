@@ -254,3 +254,45 @@ describe.skipIf(!enabled)('atomic approval decisions on PostgreSQL', () => {
     expect((await store.getTask(task.id))!.state).toBe('APPROVED');
   });
 });
+
+describe.skipIf(!enabled)('job leases on PostgreSQL: lost lease', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('failJob never overwrites a job another worker reclaimed after it was read', async () => {
+    let reclaim: (() => Promise<void>) | null = null;
+    // Simulate a reclaim landing between failJob's read and its update.
+    const racing = prisma.$extends({
+      query: {
+        job: {
+          async findUnique({ args, query }) {
+            const row = await query(args);
+            if (reclaim) {
+              const r = reclaim;
+              reclaim = null;
+              await r();
+            }
+            return row;
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    const store = new PrismaFactoryStore(racing);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    const enqueued = await h.service.enqueueRun(task.id, 'test');
+    const mine = await store.claimJob('old-worker', 60_000);
+    expect(mine!.id).toBe(enqueued.id);
+    reclaim = async () => {
+      await prisma.job.update({
+        where: { id: enqueued.id },
+        data: { leaseOwner: 'new-worker', leaseExpiresAt: new Date(Date.now() + 60_000) },
+      });
+    };
+    await store.failJob(enqueued.id, 'old-worker', 'old worker gave up', 1000);
+    expect(await store.getJob(enqueued.id)).toMatchObject({ status: 'running', leaseOwner: 'new-worker' });
+  });
+});
