@@ -522,7 +522,11 @@ export class FactoryService {
     const ids = { projectId: task.projectId, taskId: task.id, correlationId };
     if (Date.parse(approval.expiresAt) < Date.now()) {
       await this.store.decideApproval(id, 'expired', 'system', 'approval window elapsed');
-      throw new FactoryError('VALIDATION_FAILED', 'approval expired');
+      await this.parkAfterExpiry(task, ids, 'approval window elapsed');
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'approval expired; the task is BLOCKED — retry it to run again',
+      );
     }
     const head = (
       await git(project.repositoryPath, ['rev-parse', '--verify', `refs/heads/${approval.boundRef}`], {
@@ -536,9 +540,14 @@ export class FactoryService {
         'system',
         `branch moved from ${approval.boundSha} to ${head || 'missing'}`,
       );
+      await this.parkAfterExpiry(
+        task,
+        ids,
+        `branch moved from ${approval.boundSha.slice(0, 12)} after approval was requested`,
+      );
       throw new FactoryError(
         'VALIDATION_FAILED',
-        'approval no longer matches the branch head; request a new review',
+        'approval no longer matches the branch head; the task is BLOCKED — retry it for a new review',
       );
     }
     if (task.state !== 'APPROVAL_PENDING')
@@ -585,6 +594,35 @@ export class FactoryService {
     );
     await this.publishAudit(makeEvent('approval.rejected', ids, actor, { approvalId: id, note }));
     return decided;
+  }
+
+  /**
+   * An expired approval must not strand its task in APPROVAL_PENDING: move it (like a rejection) to
+   * BLOCKED, from where a retry starts a new run with a fresh review and approval.
+   */
+  private async parkAfterExpiry(
+    task: TaskRecord,
+    ids: { projectId: string; taskId: string; correlationId: string },
+    why: string,
+  ) {
+    if (task.state !== 'APPROVAL_PENDING') return;
+    await this.store.transitionTask(
+      task.id,
+      'APPROVAL_PENDING',
+      'REWORK_REQUIRED',
+      makeEvent('task.transitioned', ids, 'system', {
+        from: 'APPROVAL_PENDING',
+        to: 'REWORK_REQUIRED',
+        reason: `approval expired: ${why}`,
+      }),
+    );
+    const e = makeEvent('task.transitioned', ids, 'system', {
+      from: 'REWORK_REQUIRED',
+      to: 'BLOCKED',
+      reason: 'approval expired; retry to run the task again',
+    });
+    await this.store.transitionTask(task.id, 'REWORK_REQUIRED', 'BLOCKED', e);
+    this.bus.publish(e);
   }
 
   async providerStatus(

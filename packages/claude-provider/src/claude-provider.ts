@@ -224,6 +224,7 @@ export class ClaudeCodeProvider implements AgentProvider {
     const caps = await this.getCapabilities();
     const controller = this.cancellations.register(req.executionId);
     const state = newClaudeState();
+    let stream: AsyncGenerator<string, ProcessOutcome, void> | undefined;
     try {
       yield {
         type: 'started',
@@ -232,7 +233,7 @@ export class ClaudeCodeProvider implements AgentProvider {
         provider: 'claude-code',
         ...(caps.version ? { providerVersion: caps.version } : {}),
       };
-      const stream = streamProcess(this.buildArgv(req), {
+      stream = streamProcess(this.buildArgv(req), {
         cwd: req.workspacePath,
         env: this.env(),
         input: buildPrompt(req),
@@ -255,6 +256,9 @@ export class ClaudeCodeProvider implements AgentProvider {
         result: this.toResult(outcome, state, req),
       };
     } finally {
+      // If our consumer stopped early (e.g. it failed to record an event), stop the CLI and wait for it
+      // to exit before the execution's resources (worktree lock, registry entry) are released.
+      await stream?.return(undefined as never);
       this.cancellations.release(req.executionId);
     }
   }

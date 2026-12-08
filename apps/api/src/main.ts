@@ -41,5 +41,10 @@ const shutdown = async () => {
   await app.close();
   process.exit(0);
 };
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+const stop = () =>
+  void shutdown().catch((e: Error) => {
+    console.error(`shutdown failed: ${e.message}`);
+    process.exit(1);
+  });
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

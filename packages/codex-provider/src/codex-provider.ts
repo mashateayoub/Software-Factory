@@ -203,6 +203,7 @@ export class CodexProvider implements AgentProvider {
     const caps = await this.getCapabilities();
     const controller = this.cancellations.register(req.executionId);
     const scratch = await mkdtemp(join(tmpdir(), `factory-codex-${req.executionId}-`));
+    let stream: AsyncGenerator<string, ProcessOutcome, void> | undefined;
     const state = newCodexState();
     try {
       const sandbox = req.mode === 'implement' ? req.policy.sandbox : 'read-only';
@@ -241,7 +242,7 @@ export class CodexProvider implements AgentProvider {
         ...(caps.version ? { providerVersion: caps.version } : {}),
       };
 
-      const stream = streamProcess(argv, {
+      stream = streamProcess(argv, {
         cwd: req.workspacePath,
         env: this.env(),
         input: buildPrompt(req),
@@ -267,6 +268,8 @@ export class CodexProvider implements AgentProvider {
         result: this.toResult(outcome, state, lastMessage, req),
       };
     } finally {
+      // Stop the CLI and wait for it to exit if our consumer stopped early, before releasing resources.
+      await stream?.return(undefined as never);
       this.cancellations.release(req.executionId);
       await rm(scratch, { recursive: true, force: true });
     }

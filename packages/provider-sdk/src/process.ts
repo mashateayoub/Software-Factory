@@ -141,8 +141,15 @@ export async function* streamProcess(
   let finished = false;
   let outcome: ProcessOutcome | undefined;
   let failure: unknown;
+  // Our own abort signal (linked to the caller's): if the consumer stops early, the process must not
+  // keep running unobserved; it is terminated and awaited before this generator finishes.
+  const local = new AbortController();
+  const forward = () => local.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) forward();
+  else opts.signal?.addEventListener('abort', forward, { once: true });
   const run = runProcess(argv, {
     ...opts,
+    signal: local.signal,
     onStdoutLine: (l) => {
       queue.push(l);
       wake?.();
@@ -159,18 +166,26 @@ export async function* streamProcess(
       wake?.();
     },
   );
-  while (true) {
-    if (queue.length) {
-      yield queue.shift()!;
-      continue;
+  try {
+    while (true) {
+      if (queue.length) {
+        yield queue.shift()!;
+        continue;
+      }
+      if (finished) break;
+      await new Promise<void>((r) => (wake = r));
+      wake = null;
     }
-    if (finished) break;
-    await new Promise<void>((r) => (wake = r));
-    wake = null;
+    await run;
+    if (failure) throw failure;
+    return outcome!;
+  } finally {
+    opts.signal?.removeEventListener('abort', forward);
+    if (!finished) {
+      local.abort(new Error('stream consumer stopped'));
+      await run; // SIGTERM, then SIGKILL after the grace period; resolves once the process has exited
+    }
   }
-  await run;
-  if (failure) throw failure;
-  return outcome!;
 }
 
 /** Classify a failed CLI run from its output (no credential values are kept). */

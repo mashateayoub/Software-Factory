@@ -20,5 +20,6 @@ if (args[0] === 'exec') {
   }
   if (o >= 0 && last) writeFileSync(args[o + 1], last);
   const sleep = Number(process.env.FAKE_SLEEP_MS ?? 0);
-  setTimeout(() => process.exit(Number(process.env.FAKE_EXIT ?? 0)), sleep);
+  // FAKE_MARKER: written only if the process is still alive when its sleep ends (i.e. it was not killed).
+  setTimeout(() => { if (process.env.FAKE_MARKER) writeFileSync(process.env.FAKE_MARKER, 'survived'); process.exit(Number(process.env.FAKE_EXIT ?? 0)); }, sleep);
 } else { console.error('unknown args', args); process.exit(2); }

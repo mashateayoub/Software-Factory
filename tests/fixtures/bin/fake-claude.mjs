@@ -11,5 +11,6 @@ if (args[0] === '-p') {
   const lines = process.env.FAKE_FIXTURE ? readFileSync(process.env.FAKE_FIXTURE, 'utf8').split('\n').filter(Boolean) : [];
   for (const l of lines) console.log(l);
   const sleep = Number(process.env.FAKE_SLEEP_MS ?? 0);
-  setTimeout(() => process.exit(Number(process.env.FAKE_EXIT ?? 0)), sleep);
+  // FAKE_MARKER: written only if the process is still alive when its sleep ends (i.e. it was not killed).
+  setTimeout(() => { if (process.env.FAKE_MARKER) writeFileSync(process.env.FAKE_MARKER, 'survived'); process.exit(Number(process.env.FAKE_EXIT ?? 0)); }, sleep);
 } else { console.error('unknown args', args); process.exit(2); }

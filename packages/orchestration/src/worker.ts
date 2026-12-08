@@ -70,10 +70,12 @@ export class JobWorker {
         const job = await this.store.claimJob(this.owner, this.opts.leaseMs ?? 60_000);
         if (!job) break;
         this.active++;
-        const p = this.process(job).finally(() => {
-          this.active--;
-          this.inflight.delete(p);
-        });
+        const p = this.process(job)
+          .catch((e: Error) => this.report('processing', e)) // e.g. failJob while the database is down
+          .finally(() => {
+            this.active--;
+            this.inflight.delete(p);
+          });
         this.inflight.add(p);
       }
     } catch (e) {

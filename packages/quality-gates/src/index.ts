@@ -73,7 +73,9 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
 
 /** Every configured gate fails with the sandbox error; the secret scan still runs on the patch. */
 async function sandboxFailure(opts: RunGatesOptions, reason: string): Promise<GateResult[]> {
-  const gates = [...new Set(opts.commands.map((c) => c.gate))].filter((g) => g !== 'E');
+  // Every gate with configured commands fails, E included: the built-in secret scan below does not
+  // stand in for configured security commands that never ran.
+  const gates = [...new Set(opts.commands.map((c) => c.gate))];
   const results: GateResult[] = gates.map((gate) => ({
     gate,
     status: 'FAILED',
