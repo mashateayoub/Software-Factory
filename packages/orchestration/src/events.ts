@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { FactoryEvent, FactoryEventType } from '@factory/contracts';
-import { redactSecrets } from '@factory/provider-sdk';
+import { redactDeep } from '@factory/provider-sdk';
 
 /** Redact a payload by serializing and scrubbing credential-looking values. */
+/** Redact every string value first: serialising first escapes quotes and defeats patterns such as password="…". */
 export function redactPayload(payload: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(redactSecrets(JSON.stringify(payload))) as Record<string, unknown>;
+  return redactDeep(payload);
 }
 
 export function makeEvent(

@@ -162,6 +162,11 @@ export interface ApprovalRecord {
   createdAt: string;
 }
 
+export interface ApprovalEffects {
+  transitions?: Array<{ taskId: string; from: TaskState; to: TaskState; audit: FactoryEvent }>;
+  events?: FactoryEvent[];
+}
+
 export type JobType = 'run_task' | 'merge_task';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
@@ -250,11 +255,16 @@ export interface FactoryStore {
   ): Promise<ApprovalRecord>;
   getApproval(id: string): Promise<ApprovalRecord | null>;
   listApprovals(filter?: { status?: ApprovalStatus; taskId?: string }): Promise<ApprovalRecord[]>;
+  /**
+   * Decide a pending approval. The decision, the task transitions (compare-and-set) and the audit
+   * events commit together or not at all: no approved approval with a task left behind.
+   */
   decideApproval(
     id: string,
     status: 'approved' | 'rejected' | 'expired',
     by: string,
     note: string | null,
+    effects?: ApprovalEffects,
   ): Promise<ApprovalRecord>;
 
   createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<KnowledgeRecord>;

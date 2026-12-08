@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { resolve } from 'node:path';
@@ -224,5 +225,32 @@ describe.skipIf(!enabled)('M6 knowledge on PostgreSQL', () => {
     expect(impl.contextManifest).toEqual([
       expect.objectContaining({ id: k.id, title: 'Pure math', source: 'knowledge' }),
     ]);
+  });
+});
+
+describe.skipIf(!enabled)('atomic approval decisions on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('rolls back the decision when a task transition cannot apply', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(task.id);
+    const [a] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
+    const audit = (await store.listAudit({ taskId: task.id, limit: 1 }))[0]!;
+    await expect(
+      store.decideApproval(a!.id, 'approved', 'lead', null, {
+        transitions: [
+          { taskId: task.id, from: 'REVIEWING', to: 'APPROVED', audit: { ...audit, id: randomUUID() } },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    expect((await store.getApproval(a!.id))!.status).toBe('pending'); // rolled back
+    await h.service.decideApproval(a!.id, 'approve', 'lead', null);
+    expect((await store.getTask(task.id))!.state).toBe('APPROVED');
   });
 });

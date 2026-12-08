@@ -24,7 +24,7 @@ import {
 } from '@factory/contracts';
 import { ACTIVE_STATES, transition } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
-import { redactDeep, redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
+import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/quality-gates';
 import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
@@ -575,7 +575,7 @@ class TaskRun {
         this.deps.providers.get(provider),
         this.baseRequest(mode, provider, executionId, context, remainingBudgetUsd),
         async (ev: AgentExecutionEvent) => {
-          await appendFile(eventsArtifact, redactSecrets(JSON.stringify(ev)) + '\n');
+          await appendFile(eventsArtifact, JSON.stringify(redactDeep(ev)) + '\n'); // redact values, then serialise
           if (ev.type !== 'completed') await this.emit('agent.event', { event: ev }, executionId, false);
         },
       );

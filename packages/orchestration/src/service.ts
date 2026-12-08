@@ -520,9 +520,40 @@ export class FactoryService {
     const project = await this.getProject(task.projectId);
     const correlationId = randomUUID();
     const ids = { projectId: task.projectId, taskId: task.id, correlationId };
+    // Every outcome commits the decision, the task transitions and the audit events atomically.
+    const t = (
+      from: TaskState,
+      to: TaskState,
+      who: string,
+      reason: string,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      taskId: task.id,
+      from,
+      to,
+      audit: makeEvent('task.transitioned', ids, who, { from, to, reason, ...extra }),
+    });
+    const park = (why: string) =>
+      task.state === 'APPROVAL_PENDING'
+        ? [
+            t('APPROVAL_PENDING', 'REWORK_REQUIRED', 'system', `approval expired: ${why}`),
+            t('REWORK_REQUIRED', 'BLOCKED', 'system', 'approval expired; retry to run the task again'),
+          ]
+        : [];
+    const commit = async (
+      status: 'approved' | 'rejected' | 'expired',
+      by: string,
+      why: string | null,
+      transitions: ReturnType<typeof t>[],
+      events: ReturnType<typeof makeEvent>[] = [],
+    ) => {
+      const decided = await this.store.decideApproval(id, status, by, why, { transitions, events });
+      for (const x of [...transitions.map((tr) => tr.audit), ...events]) this.bus.publish(x);
+      return decided;
+    };
+
     if (Date.parse(approval.expiresAt) < Date.now()) {
-      await this.store.decideApproval(id, 'expired', 'system', 'approval window elapsed');
-      await this.parkAfterExpiry(task, ids, 'approval window elapsed');
+      await commit('expired', 'system', 'approval window elapsed', park('approval window elapsed'));
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval expired; the task is BLOCKED — retry it to run again',
@@ -534,17 +565,8 @@ export class FactoryService {
       })
     ).stdout.trim();
     if (head !== approval.boundSha) {
-      await this.store.decideApproval(
-        id,
-        'expired',
-        'system',
-        `branch moved from ${approval.boundSha} to ${head || 'missing'}`,
-      );
-      await this.parkAfterExpiry(
-        task,
-        ids,
-        `branch moved from ${approval.boundSha.slice(0, 12)} after approval was requested`,
-      );
+      const why = `branch moved from ${approval.boundSha.slice(0, 12)} to ${head ? head.slice(0, 12) : 'missing'}`;
+      await commit('expired', 'system', why, park(why));
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval no longer matches the branch head; the task is BLOCKED — retry it for a new review',
@@ -553,76 +575,37 @@ export class FactoryService {
     if (task.state !== 'APPROVAL_PENDING')
       throw new FactoryError('INVALID_TRANSITION', `task is ${task.state}`);
     if (decision === 'approve') {
-      const decided = await this.store.decideApproval(id, 'approved', actor, note);
       transition(task.state, 'APPROVED', 'human approval');
-      await this.store.transitionTask(
-        task.id,
-        task.state,
-        'APPROVED',
-        makeEvent('task.transitioned', ids, actor, {
-          from: task.state,
-          to: 'APPROVED',
-          reason: `approved by ${actor}`,
-          approvalId: id,
-          boundSha: approval.boundSha,
-        }),
+      const decided = await commit(
+        'approved',
+        actor,
+        note,
+        [
+          t('APPROVAL_PENDING', 'APPROVED', actor, `approved by ${actor}`, {
+            approvalId: id,
+            boundSha: approval.boundSha,
+          }),
+        ],
+        [makeEvent('approval.granted', ids, actor, { approvalId: id, note })],
       );
-      await this.publishAudit(makeEvent('approval.granted', ids, actor, { approvalId: id, note }));
       if (opts.merge) await this.enqueueMerge(task.id, actor);
       return decided;
     }
-    const decided = await this.store.decideApproval(id, 'rejected', actor, note);
-    await this.store.transitionTask(
-      task.id,
-      'APPROVAL_PENDING',
-      'REWORK_REQUIRED',
-      makeEvent('task.transitioned', ids, actor, {
-        from: 'APPROVAL_PENDING',
-        to: 'REWORK_REQUIRED',
-        reason: `rejected by ${actor}: ${note ?? ''}`,
-      }),
+    return commit(
+      'rejected',
+      actor,
+      note,
+      [
+        t('APPROVAL_PENDING', 'REWORK_REQUIRED', actor, `rejected by ${actor}: ${note ?? ''}`),
+        t(
+          'REWORK_REQUIRED',
+          'BLOCKED',
+          actor,
+          'awaiting human direction after rejection (use retry to start a new run)',
+        ),
+      ],
+      [makeEvent('approval.rejected', ids, actor, { approvalId: id, note })],
     );
-    await this.store.transitionTask(
-      task.id,
-      'REWORK_REQUIRED',
-      'BLOCKED',
-      makeEvent('task.transitioned', ids, actor, {
-        from: 'REWORK_REQUIRED',
-        to: 'BLOCKED',
-        reason: 'awaiting human direction after rejection (use retry to start a new run)',
-      }),
-    );
-    await this.publishAudit(makeEvent('approval.rejected', ids, actor, { approvalId: id, note }));
-    return decided;
-  }
-
-  /**
-   * An expired approval must not strand its task in APPROVAL_PENDING: move it (like a rejection) to
-   * BLOCKED, from where a retry starts a new run with a fresh review and approval.
-   */
-  private async parkAfterExpiry(
-    task: TaskRecord,
-    ids: { projectId: string; taskId: string; correlationId: string },
-    why: string,
-  ) {
-    if (task.state !== 'APPROVAL_PENDING') return;
-    await this.store.transitionTask(
-      task.id,
-      'APPROVAL_PENDING',
-      'REWORK_REQUIRED',
-      makeEvent('task.transitioned', ids, 'system', {
-        from: 'APPROVAL_PENDING',
-        to: 'REWORK_REQUIRED',
-        reason: `approval expired: ${why}`,
-      }),
-    );
-    const e = makeEvent('task.transitioned', ids, 'system', {
-      from: 'REWORK_REQUIRED',
-      to: 'BLOCKED',
-      reason: 'approval expired; retry to run the task again',
-    });
-    await this.store.transitionTask(task.id, 'REWORK_REQUIRED', 'BLOCKED', e);
-    this.bus.publish(e);
   }
 
   async providerStatus(

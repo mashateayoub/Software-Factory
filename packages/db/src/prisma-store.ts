@@ -13,6 +13,7 @@ import {
 } from '@factory/contracts';
 import { nextKeyAfter } from '@factory/orchestration';
 import type {
+  ApprovalEffects,
   ApprovalRecord,
   ExecutionRecord,
   FactoryStore,
@@ -565,13 +566,29 @@ export class PrismaFactoryStore implements FactoryStore {
     status: 'approved' | 'rejected' | 'expired',
     by: string,
     note: string | null,
+    effects: ApprovalEffects = {},
   ) {
-    const res = await this.prisma.approval.updateMany({
-      where: { id, status: 'pending' },
-      data: { status, decidedBy: by, decidedAt: new Date(), decisionNote: note },
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.approval.updateMany({
+        where: { id, status: 'pending' },
+        data: { status, decidedBy: by, decidedAt: new Date(), decisionNote: note },
+      });
+      if (res.count !== 1) throw new FactoryError('VALIDATION_FAILED', `approval ${id} is not pending`);
+      for (const t of effects.transitions ?? []) {
+        const moved = await tx.task.updateMany({
+          where: { id: t.taskId, state: t.from },
+          data: { state: t.to },
+        });
+        if (moved.count !== 1)
+          throw new FactoryError(
+            'INVALID_TRANSITION',
+            `task ${t.taskId} is not ${t.from}; approval decision rolled back`,
+          );
+        await tx.auditEvent.create({ data: auditData(t.audit) });
+      }
+      for (const e of effects.events ?? []) await tx.auditEvent.create({ data: auditData(e) });
+      return toApproval(await tx.approval.findUniqueOrThrow({ where: { id } }));
     });
-    if (res.count !== 1) throw new FactoryError('VALIDATION_FAILED', `approval ${id} is not pending`);
-    return toApproval(await this.prisma.approval.findUniqueOrThrow({ where: { id } }));
   }
 
   async appendAudit(e: FactoryEvent) {

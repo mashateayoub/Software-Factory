@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { FactoryError, type FactoryEvent, type TaskState } from '@factory/contracts';
 import type {
+  ApprovalEffects,
   ApprovalRecord,
   ExecutionRecord,
   FactoryStore,
@@ -237,12 +238,29 @@ export class InMemoryFactoryStore implements FactoryStore {
     status: 'approved' | 'rejected' | 'expired',
     by: string,
     note: string | null,
+    effects: ApprovalEffects = {},
   ) {
     const a = this.approvals.get(id);
     if (!a) throw new FactoryError('NOT_FOUND', `approval ${id}`);
     if (a.status !== 'pending')
       throw new FactoryError('VALIDATION_FAILED', `approval ${id} already ${a.status}`);
+    // All or nothing: check every compare-and-set (walking the chain) before changing anything.
+    const states = new Map<string, TaskState>();
+    for (const t of effects.transitions ?? []) {
+      const cur = states.get(t.taskId) ?? this.tasks.get(t.taskId)?.state;
+      if (cur !== t.from)
+        throw new FactoryError(
+          'INVALID_TRANSITION',
+          `task ${t.taskId} is not ${t.from}; approval decision rolled back`,
+        );
+      states.set(t.taskId, t.to);
+    }
     Object.assign(a, { status, decidedBy: by, decidedAt: iso(), decisionNote: note });
+    for (const t of effects.transitions ?? []) {
+      Object.assign(this.tasks.get(t.taskId)!, { state: t.to, updatedAt: iso() });
+      this.audit.push(clone(t.audit));
+    }
+    for (const e of effects.events ?? []) this.audit.push(clone(e));
     return clone(a);
   }
 
