@@ -1,0 +1,50 @@
+import { createApp } from './app.js';
+import { createContainer } from './container.js';
+
+try {
+  process.loadEnvFile('.env');
+} catch {
+  /* environment provided externally */
+}
+
+const container = createContainer();
+const app = await createApp(container, { token: process.env.FACTORY_API_TOKEN || undefined });
+const port = Number(process.env.FACTORY_API_PORT ?? 3100);
+const host = process.env.FACTORY_API_HOST ?? '127.0.0.1';
+try {
+  await app.listen(port, host);
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+    console.error(
+      `factory api: ${host}:${port} is already in use (another factory API?). ` +
+        `Stop it, or start this one on another port: FACTORY_API_PORT=3101 npm run api`,
+    );
+    await container.close();
+    process.exit(1);
+  }
+  throw e;
+}
+if (process.env.FACTORY_WORKER !== '0') container.worker.start();
+// Pull-request integration: periodically advance tasks whose PR was merged or closed on the host.
+const prSyncMs = Number(process.env.FACTORY_PR_SYNC_MS ?? 120_000);
+const prSync =
+  process.env.FACTORY_WORKER !== '0' && prSyncMs > 0
+    ? setInterval(() => void container.service.syncPullRequests().catch(() => undefined), prSyncMs)
+    : null;
+console.log(
+  `factory api listening on http://${host}:${port} (worker ${process.env.FACTORY_WORKER === '0' ? 'disabled' : container.worker.owner})`,
+);
+
+const shutdown = async () => {
+  if (prSync) clearInterval(prSync);
+  await container.close();
+  await app.close();
+  process.exit(0);
+};
+const stop = () =>
+  void shutdown().catch((e: Error) => {
+    console.error(`shutdown failed: ${e.message}`);
+    process.exit(1);
+  });
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

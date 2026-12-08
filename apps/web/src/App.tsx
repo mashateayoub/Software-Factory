@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Factory, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
+import { Toaster } from 'sonner';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
+import { ApiError, api, session } from './api';
+import { tokens, usd } from './format';
+import type { Approval, FactoryEvent, Project, Task } from './model';
+import { useEventStream, type StreamStatus } from './stream';
+import { Activity } from './features/Activity';
+import { Approvals } from './features/Approvals';
+import { Board } from './features/Board';
+import { DependencyGraph } from './features/DependencyGraph';
+import { Knowledge } from './features/Knowledge';
+import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
+import { TaskSheet } from './features/TaskSheet';
+
+const PROJECT_KEY = 'factory.project';
+const VIEW_KEY = 'factory.view';
+type View = 'board' | 'graph' | 'knowledge';
+const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
+
+function useTheme() {
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem('factory.theme');
+    return saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('factory.theme', dark ? 'dark' : 'light');
+  }, [dark]);
+  return [dark, setDark] as const;
+}
+
+export function App() {
+  const qc = useQueryClient();
+  const [dark, setDark] = useTheme();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get<Project[]>('/projects') });
+  const [projectId, setProjectId] = useState<string | null>(localStorage.getItem(PROJECT_KEY));
+  const [taskId, setTaskId] = useState<string | null>(taskFromHash());
+  const [events, setEvents] = useState<FactoryEvent[]>([]);
+  const [view, setView] = useState<View>(
+    (['board', 'graph', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+      ? localStorage.getItem(VIEW_KEY)
+      : 'board') as View,
+  );
+  const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | null>(null);
+
+  const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
+  const project = list.find((p) => p.id === projectId) ?? list[0] ?? null;
+  const pid = project?.id ?? null;
+  useEffect(() => {
+    if (pid) localStorage.setItem(PROJECT_KEY, pid);
+  }, [pid]);
+  useEffect(() => {
+    const onHash = () => setTaskId(taskFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const openTask = useCallback((id: string | null) => {
+    history.replaceState(null, '', id ? `#task/${id}` : location.pathname);
+    setTaskId(id);
+  }, []);
+
+  const tasks = useQuery({
+    queryKey: ['tasks', pid],
+    queryFn: () => api.get<Task[]>(`/tasks?projectId=${pid}`),
+    enabled: !!pid,
+  });
+  const approvals = useQuery({
+    queryKey: ['approvals'],
+    queryFn: () => api.get<Approval[]>('/approvals?status=pending'),
+  });
+  const usage = useQuery({
+    queryKey: ['usage', pid],
+    queryFn: () =>
+      api.get<{ budget: Project['budget']; usage: { costUsd: number; tokens: number } }>(
+        `/projects/${pid}/usage`,
+      ),
+    enabled: !!pid,
+  });
+  const audit = useQuery({
+    queryKey: ['audit', pid],
+    queryFn: () => api.get<FactoryEvent[]>(`/audit?projectId=${pid}&limit=60`),
+    enabled: !!pid,
+  });
+  useEffect(() => setEvents([...(audit.data ?? [])].reverse()), [audit.data]);
+
+  const stream = useEventStream(pid, (e) => {
+    setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, 300)));
+    if (e.type === 'agent.event') return; // shown live; no refetch for high-frequency events
+    void qc.invalidateQueries({ queryKey: ['tasks', pid] });
+    void qc.invalidateQueries({ queryKey: ['approvals'] });
+    void qc.invalidateQueries({ queryKey: ['usage', pid] });
+    if (e.taskId) {
+      void qc.invalidateQueries({ queryKey: ['task', e.taskId] });
+      void qc.invalidateQueries({ queryKey: ['diff', e.taskId] });
+    }
+  });
+
+  const byId = useMemo(() => new Map((tasks.data ?? []).map((t) => [t.id, t])), [tasks.data]);
+  const pending = (approvals.data ?? []).filter((a) => a.projectId === pid);
+  if ([projects.error, tasks.error].some((e) => e instanceof ApiError && e.needsToken)) return <TokenGate />;
+
+  return (
+    <div className="flex h-screen flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <div className="flex items-center gap-2 font-semibold">
+          <Factory className="size-5" aria-hidden="true" />
+          <span>Software Factory</span>
+        </div>
+        <Separator orientation="vertical" className="mx-1 h-6!" />
+        <Select value={pid ?? undefined} onValueChange={setProjectId}>
+          <SelectTrigger className="w-56" aria-label="Project">
+            <SelectValue placeholder="Select a project" />
+          </SelectTrigger>
+          <SelectContent>
+            {list.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Tabs
+          value={view}
+          onValueChange={(v) => {
+            localStorage.setItem(VIEW_KEY, v);
+            setView(v as View);
+          }}
+        >
+          <TabsList>
+            <TabsTrigger value="board">Board</TabsTrigger>
+            <TabsTrigger value="graph">Dependencies</TabsTrigger>
+            <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <div className="ml-auto flex items-center gap-3">
+          <BudgetUsage data={usage.data} />
+          <LiveStatus status={stream} />
+          <Button size="sm" onClick={() => setDialog('new')} disabled={!pid}>
+            <Plus /> New task
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" variant="ghost" aria-label="More actions">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!pid} onSelect={() => setDialog('import')}>
+                <FileUp /> Import task graph
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!project} onSelect={() => setDialog('settings')}>
+                <Settings /> Project settings
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setDark(!dark)}>
+                {dark ? <Sun /> : <Moon />} {dark ? 'Light' : 'Dark'} theme
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px]">
+        <main className="min-h-0 overflow-hidden">
+          {projects.isLoading ? null : !project ? (
+            <EmptyState />
+          ) : view === 'board' ? (
+            <Board tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+          ) : view === 'graph' ? (
+            <DependencyGraph tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+          ) : (
+            <Knowledge projectId={project.id} />
+          )}
+        </main>
+        <aside className="min-h-0 border-l bg-muted/20">
+          <ScrollArea className="h-full">
+            <div className="grid gap-6 p-4">
+              <Approvals approvals={pending} tasks={byId} onOpenTask={openTask} />
+              <Separator />
+              <Activity events={events} tasks={byId} onOpenTask={openTask} />
+            </div>
+          </ScrollArea>
+        </aside>
+      </div>
+
+      <TaskSheet taskId={taskId} tasks={byId} events={events} onClose={() => openTask(null)} />
+      {pid && (
+        <NewTaskDialog
+          open={dialog === 'new'}
+          onOpenChange={(o) => setDialog(o ? 'new' : null)}
+          projectId={pid}
+          onCreated={(t) => openTask(t.id)}
+        />
+      )}
+      {pid && (
+        <ImportGraphDialog
+          open={dialog === 'import'}
+          onOpenChange={(o) => setDialog(o ? 'import' : null)}
+          projectId={pid}
+        />
+      )}
+      {project && (
+        <SettingsDialog
+          open={dialog === 'settings'}
+          onOpenChange={(o) => setDialog(o ? 'settings' : null)}
+          project={project}
+        />
+      )}
+      <Toaster theme={dark ? 'dark' : 'light'} position="bottom-left" richColors />
+    </div>
+  );
+}
+
+function LiveStatus({ status }: { status: StreamStatus }) {
+  const label = status === 'live' ? 'Live' : status === 'connecting' ? 'Connecting' : 'Offline';
+  return (
+    <Badge variant="outline" className="gap-1.5 font-normal" aria-label={`Event stream: ${label}`}>
+      <span
+        className={cn(
+          'size-2 rounded-full',
+          status === 'live' ? 'bg-status-clear' : status === 'down' ? 'bg-status-stopped' : 'bg-status-idle',
+        )}
+      />
+      {label}
+    </Badge>
+  );
+}
+
+function BudgetUsage(props: {
+  data: { budget: Project['budget']; usage: { costUsd: number; tokens: number } } | undefined;
+}) {
+  if (!props.data) return null;
+  const { budget, usage } = props.data;
+  const parts = [
+    budget.usd !== undefined ? `${usd(usage.costUsd)} of ${usd(budget.usd)}` : usd(usage.costUsd),
+    budget.tokens !== undefined
+      ? `${tokens(usage.tokens)} of ${tokens(budget.tokens)} tokens`
+      : `${tokens(usage.tokens)} tokens`,
+  ];
+  const hot =
+    (budget.usd && usage.costUsd / budget.usd >= 0.9) ||
+    (budget.tokens && usage.tokens / budget.tokens >= 0.9);
+  return (
+    <p
+      role="group"
+      aria-label="Budget usage"
+      className={cn('text-xs text-muted-foreground tabular-nums', hot && 'text-status-stopped')}
+    >
+      {parts.join(' · ')}
+    </p>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="grid h-full place-items-center p-6">
+      <Card className="max-w-lg">
+        <CardHeader>
+          <CardTitle>No projects yet</CardTitle>
+          <CardDescription>Create a project with the CLI, then manage its tasks here.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <pre className="rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+            factory project create --name demo --repo /abs/path/to/repo --gate 'D:unit:npm test'
+          </pre>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function TokenGate() {
+  const [token, setToken] = useState('');
+  return (
+    <div className="grid h-screen place-items-center p-6">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>Software Factory</CardTitle>
+          <CardDescription>
+            This instance requires an API token. It is kept for this browser tab only.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            className="grid gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              session.setToken(token);
+              location.reload();
+            }}
+          >
+            <Input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              aria-label="API token"
+              autoFocus
+            />
+            <Button type="submit">Continue</Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

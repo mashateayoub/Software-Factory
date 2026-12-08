@@ -1,0 +1,195 @@
+// View models for the dashboard: a thin, browser-only mirror of the API's JSON (no server imports).
+
+export type TaskState =
+  | 'DRAFT'
+  | 'SPECIFIED'
+  | 'PLANNED'
+  | 'READY'
+  | 'ASSIGNED'
+  | 'EXECUTING'
+  | 'VALIDATING'
+  | 'REVIEWING'
+  | 'REWORK_REQUIRED'
+  | 'APPROVAL_PENDING'
+  | 'APPROVED'
+  | 'MERGING'
+  | 'MERGED'
+  | 'COMPLETED'
+  | 'BLOCKED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'PAUSED'
+  | 'TIMED_OUT'
+  | 'BUDGET_EXHAUSTED'
+  | 'POLICY_VIOLATION'
+  | 'MERGE_CONFLICT';
+
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  repositoryPath: string;
+  defaultBranch: string;
+  integration: { mode: 'local-merge' | 'pull-request'; remote: string; draft: boolean };
+  scheduling: { autoRun: boolean };
+  budget: { usd?: number; tokens?: number };
+  sandbox: {
+    mode: 'container' | 'host';
+    image: string;
+    setup?: string[];
+    memoryMb: number;
+    cpus: number;
+    pidsLimit: number;
+  };
+}
+
+export interface Task {
+  id: string;
+  projectId: string;
+  key: string;
+  kind: string;
+  title: string;
+  objective: string;
+  acceptanceCriteria: string[];
+  allowedPaths: string[];
+  risk: 'low' | 'medium' | 'high' | 'critical';
+  riskReasons: string[];
+  implementerProvider: string | null;
+  reviewerProvider: string | null;
+  dependsOn: string[];
+  planning: string;
+  state: TaskState;
+  runNumber: number;
+  reviewCycles: number;
+  branch: string | null;
+  baselineSha: string | null;
+  pullRequestUrl: string | null;
+  updatedAt: string;
+}
+
+export interface Usage {
+  source: 'reported' | 'estimated' | 'unknown';
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  costUsd?: number;
+  durationMs?: number;
+  model?: string;
+}
+
+export interface Execution {
+  id: string;
+  provider: string;
+  providerVersion: string | null;
+  mode: 'implement' | 'review' | 'plan';
+  runNumber: number;
+  cycle: number;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  result: { summary: string; usage: Usage; error?: { code: string; message: string } } | null;
+}
+
+export interface Finding {
+  id: string;
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  category: string;
+  file?: string;
+  lineStart?: number;
+  description: string;
+  evidence?: string;
+  recommendation?: string;
+}
+
+export interface Approval {
+  id: string;
+  projectId: string;
+  taskId: string;
+  action: 'merge';
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  risk: Task['risk'];
+  justification: string;
+  boundRef: string;
+  boundSha: string;
+  evidence: { reviewId?: string; gates?: Array<{ gate: string; status: string }>; riskReasons?: string[] };
+  requiredRole: string;
+  expiresAt: string;
+  decidedBy: string | null;
+  createdAt: string;
+}
+
+export interface FactoryEvent {
+  id: string;
+  type: string;
+  at: string;
+  projectId: string;
+  taskId: string | null;
+  executionId: string | null;
+  actor: string;
+  payload: Record<string, unknown>;
+}
+
+export interface TaskDetail {
+  task: Task;
+  executions: Execution[];
+  gates: Array<{
+    id: string;
+    runNumber: number;
+    cycle: number;
+    result: { gate: string; status: string; summary: string };
+  }>;
+  reviews: Array<{
+    id: string;
+    provider: string;
+    cycle: number;
+    review: { verdict: string; findings: Finding[]; remainingRisks: string[] };
+    verification: Array<{
+      findingId: string;
+      verdict: 'confirmed' | 'refuted' | 'inconclusive';
+      evidence: string;
+      provider: string;
+    }> | null;
+  }>;
+  approvals: Approval[];
+  audit: FactoryEvent[];
+  running: boolean;
+}
+
+export interface TaskDiff {
+  branch: string | null;
+  baseSha: string | null;
+  headSha: string | null;
+  patch: string;
+  files: Array<{ path: string; added: number; removed: number }>;
+}
+
+export type KnowledgeKind = 'convention' | 'decision' | 'skill' | 'lesson';
+
+export interface KnowledgeEntry {
+  id: string;
+  projectId: string;
+  kind: KnowledgeKind;
+  title: string;
+  body: string;
+  appliesTo: string[];
+  roles: string[];
+  taskKinds: string[];
+  tags: string[];
+  status: 'active' | 'proposed' | 'archived';
+  source: 'human' | 'factory';
+  provenance: { taskKey?: string; findingId?: string };
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ContextPreview {
+  items: Array<{ kind: string; title: string; content: string; trusted: boolean }>;
+  manifest: Array<{
+    source: 'knowledge' | 'history';
+    id: string;
+    title: string;
+    kind: string;
+    reason: string;
+    chars: number;
+  }>;
+}

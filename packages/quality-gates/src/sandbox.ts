@@ -1,0 +1,143 @@
+import { randomUUID } from 'node:crypto';
+import { FactoryError } from '@factory/contracts';
+import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
+
+/** Where gate commands run. `container` is the default for new projects; `host` is explicit opt-out. */
+export interface GateSandbox {
+  mode: 'container' | 'host';
+  image: string;
+  /** Optional command run with network access before the gates (e.g. ["npm","ci"]); network is then removed. */
+  setup?: string[];
+  memoryMb: number;
+  cpus: number;
+  pidsLimit: number;
+}
+
+export const DEFAULT_GATE_SANDBOX: GateSandbox = {
+  mode: 'container',
+  image: 'node:20-bookworm',
+  memoryMb: 2048,
+  cpus: 2,
+  pidsLimit: 512,
+};
+
+export interface GateExecutor {
+  readonly description: string;
+  exec(argv: readonly string[], opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ProcessOutcome>;
+  close(): Promise<void>;
+}
+
+const GATE_ENV = { CI: 'true', FORCE_COLOR: '0' };
+
+/** Runs commands directly in the worktree. Only used when a project explicitly opts out of the sandbox. */
+export function hostExecutor(workspacePath: string): GateExecutor {
+  return {
+    description: 'host (no isolation)',
+    exec: (argv, o) =>
+      runProcess(argv, {
+        cwd: workspacePath,
+        env: minimalEnv([], GATE_ENV),
+        timeoutMs: o.timeoutMs,
+        signal: o.signal,
+      }),
+    close: async () => undefined,
+  };
+}
+
+const WORKDIR = '/tmp/work';
+
+/**
+ * A throwaway container per gate run:
+ * - the worktree is mounted read-only at /src and copied to a scratch directory, so code under test
+ *   can never change what the factory reviews and commits;
+ * - non-root user, all capabilities dropped, no-new-privileges, memory/CPU/pid limits;
+ * - network only for the optional setup step, disconnected before any gate command runs.
+ * If the container cannot be started, this throws: gates never fall back to the host.
+ */
+export async function containerExecutor(
+  workspacePath: string,
+  sandbox: GateSandbox,
+  opts: { docker?: string; signal?: AbortSignal; setupTimeoutMs?: number } = {},
+): Promise<GateExecutor & { setup: ProcessOutcome | null }> {
+  const docker = opts.docker ?? 'docker';
+  const name = `factory-gates-${randomUUID().slice(0, 12)}`;
+  const env = minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']);
+  const d = (args: string[], timeoutMs = 120_000, signal?: AbortSignal) =>
+    runProcess([docker, ...args], { env, timeoutMs, ...(signal ? { signal } : {}) });
+  const network = sandbox.setup?.length ? 'bridge' : 'none';
+  const started = await d(
+    [
+      'run',
+      '-d',
+      '--rm',
+      '--name',
+      name,
+      '--network',
+      network,
+      '--user',
+      'node',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '--memory',
+      `${sandbox.memoryMb}m`,
+      '--cpus',
+      String(sandbox.cpus),
+      '--pids-limit',
+      String(sandbox.pidsLimit),
+      '--mount',
+      `type=bind,source=${workspacePath},target=/src,readonly`,
+      '--label',
+      'software-factory=gates',
+      sandbox.image,
+      'sleep',
+      'infinity',
+    ],
+    600_000,
+    opts.signal,
+  );
+  if (started.exitCode !== 0)
+    throw new FactoryError(
+      'WORKSPACE_ERROR',
+      `gate sandbox unavailable: ${(started.stderr || started.stdout || 'docker not reachable').trim().slice(-500)}`,
+    );
+  const close = async () => {
+    await d(['rm', '-f', name], 60_000);
+  };
+  try {
+    for (const step of [
+      ['mkdir', '-p', WORKDIR],
+      ['cp', '-a', '/src/.', `${WORKDIR}/`],
+    ]) {
+      const r = await d(['exec', name, ...step], 300_000);
+      if (r.exitCode !== 0)
+        throw new FactoryError('WORKSPACE_ERROR', `gate sandbox: ${step[0]} failed: ${r.stderr.trim()}`);
+    }
+    let setup: ProcessOutcome | null = null;
+    if (sandbox.setup?.length) {
+      setup = await d(
+        ['exec', '-w', WORKDIR, ...envArgs(), name, ...sandbox.setup],
+        opts.setupTimeoutMs ?? 600_000,
+        opts.signal,
+      );
+      const cut = await d(['network', 'disconnect', '--force', 'bridge', name]);
+      if (cut.exitCode !== 0)
+        throw new FactoryError(
+          'WORKSPACE_ERROR',
+          `gate sandbox: could not remove network: ${cut.stderr.trim()}`,
+        );
+    }
+    return {
+      description: `container ${sandbox.image} (no network, read-only source)`,
+      setup,
+      exec: (argv, o) => d(['exec', '-w', WORKDIR, ...envArgs(), name, ...argv], o.timeoutMs, o.signal),
+      close,
+    };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+const envArgs = () => Object.entries(GATE_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`]);

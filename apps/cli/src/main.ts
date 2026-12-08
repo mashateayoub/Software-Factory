@@ -1,0 +1,573 @@
+import { readFileSync } from 'node:fs';
+import { Command, Option } from 'commander';
+import { minimalEnv, runProcess } from '@factory/provider-sdk';
+import { ApiError, EXIT, FactoryClient } from './client.js';
+
+try {
+  process.loadEnvFile('.env');
+} catch {
+  /* optional */
+}
+
+// API responses are rendered loosely for display; the API itself validates with Zod.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>;
+const program = new Command();
+program
+  .name('factory')
+  .description('Software Factory CLI — a thin client of the factory control-plane API')
+  .option('--api <url>', 'API base URL', process.env.FACTORY_API_URL ?? 'http://127.0.0.1:3100')
+  .option('--json', 'machine-readable JSON output', false)
+  .option(
+    '--actor <name>',
+    'actor recorded in the audit trail',
+    process.env.FACTORY_ACTOR ?? process.env.USER ?? 'cli-user',
+  );
+
+const client = () => {
+  const o = program.opts<{ api: string; actor: string }>();
+  return new FactoryClient(o.api, process.env.FACTORY_API_TOKEN || undefined, o.actor);
+};
+const asJson = () => program.opts<{ json: boolean }>().json;
+const out = (data: unknown, human: () => void) =>
+  asJson() ? console.log(JSON.stringify(data, null, 2)) : human();
+const table = (rows: Array<Record<string, unknown>>) =>
+  rows.length ? console.table(rows) : console.log('(none)');
+const collect = (v: string, prev: string[]) => [...prev, v];
+
+/** "D:unit:node --test" → { gate, name, argv } (argv is split on spaces; no shell is ever used). */
+function parseGate(spec: string) {
+  const [gate, name, ...cmd] = spec.split(':');
+  const argv = cmd.join(':').trim().split(/\s+/).filter(Boolean);
+  if ((gate !== 'C' && gate !== 'D') || !name || !argv.length)
+    throw new ApiError(400, 'VALIDATION_FAILED', `invalid --gate "${spec}" (expected C|D:name:command args)`);
+  return { gate, name, argv, timeoutMs: 600_000 };
+}
+
+const SUCCESS_STATES = new Set(['APPROVAL_PENDING', 'APPROVED', 'MERGED', 'COMPLETED']);
+
+// ---------- doctor ----------
+program
+  .command('doctor')
+  .description('Check local tooling, the API, the database and provider authentication')
+  .action(async () => {
+    const checks: Array<{ check: string; ok: boolean; detail: string }> = [];
+    for (const [name, argv] of [
+      ['node', ['node', '--version']],
+      ['git', ['git', '--version']],
+      ['docker', ['docker', 'info', '--format', '{{.ServerVersion}}']],
+      ['gh (optional)', ['gh', 'auth', 'status', '--hostname', 'github.com']],
+    ] as const) {
+      const r = await runProcess([...argv], { env: minimalEnv(['DOCKER_HOST']), timeoutMs: 15_000 });
+      checks.push({
+        check: name,
+        ok: r.exitCode === 0,
+        detail: (r.exitCode === 0 ? r.stdout : r.stderr || 'not available').trim().split('\n')[0] ?? '',
+      });
+    }
+    try {
+      const h = await client().get<Json>('/health');
+      checks.push({ check: 'api', ok: true, detail: `${program.opts().api} (worker ${h.worker})` });
+      checks.push({ check: 'database', ok: h.database === 'ok', detail: h.database });
+      const providers = await client().get<Json[]>('/providers/status?refresh=1');
+      for (const p of providers)
+        checks.push({
+          check: `provider:${p.health.provider}`,
+          ok: p.health.status === 'healthy',
+          detail: `${p.health.version ?? '-'} ${p.health.detail}`,
+        });
+    } catch (e) {
+      checks.push({ check: 'api', ok: false, detail: (e as Error).message });
+    }
+    out(checks, () => {
+      for (const c of checks) console.log(`${c.ok ? '✔' : '✘'} ${c.check.padEnd(22)} ${c.detail}`);
+    });
+    if (checks.some((c) => !c.ok && !c.check.includes('optional'))) process.exitCode = EXIT.ERROR;
+  });
+
+// ---------- providers ----------
+program
+  .command('providers')
+  .description('Provider commands')
+  .command('status')
+  .option('--refresh', 'bypass the health cache', false)
+  .action(async (o: { refresh: boolean }) => {
+    const data = await client().get<Json[]>(`/providers/status${o.refresh ? '?refresh=1' : ''}`);
+    out(data, () =>
+      table(
+        data.map((p) => ({
+          provider: p.health.provider,
+          status: p.health.status,
+          version: p.health.version,
+          auth: p.health.authMethod,
+          structuredOutput: p.capabilities?.structuredOutput,
+          detail: p.health.detail,
+        })),
+      ),
+    );
+  });
+
+// ---------- projects ----------
+const project = program.command('project').description('Project commands');
+project
+  .command('create')
+  .requiredOption('--name <name>')
+  .requiredOption('--repo <path>', 'absolute path to a local git repository')
+  .option('--branch <branch>', 'base branch', 'main')
+  .option('--description <text>', '', '')
+  .option('--gate <spec>', 'quality gate "C|D:name:command args" (repeatable)', collect, [])
+  .addOption(
+    new Option('--integration <mode>', 'how approved work reaches the base branch')
+      .choices(['local-merge', 'pull-request'])
+      .default('local-merge'),
+  )
+  .option('--remote <name>', 'git remote for pull-request integration', 'origin')
+  .option('--no-draft', 'open pull requests ready for review instead of as drafts')
+  .addOption(
+    new Option('--sandbox <mode>', 'where quality-gate commands run')
+      .choices(['container', 'host'])
+      .default('container'),
+  )
+  .option('--sandbox-image <image>', 'container image for gate commands', 'node:20-bookworm')
+  .option(
+    '--setup <command>',
+    'run before the gates with network access, e.g. "npm ci" (network is removed afterwards)',
+  )
+  .action(
+    async (o: {
+      name: string;
+      repo: string;
+      branch: string;
+      description: string;
+      gate: string[];
+      integration: string;
+      remote: string;
+      draft: boolean;
+      sandbox: string;
+      sandboxImage: string;
+      setup?: string;
+    }) => {
+      const p = await client().post<Json>('/projects', {
+        name: o.name,
+        repositoryPath: o.repo,
+        defaultBranch: o.branch,
+        description: o.description,
+        gates: o.gate.map(parseGate),
+        integration: { mode: o.integration, remote: o.remote, draft: o.draft },
+        sandbox: {
+          mode: o.sandbox,
+          image: o.sandboxImage,
+          ...(o.setup ? { setup: o.setup.split(/\s+/).filter(Boolean) } : {}),
+        },
+      });
+      out(p, () =>
+        console.log(`created project ${p.name} (${p.id}) slug=${p.slug} integration=${p.integration.mode}`),
+      );
+    },
+  );
+project.command('list').action(async () => {
+  const ps = await client().get<Json[]>('/projects');
+  out(ps, () =>
+    table(
+      ps.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        repo: p.repositoryPath,
+        branch: p.defaultBranch,
+        gates: p.gates.length,
+        integration: p.integration.mode,
+      })),
+    ),
+  );
+});
+const num = (v: string) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
+  return n;
+};
+project
+  .command('update <id>')
+  .description('Change scheduling (auto-run) or budget')
+  .option('--auto-run', 'start READY tasks automatically')
+  .option('--no-auto-run', 'stop starting tasks automatically')
+  .option('--budget-usd <amount>', 'ceiling on reported provider cost (USD)', num)
+  .option('--budget-tokens <count>', 'ceiling on reported provider tokens', num)
+  .option('--clear-budget', 'remove the budget')
+  .action(
+    async (
+      id: string,
+      o: { autoRun?: boolean; budgetUsd?: number; budgetTokens?: number; clearBudget?: boolean },
+    ) => {
+      const budget =
+        o.clearBudget || o.budgetUsd !== undefined || o.budgetTokens !== undefined
+          ? {
+              ...(o.budgetUsd !== undefined ? { usd: o.budgetUsd } : {}),
+              ...(o.budgetTokens !== undefined ? { tokens: Math.round(o.budgetTokens) } : {}),
+            }
+          : undefined;
+      const p = await client().patch<Json>(`/projects/${id}`, {
+        ...(o.autoRun !== undefined ? { scheduling: { autoRun: o.autoRun } } : {}),
+        ...(budget ? { budget } : {}),
+      });
+      out(p, () =>
+        console.log(`${p.name}: autoRun=${p.scheduling.autoRun} budget=${JSON.stringify(p.budget)}`),
+      );
+    },
+  );
+project.command('usage <id>').action(async (id: string) => {
+  const u = await client().get<Json>(`/projects/${id}/usage`);
+  out(u, () =>
+    console.log(
+      `executions ${u.usage.executions}  cost $${u.usage.costUsd.toFixed(4)}${u.budget.usd ? ` of $${u.budget.usd}` : ''}  tokens ${u.usage.tokens}${u.budget.tokens ? ` of ${u.budget.tokens}` : ''}`,
+    ),
+  );
+});
+project.command('inspect <id>').action(async (id: string) => {
+  const p = await client().get<Json>(`/projects/${id}`);
+  const tasks = await client().get<Json[]>(`/tasks?projectId=${id}`);
+  out({ project: p, tasks }, () => {
+    console.log(`${p.name} (${p.id})\nrepo: ${p.repositoryPath} @ ${p.defaultBranch}`);
+    console.log(
+      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}`,
+    );
+    table(tasks.map((t) => ({ key: t.key, id: t.id, state: t.state, risk: t.risk, title: t.title })));
+  });
+});
+
+// ---------- tasks ----------
+const task = program.command('task').description('Task commands');
+task
+  .command('create')
+  .requiredOption('--project <id>')
+  .requiredOption('--title <title>')
+  .requiredOption('--objective <text>')
+  .option('--description <text>', '', '')
+  .option('--criteria <text>', 'acceptance criterion (repeatable, at least one)', collect, [])
+  .option('--allow <glob>', 'allowed file glob (repeatable, at least one)', collect, [])
+  .addOption(
+    new Option('--kind <kind>')
+      .choices(['feature', 'fix', 'refactor', 'security', 'docs', 'test'])
+      .default('feature'),
+  )
+  .addOption(new Option('--implementer <provider>').choices(['codex', 'claude-code', 'mock']))
+  .addOption(new Option('--reviewer <provider>').choices(['codex', 'claude-code', 'mock']))
+  .addOption(new Option('--risk <level>').choices(['low', 'medium', 'high', 'critical']))
+  .addOption(
+    new Option('--planning <mode>', 'plan before implementing (auto: dual planning for high/critical risk)')
+      .choices(['auto', 'none', 'single', 'dual'])
+      .default('auto'),
+  )
+  .option('--depends-on <taskId>', 'dependency (repeatable)', collect, [])
+  .action(async (o: Json) => {
+    const t = await client().post<Json>('/tasks', {
+      projectId: o.project,
+      title: o.title,
+      objective: o.objective,
+      description: o.description,
+      acceptanceCriteria: o.criteria,
+      allowedPaths: o.allow,
+      kind: o.kind,
+      dependsOn: o.dependsOn,
+      planning: o.planning,
+      ...(o.implementer ? { implementerProvider: o.implementer } : {}),
+      ...(o.reviewer ? { reviewerProvider: o.reviewer } : {}),
+      ...(o.risk ? { risk: o.risk } : {}),
+    });
+    out(t, () =>
+      console.log(
+        `created ${t.key} (${t.id}) state=${t.state} risk=${t.risk} planning=${t.planning}\n  ${t.riskReasons.join('\n  ')}`,
+      ),
+    );
+  });
+task
+  .command('list')
+  .option('--project <id>')
+  .option('--state <state>')
+  .action(async (o: { project?: string; state?: string }) => {
+    const q = new URLSearchParams({
+      ...(o.project ? { projectId: o.project } : {}),
+      ...(o.state ? { state: o.state } : {}),
+    });
+    const ts = await client().get<Json[]>(`/tasks?${q}`);
+    out(ts, () =>
+      table(
+        ts.map((t) => ({
+          key: t.key,
+          id: t.id,
+          state: t.state,
+          risk: t.risk,
+          impl: t.implementerProvider,
+          review: t.reviewerProvider,
+          title: t.title,
+        })),
+      ),
+    );
+  });
+task
+  .command('inspect <id>')
+  .alias('show')
+  .action(async (id: string) => {
+    const d = await client().get<Json>(`/tasks/${id}`);
+    out(d, () => {
+      const t = d.task;
+      console.log(
+        `${t.key} ${t.title}\nstate: ${t.state}  risk: ${t.risk}  run: ${t.runNumber}  repair cycles: ${t.reviewCycles}\nbranch: ${t.branch ?? '-'}  baseline: ${t.baselineSha?.slice(0, 10) ?? '-'}\nworktree: ${t.worktreePath ?? '-'}`,
+      );
+      console.log('\nexecutions:');
+      table(
+        d.executions.map((e: Json) => ({
+          provider: e.provider,
+          mode: e.mode,
+          cycle: e.cycle,
+          status: e.status,
+          usage: e.result?.usage?.source,
+          costUsd: e.result?.usage?.costUsd,
+          error: e.result?.error?.code,
+        })),
+      );
+      console.log('gates:');
+      table(
+        d.gates.map((g: Json) => ({
+          run: g.runNumber,
+          cycle: g.cycle,
+          gate: g.result.gate,
+          status: g.result.status,
+          summary: g.result.summary.slice(0, 80),
+        })),
+      );
+      console.log('reviews:');
+      table(
+        d.reviews.map((r: Json) => ({
+          provider: r.provider,
+          cycle: r.cycle,
+          verdict: r.review.verdict,
+          findings: r.review.findings.map((f: Json) => `${f.severity}:${f.file}`).join(', '),
+        })),
+      );
+      console.log('approvals:');
+      table(
+        d.approvals.map((a: Json) => ({
+          id: a.id,
+          status: a.status,
+          ref: a.boundRef,
+          sha: a.boundSha.slice(0, 10),
+          role: a.requiredRole,
+        })),
+      );
+    });
+  });
+task
+  .command('run <id>')
+  .option('--wait', 'run inside the API request and wait for the result', false)
+  .action(async (id: string, o: { wait: boolean }) => {
+    const r = await client().post<Json>(`/tasks/${id}/run`, { wait: o.wait });
+    out(r, () =>
+      console.log(
+        o.wait
+          ? `${r.task.key}: ${r.task.state}`
+          : `enqueued job ${r.job.id} for ${r.task.key} (follow with: factory logs ${id} --follow)`,
+      ),
+    );
+    if (o.wait && !SUCCESS_STATES.has(r.task.state)) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+task
+  .command('merge <id>')
+  .description('Merge an APPROVED task into the project default branch (revalidates if the target moved)')
+  .option('--wait', 'merge inside the API request and wait for the result', false)
+  .action(async (id: string, o: { wait: boolean }) => {
+    const r = await client().post<Json>(`/tasks/${id}/merge`, { wait: o.wait });
+    out(r, () =>
+      console.log(
+        o.wait
+          ? `${r.task.key}: ${r.task.state}`
+          : `enqueued merge job ${r.job.id} for ${r.task.key} (follow with: factory logs ${id} --follow)`,
+      ),
+    );
+    if (o.wait && !SUCCESS_STATES.has(r.task.state)) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+task
+  .command('graph <file>')
+  .description(
+    'Create tasks with dependencies from a JSON file: {"tasks":[{"ref":"api",...,"dependsOn":["db"]}]}',
+  )
+  .requiredOption('--project <id>')
+  .action(async (file: string, o: { project: string }) => {
+    const body = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    const created = await client().post<Json[]>(`/projects/${o.project}/task-graph`, body);
+    out(created, () =>
+      table(created.map((c) => ({ ref: c.ref, key: c.task.key, state: c.task.state, id: c.task.id }))),
+    );
+  });
+// ---------- knowledge ----------
+const knowledge = program.command('knowledge').description('Project knowledge given to agents as context');
+knowledge
+  .command('list')
+  .requiredOption('--project <id>')
+  .addOption(new Option('--status <status>').choices(['active', 'proposed', 'archived']))
+  .action(async (o: { project: string; status?: string }) => {
+    const ks = await client().get<Json[]>(
+      `/projects/${o.project}/knowledge${o.status ? `?status=${o.status}` : ''}`,
+    );
+    out(ks, () =>
+      table(
+        ks.map((k) => ({
+          id: k.id,
+          kind: k.kind,
+          status: k.status,
+          source: k.source,
+          title: k.title,
+          appliesTo: k.appliesTo.join(' '),
+        })),
+      ),
+    );
+  });
+knowledge
+  .command('add')
+  .requiredOption('--project <id>')
+  .addOption(
+    new Option('--kind <kind>').choices(['convention', 'decision', 'skill', 'lesson']).makeOptionMandatory(),
+  )
+  .requiredOption('--title <text>')
+  .requiredOption('--body <text>')
+  .option('--applies-to <glob>', 'file glob (repeatable); default: whole project', collect, [])
+  .option('--role <role>', 'agent role (repeatable); default: every role', collect, [])
+  .action(
+    async (o: {
+      project: string;
+      kind: string;
+      title: string;
+      body: string;
+      appliesTo: string[];
+      role: string[];
+    }) => {
+      const k = await client().post<Json>(`/projects/${o.project}/knowledge`, {
+        kind: o.kind,
+        title: o.title,
+        body: o.body,
+        appliesTo: o.appliesTo,
+        roles: o.role,
+      });
+      out(k, () => console.log(`added ${k.kind} "${k.title}" (${k.id})`));
+    },
+  );
+for (const [verb, status] of [
+  ['approve', 'active'],
+  ['archive', 'archived'],
+] as const)
+  knowledge
+    .command(`${verb} <id>`)
+    .description(
+      verb === 'approve'
+        ? 'Activate a proposed lesson so agents receive it'
+        : 'Stop giving an entry to agents',
+    )
+    .action(async (id: string) => {
+      const k = await client().patch<Json>(`/knowledge/${id}`, { status });
+      out(k, () => console.log(`${k.title}: ${k.status}`));
+    });
+
+program
+  .command('prs')
+  .description('Pull-request integration')
+  .command('sync')
+  .description('Advance tasks whose pull request was merged or closed on the host')
+  .action(async () => {
+    const changed = await client().post<Json[]>('/pull-requests/sync');
+    out(changed, () =>
+      changed.length
+        ? table(changed.map((t) => ({ key: t.key, state: t.state, pr: t.pullRequestUrl })))
+        : console.log('no pull request changed state'),
+    );
+  });
+task.command('cancel <id>').action(async (id: string) => {
+  const t = await client().post<Json>(`/tasks/${id}/cancel`);
+  out(t, () => console.log(`${t.key}: ${t.state} (cancellation requested if running)`));
+});
+task
+  .command('retry <id>')
+  .option('--note <text>')
+  .action(async (id: string, o: { note?: string }) => {
+    const t = await client().post<Json>(`/tasks/${id}/retry`, { note: o.note });
+    out(t, () => console.log(`${t.key}: ${t.state} (run ${t.runNumber})`));
+  });
+
+// ---------- approvals ----------
+const approvals = program.command('approvals').description('Human approval commands');
+approvals
+  .command('list')
+  .addOption(
+    new Option('--status <status>')
+      .choices(['pending', 'approved', 'rejected', 'expired'])
+      .default('pending'),
+  )
+  .action(async (o: { status: string }) => {
+    const as = await client().get<Json[]>(`/approvals?status=${o.status}`);
+    out(as, () =>
+      table(
+        as.map((a) => ({
+          id: a.id,
+          task: a.taskId,
+          action: a.action,
+          risk: a.risk,
+          ref: a.boundRef,
+          sha: a.boundSha.slice(0, 10),
+          role: a.requiredRole,
+          expires: a.expiresAt,
+        })),
+      ),
+    );
+  });
+approvals
+  .command('approve <id>')
+  .option('--note <text>')
+  .option('--merge', 'also enqueue the merge this approval authorises', false)
+  .action(async (id: string, o: { note?: string; merge: boolean }) => {
+    const a = await client().post<Json>(`/approvals/${id}/approve`, { note: o.note, merge: o.merge });
+    out(a, () =>
+      console.log(`approval ${a.id}: ${a.status} by ${a.decidedBy}${o.merge ? ' (merge enqueued)' : ''}`),
+    );
+  });
+approvals
+  .command('reject <id>')
+  .option('--note <text>')
+  .action(async (id: string, o: { note?: string }) => {
+    const a = await client().post<Json>(`/approvals/${id}/reject`, { note: o.note });
+    out(a, () => console.log(`approval ${a.id}: ${a.status} by ${a.decidedBy}`));
+  });
+
+// ---------- logs ----------
+program
+  .command('logs <taskId>')
+  .description('Show the audit trail of a task (optionally follow live events)')
+  .option('--follow', 'stream live events (Ctrl-C to stop)', false)
+  .option('--limit <n>', 'number of past events', '200')
+  .action(async (taskId: string, o: { follow: boolean; limit: string }) => {
+    const events = await client().get<Json[]>(`/audit?taskId=${taskId}&limit=${Number(o.limit) || 200}`);
+    const print = (e: Json) =>
+      asJson()
+        ? console.log(JSON.stringify(e))
+        : console.log(
+            `${e.at}  ${String(e.type).padEnd(28)} ${e.actor.padEnd(14)} ${e.type === 'task.transitioned' ? `${e.payload.from} → ${e.payload.to}: ${e.payload.reason}` : e.type === 'agent.event' ? `${e.payload.event?.type} ${e.payload.event?.text ?? e.payload.event?.command ?? e.payload.event?.path ?? ''}`.slice(0, 160) : JSON.stringify(e.payload).slice(0, 160)}`,
+          );
+    events.forEach(print);
+    if (o.follow) await client().follow(`/events?taskId=${taskId}`, print);
+  });
+
+program.exitOverride();
+try {
+  await program.parseAsync(process.argv);
+} catch (e) {
+  if (e instanceof ApiError) {
+    if (asJson())
+      console.error(JSON.stringify({ error: { code: e.code, message: e.message, details: e.details } }));
+    else console.error(`error [${e.code}]: ${e.message}`);
+    process.exitCode = e.exitCode;
+  } else if ((e as { code?: string }).code?.startsWith('commander.')) {
+    const code = (e as { code: string }).code;
+    process.exitCode =
+      code === 'commander.helpDisplayed' || code === 'commander.version' ? EXIT.OK : EXIT.VALIDATION;
+  } else {
+    console.error(`error: ${(e as Error).message}`);
+    process.exitCode = EXIT.ERROR;
+  }
+}

@@ -1,0 +1,268 @@
+import { readFile } from 'node:fs/promises';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Sse,
+  type MessageEvent,
+} from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { z } from 'zod';
+import { FactoryError, TaskStateSchema } from '@factory/contracts';
+import type { EventBus, FactoryService } from '@factory/orchestration';
+import { actorOf } from './http.js';
+import { BUS, CONTAINER, SERVICE } from './tokens.js';
+import type { Container } from './container.js';
+import { openApiDocument } from './openapi.js';
+
+type H = Record<string, string | string[] | undefined>;
+const NoteSchema = z.object({ note: z.string().max(2000).nullish() }).default({});
+const RunSchema = z.object({ wait: z.boolean().default(false) }).default({ wait: false });
+const ApproveSchema = z
+  .object({ note: z.string().max(2000).nullish(), merge: z.boolean().default(false) })
+  .default({ merge: false });
+
+@Controller()
+export class SystemController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+
+  @Get('health')
+  async health() {
+    let database: 'ok' | 'unavailable' | 'in-memory' = 'in-memory';
+    if (this.c.prisma)
+      database = await this.c.prisma.$queryRaw`SELECT 1`.then(
+        () => 'ok' as const,
+        () => 'unavailable' as const,
+      );
+    return {
+      status: database === 'unavailable' ? 'degraded' : 'ok',
+      database,
+      worker: this.c.worker.owner,
+      time: new Date().toISOString(),
+    };
+  }
+
+  @Get('openapi.json')
+  openapi() {
+    return openApiDocument();
+  }
+
+  @Get('docs')
+  docs() {
+    return openApiDocument();
+  }
+}
+
+@Controller('providers')
+export class ProvidersController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Get('status')
+  status(@Query('refresh') refresh?: string) {
+    return this.svc.providerStatus(refresh === '1' || refresh === 'true');
+  }
+}
+
+@Controller('projects')
+export class ProjectsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Post()
+  create(@Body() body: unknown, @Headers() h: H) {
+    return this.svc.createProject(body, actorOf(h));
+  }
+  @Get()
+  list() {
+    return this.svc.listProjects();
+  }
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.svc.getProject(id);
+  }
+  /** Change scheduling (auto-run) or budget. */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.updateProject(id, body, actorOf(h));
+  }
+  /** Reported provider usage against the project budget. */
+  @Get(':id/usage')
+  usage(@Param('id') id: string) {
+    return this.svc.projectUsage(id);
+  }
+  /** Project knowledge (conventions, decisions, skills, lessons). */
+  @Get(':id/knowledge')
+  knowledge(@Param('id') id: string, @Query('status') status?: string, @Query('kind') kind?: string) {
+    return this.svc.listKnowledge(id, { ...(status ? { status } : {}), ...(kind ? { kind } : {}) });
+  }
+  @Post(':id/knowledge')
+  addKnowledge(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.createKnowledge(id, body, actorOf(h));
+  }
+  /** Create several tasks with dependencies at once (cycle-checked, all-or-nothing validation). */
+  @Post(':id/task-graph')
+  taskGraph(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.createTaskGraph(id, body, actorOf(h));
+  }
+}
+
+@Controller('tasks')
+export class TasksController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Post()
+  create(@Body() body: unknown, @Headers() h: H) {
+    return this.svc.createTask(body, actorOf(h));
+  }
+  @Get()
+  list(@Query('projectId') projectId?: string, @Query('state') state?: string) {
+    return this.svc.listTasks({
+      ...(projectId ? { projectId } : {}),
+      ...(state ? { state: TaskStateSchema.parse(state) } : {}),
+    });
+  }
+  @Get(':id')
+  detail(@Param('id') id: string) {
+    return this.svc.taskDetail(id);
+  }
+  /** The knowledge and history an execution of this task would be given (default mode: implement). */
+  @Get(':id/context')
+  context(@Param('id') id: string, @Query('mode') mode?: string) {
+    return this.svc.contextPreview(id, mode ?? 'implement');
+  }
+  /** The task branch against its baseline (unified patch + per-file line counts). */
+  @Get(':id/diff')
+  diff(@Param('id') id: string) {
+    return this.svc.taskDiff(id);
+  }
+  /** Enqueue a durable run; with {"wait": true} run in this request and return the final task. */
+  @Post(':id/run')
+  async run(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { wait } = RunSchema.parse(body ?? {});
+    if (wait) return { task: await this.svc.runNow(id), job: null };
+    return { task: await this.svc.getTask(id), job: await this.svc.enqueueRun(id, actorOf(h)) };
+  }
+  /** Merge an APPROVED task: enqueued as a durable job, or with {"wait": true} merged in this request. */
+  @Post(':id/merge')
+  async merge(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { wait } = RunSchema.parse(body ?? {});
+    if (wait) return { task: await this.svc.mergeNow(id, actorOf(h)), job: null };
+    return { task: await this.svc.getTask(id), job: await this.svc.enqueueMerge(id, actorOf(h)) };
+  }
+  @Post(':id/cancel')
+  cancel(@Param('id') id: string, @Headers() h: H) {
+    return this.svc.cancelTask(id, actorOf(h));
+  }
+  @Post(':id/retry')
+  retry(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { note } = NoteSchema.parse(body ?? {});
+    return this.svc.retryTask(id, actorOf(h), note ?? 'retry requested');
+  }
+}
+
+@Controller('executions')
+export class ExecutionsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Get(':id')
+  async get(@Param('id') id: string) {
+    const e = await this.svc.getExecution(id);
+    if (!e) throw new FactoryError('NOT_FOUND', `execution ${id} not found`);
+    return e;
+  }
+  /** Normalized, redacted provider events for one execution (from the artifact store). */
+  @Get(':id/events')
+  async events(@Param('id') id: string) {
+    const e = await this.svc.getExecution(id);
+    if (!e?.eventsArtifact) throw new FactoryError('NOT_FOUND', `no events for execution ${id}`);
+    const raw = await readFile(e.eventsArtifact, 'utf8').catch(() => '');
+    return raw
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as unknown);
+  }
+}
+
+@Controller('knowledge')
+export class KnowledgeController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Edit, approve (proposed → active) or archive an entry. */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.updateKnowledge(id, body, actorOf(h));
+  }
+}
+
+@Controller('pull-requests')
+export class PullRequestsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Advance tasks waiting on a pull request that was merged or closed on the host. */
+  @Post('sync')
+  sync(@Headers() h: H) {
+    return this.svc.syncPullRequests(actorOf(h));
+  }
+}
+
+@Controller('approvals')
+export class ApprovalsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Get()
+  list(@Query('status') status?: string, @Query('taskId') taskId?: string) {
+    const s = status ? z.enum(['pending', 'approved', 'rejected', 'expired']).parse(status) : undefined;
+    return this.svc.listApprovals({ ...(s ? { status: s } : {}), ...(taskId ? { taskId } : {}) });
+  }
+  @Post(':id/approve')
+  approve(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { note, merge } = ApproveSchema.parse(body ?? {});
+    return this.svc.decideApproval(id, 'approve', actorOf(h), note ?? null, { merge });
+  }
+  @Post(':id/reject')
+  reject(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.decideApproval(id, 'reject', actorOf(h), NoteSchema.parse(body ?? {}).note ?? null);
+  }
+}
+
+@Controller()
+export class EventsController {
+  constructor(
+    @Inject(SERVICE) private readonly svc: FactoryService,
+    @Inject(BUS) private readonly bus: EventBus,
+  ) {}
+
+  @Get('audit')
+  audit(
+    @Query('taskId') taskId?: string,
+    @Query('projectId') projectId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.svc.audit({
+      ...(taskId ? { taskId } : {}),
+      ...(projectId ? { projectId } : {}),
+      limit: Math.min(Number(limit) || 200, 2000),
+    });
+  }
+
+  /** Live event stream (SSE), optionally filtered by task or project. */
+  @Sse('events')
+  events(@Query('taskId') taskId?: string, @Query('projectId') projectId?: string): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((sub) =>
+      this.bus.subscribe((e) => {
+        if ((taskId && e.taskId !== taskId) || (projectId && e.projectId !== projectId)) return;
+        sub.next({ data: e, type: e.type, id: e.id });
+      }),
+    );
+  }
+}
+
+export const CONTROLLERS = [
+  SystemController,
+  ProvidersController,
+  ProjectsController,
+  TasksController,
+  ExecutionsController,
+  ApprovalsController,
+  PullRequestsController,
+  KnowledgeController,
+  EventsController,
+];

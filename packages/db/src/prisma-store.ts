@@ -1,0 +1,690 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma, PrismaClient, type Task as TaskRow } from '@prisma/client';
+import {
+  BudgetSchema,
+  FactoryError,
+  IntegrationSchema,
+  SandboxSchema,
+  SchedulingSchema,
+  type AgentExecutionResult,
+  type FactoryEvent,
+  type GateResult,
+  type TaskState,
+} from '@factory/contracts';
+import { nextKeyAfter } from '@factory/orchestration';
+import type {
+  ApprovalEffects,
+  ApprovalRecord,
+  ExecutionRecord,
+  FactoryStore,
+  GateRecord,
+  JobRecord,
+  KnowledgeRecord,
+  JobType,
+  NewTask,
+  ProjectRecord,
+  ReviewRecord,
+  StepRecord,
+  TaskRecord,
+} from '@factory/orchestration';
+
+const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+const json = (v: unknown) => v as Prisma.InputJsonValue;
+
+function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRecord {
+  return {
+    id: r.id,
+    projectId: r.projectId,
+    key: r.key,
+    kind: r.kind as TaskRecord['kind'],
+    title: r.title,
+    objective: r.objective,
+    description: r.description,
+    acceptanceCriteria: r.acceptanceCriteria as string[],
+    allowedPaths: r.allowedPaths as string[],
+    requiredTests: r.requiredTests as string[],
+    role: r.role as TaskRecord['role'],
+    risk: r.risk as TaskRecord['risk'],
+    riskReasons: r.riskReasons as string[],
+    implementerProvider: r.implementerProvider as TaskRecord['implementerProvider'],
+    reviewerProvider: r.reviewerProvider as TaskRecord['reviewerProvider'],
+    dependsOn: (r.dependsOn ?? []).map((d) => d.dependsOnId),
+    planning: r.planning as TaskRecord['planning'],
+    state: r.state as TaskState,
+    runNumber: r.runNumber,
+    reviewCycles: r.reviewCycles,
+    branch: r.branch,
+    baselineSha: r.baselineSha,
+    worktreePath: r.worktreePath,
+    pullRequestUrl: r.pullRequestUrl,
+    pullRequestNumber: r.pullRequestNumber,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+const TASK_INCLUDE = { dependsOn: { select: { dependsOnId: true } } } as const;
+
+function taskPatch(patch: Partial<TaskRecord>): Prisma.TaskUpdateInput {
+  const out: Prisma.TaskUpdateInput = {};
+  if (patch.implementerProvider !== undefined) out.implementerProvider = patch.implementerProvider;
+  if (patch.reviewerProvider !== undefined) out.reviewerProvider = patch.reviewerProvider;
+  if (patch.runNumber !== undefined) out.runNumber = patch.runNumber;
+  if (patch.reviewCycles !== undefined) out.reviewCycles = patch.reviewCycles;
+  if (patch.branch !== undefined) out.branch = patch.branch;
+  if (patch.baselineSha !== undefined) out.baselineSha = patch.baselineSha;
+  if (patch.worktreePath !== undefined) out.worktreePath = patch.worktreePath;
+  if (patch.pullRequestUrl !== undefined) out.pullRequestUrl = patch.pullRequestUrl;
+  if (patch.pullRequestNumber !== undefined) out.pullRequestNumber = patch.pullRequestNumber;
+  if (patch.risk !== undefined) out.risk = patch.risk;
+  if (patch.riskReasons !== undefined) out.riskReasons = json(patch.riskReasons);
+  return out;
+}
+
+function auditData(e: FactoryEvent): Prisma.AuditEventCreateInput {
+  return {
+    id: e.id,
+    type: e.type,
+    at: new Date(e.at),
+    projectId: e.projectId,
+    workflowId: e.workflowId,
+    taskId: e.taskId,
+    executionId: e.executionId,
+    correlationId: e.correlationId,
+    actor: e.actor,
+    payloadVersion: e.payloadVersion,
+    payload: json(e.payload),
+  };
+}
+
+type ExecRow = Prisma.AgentExecutionGetPayload<object>;
+const toExecution = (r: ExecRow): ExecutionRecord => ({
+  id: r.id,
+  projectId: r.projectId,
+  taskId: r.taskId,
+  provider: r.provider as ExecutionRecord['provider'],
+  providerVersion: r.providerVersion,
+  mode: r.mode as ExecutionRecord['mode'],
+  runNumber: r.runNumber,
+  cycle: r.cycle,
+  correlationId: r.correlationId,
+  status: r.status as ExecutionRecord['status'],
+  startedAt: r.startedAt.toISOString(),
+  finishedAt: iso(r.finishedAt),
+  result: (r.result as AgentExecutionResult | null) ?? null,
+  eventsArtifact: r.eventsArtifact,
+  contextManifest: (r.contextManifest as ExecutionRecord['contextManifest']) ?? null,
+});
+
+type KnowledgeRow = Prisma.KnowledgeEntryGetPayload<object>;
+const toKnowledge = (r: KnowledgeRow): KnowledgeRecord => ({
+  id: r.id,
+  projectId: r.projectId,
+  kind: r.kind as KnowledgeRecord['kind'],
+  title: r.title,
+  body: r.body,
+  appliesTo: r.appliesTo as string[],
+  roles: r.roles as KnowledgeRecord['roles'],
+  taskKinds: r.taskKinds as KnowledgeRecord['taskKinds'],
+  tags: r.tags as string[],
+  status: r.status as KnowledgeRecord['status'],
+  source: r.source as KnowledgeRecord['source'],
+  provenance: r.provenance as Record<string, unknown>,
+  createdBy: r.createdBy,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+type ApprovalRow = Prisma.ApprovalGetPayload<object>;
+const toApproval = (r: ApprovalRow): ApprovalRecord => ({
+  id: r.id,
+  projectId: r.projectId,
+  taskId: r.taskId,
+  action: r.action as 'merge',
+  status: r.status,
+  risk: r.risk as ApprovalRecord['risk'],
+  justification: r.justification,
+  boundRef: r.boundRef,
+  boundSha: r.boundSha,
+  evidence: r.evidence as Record<string, unknown>,
+  requiredRole: r.requiredRole,
+  requestedBy: r.requestedBy,
+  expiresAt: r.expiresAt.toISOString(),
+  decidedBy: r.decidedBy,
+  decidedAt: iso(r.decidedAt),
+  decisionNote: r.decisionNote,
+  createdAt: r.createdAt.toISOString(),
+});
+
+type JobRow = Prisma.JobGetPayload<object>;
+const toJob = (r: JobRow): JobRecord => ({
+  id: r.id,
+  type: r.type as JobType,
+  taskId: r.taskId,
+  status: r.status,
+  attempts: r.attempts,
+  maxAttempts: r.maxAttempts,
+  runAfter: r.runAfter.toISOString(),
+  leaseOwner: r.leaseOwner,
+  leaseExpiresAt: iso(r.leaseExpiresAt),
+  idempotencyKey: r.idempotencyKey,
+  lastError: r.lastError,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+type AuditRow = Prisma.AuditEventGetPayload<object>;
+const toAudit = (r: AuditRow): FactoryEvent => ({
+  id: r.id,
+  type: r.type as FactoryEvent['type'],
+  at: r.at.toISOString(),
+  projectId: r.projectId,
+  workflowId: r.workflowId,
+  taskId: r.taskId,
+  executionId: r.executionId,
+  correlationId: r.correlationId,
+  actor: r.actor,
+  payloadVersion: 1,
+  payload: r.payload as Record<string, unknown>,
+});
+
+/** PostgreSQL implementation of the control-plane store. */
+export class PrismaFactoryStore implements FactoryStore {
+  constructor(readonly prisma: PrismaClient) {}
+
+  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
+    const r = await this.prisma.project.create({
+      data: {
+        id: randomUUID(),
+        slug: p.slug,
+        name: p.name,
+        description: p.description,
+        repositoryPath: p.repositoryPath,
+        defaultBranch: p.defaultBranch,
+        gates: json(p.gates),
+        integration: json(p.integration),
+        scheduling: json(p.scheduling),
+        budget: json(p.budget),
+        sandbox: json(p.sandbox),
+      },
+    });
+    return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
+  }
+  private toProject(r: Prisma.ProjectGetPayload<object>): ProjectRecord {
+    return {
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      description: r.description,
+      repositoryPath: r.repositoryPath,
+      defaultBranch: r.defaultBranch,
+      gates: r.gates as unknown as ProjectRecord['gates'],
+      integration: IntegrationSchema.parse(r.integration),
+      scheduling: SchedulingSchema.parse(r.scheduling),
+      budget: BudgetSchema.parse(r.budget),
+      sandbox: SandboxSchema.parse(r.sandbox),
+      createdAt: r.createdAt.toISOString(),
+    };
+  }
+  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>) {
+    const r = await this.prisma.project.update({
+      where: { id },
+      data: {
+        ...(patch.scheduling ? { scheduling: json(patch.scheduling) } : {}),
+        ...(patch.budget ? { budget: json(patch.budget) } : {}),
+        ...(patch.sandbox ? { sandbox: json(patch.sandbox) } : {}),
+      },
+    });
+    return this.toProject(r);
+  }
+  async projectUsage(projectId: string) {
+    const a = await this.prisma.agentExecution.aggregate({
+      where: { projectId },
+      _sum: { costUsd: true, inputTokens: true, outputTokens: true },
+      _count: { _all: true },
+    });
+    return {
+      costUsd: Number(a._sum.costUsd ?? 0),
+      tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0),
+      executions: a._count._all,
+    };
+  }
+  async getProject(id: string) {
+    const r = await this.prisma.project.findUnique({ where: { id } });
+    return r ? this.toProject(r) : null;
+  }
+  async listProjects() {
+    return (await this.prisma.project.findMany({ orderBy: { createdAt: 'asc' } })).map((r) =>
+      this.toProject(r),
+    );
+  }
+
+  async createTask(t: NewTask, initialAudit: FactoryEvent) {
+    const id = initialAudit.taskId ?? randomUUID();
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.task.create({
+        data: {
+          id,
+          projectId: t.projectId,
+          key: t.key,
+          kind: t.kind,
+          title: t.title,
+          objective: t.objective,
+          description: t.description,
+          acceptanceCriteria: json(t.acceptanceCriteria),
+          allowedPaths: json(t.allowedPaths),
+          requiredTests: json(t.requiredTests),
+          role: t.role,
+          risk: t.risk,
+          riskReasons: json(t.riskReasons),
+          implementerProvider: t.implementerProvider,
+          reviewerProvider: t.reviewerProvider,
+          planning: t.planning,
+          dependsOn: { create: t.dependsOn.map((d) => ({ dependsOnId: d })) },
+        },
+        include: TASK_INCLUDE,
+      });
+      await tx.auditEvent.create({ data: auditData({ ...initialAudit, taskId: id }) });
+      return created;
+    });
+    return toTask(row);
+  }
+  async getTask(id: string) {
+    const r = await this.prisma.task.findUnique({ where: { id }, include: TASK_INCLUDE });
+    return r ? toTask(r) : null;
+  }
+  async listTasks(filter: { projectId?: string; state?: TaskState } = {}) {
+    const rows = await this.prisma.task.findMany({
+      where: {
+        ...(filter.projectId ? { projectId: filter.projectId } : {}),
+        ...(filter.state ? { state: filter.state } : {}),
+      },
+      include: TASK_INCLUDE,
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(toTask);
+  }
+  async nextTaskKey(projectId: string) {
+    const keys = await this.prisma.task.findMany({ where: { projectId }, select: { key: true } });
+    return nextKeyAfter(keys.map((k) => k.key));
+  }
+  async transitionTask(
+    id: string,
+    from: TaskState,
+    to: TaskState,
+    audit: FactoryEvent,
+    patch: Partial<TaskRecord> = {},
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.task.updateMany({
+        where: { id, state: from },
+        data: { ...(taskPatch(patch) as Prisma.TaskUpdateManyMutationInput), state: to },
+      });
+      if (res.count !== 1) {
+        const cur = await tx.task.findUnique({ where: { id }, select: { state: true } });
+        throw new FactoryError(
+          cur ? 'INVALID_TRANSITION' : 'NOT_FOUND',
+          cur ? `task ${id} is ${cur.state}, expected ${from}` : `task ${id}`,
+        );
+      }
+      await tx.auditEvent.create({ data: auditData(audit) });
+      return toTask(await tx.task.findUniqueOrThrow({ where: { id }, include: TASK_INCLUDE }));
+    });
+  }
+  async updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>) {
+    return toTask(
+      await this.prisma.task.update({ where: { id }, data: taskPatch(patch), include: TASK_INCLUDE }),
+    );
+  }
+
+  async getStep(taskId: string, runNumber: number, name: string, cycle: number) {
+    const r = await this.prisma.workflowStep.findUnique({
+      where: { taskId_runNumber_name_cycle: { taskId, runNumber, name, cycle } },
+    });
+    return r
+      ? {
+          taskId,
+          runNumber,
+          name,
+          cycle,
+          output: r.output as Record<string, unknown>,
+          completedAt: r.completedAt.toISOString(),
+        }
+      : null;
+  }
+  async completeStep(s: Omit<StepRecord, 'completedAt'>) {
+    const r = await this.prisma.workflowStep.upsert({
+      where: {
+        taskId_runNumber_name_cycle: {
+          taskId: s.taskId,
+          runNumber: s.runNumber,
+          name: s.name,
+          cycle: s.cycle,
+        },
+      },
+      create: { ...s, output: json(s.output) },
+      update: {},
+    });
+    return { ...s, output: r.output as Record<string, unknown>, completedAt: r.completedAt.toISOString() };
+  }
+
+  async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {
+    return toExecution(
+      await this.prisma.agentExecution.create({
+        data: {
+          ...e,
+          contextManifest: e.contextManifest ? json(e.contextManifest) : Prisma.JsonNull,
+          startedAt: new Date(e.startedAt),
+          status: 'running',
+        },
+      }),
+    );
+  }
+  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    return toKnowledge(
+      await this.prisma.knowledgeEntry.create({
+        data: {
+          ...k,
+          id: randomUUID(),
+          appliesTo: json(k.appliesTo),
+          roles: json(k.roles),
+          taskKinds: json(k.taskKinds),
+          tags: json(k.tags),
+          provenance: json(k.provenance),
+        },
+      }),
+    );
+  }
+  async getKnowledge(id: string) {
+    const r = await this.prisma.knowledgeEntry.findUnique({ where: { id } });
+    return r ? toKnowledge(r) : null;
+  }
+  async listKnowledge(filter: {
+    projectId: string;
+    status?: KnowledgeRecord['status'];
+    kind?: KnowledgeRecord['kind'];
+  }) {
+    const rows = await this.prisma.knowledgeEntry.findMany({
+      where: {
+        projectId: filter.projectId,
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(filter.kind ? { kind: filter.kind } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(toKnowledge);
+  }
+  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+    const data: Prisma.KnowledgeEntryUpdateInput = {};
+    if (patch.kind !== undefined) data.kind = patch.kind;
+    if (patch.title !== undefined) data.title = patch.title;
+    if (patch.body !== undefined) data.body = patch.body;
+    if (patch.status !== undefined) data.status = patch.status;
+    if (patch.appliesTo !== undefined) data.appliesTo = json(patch.appliesTo);
+    if (patch.roles !== undefined) data.roles = json(patch.roles);
+    if (patch.taskKinds !== undefined) data.taskKinds = json(patch.taskKinds);
+    if (patch.tags !== undefined) data.tags = json(patch.tags);
+    if (patch.provenance !== undefined) data.provenance = json(patch.provenance);
+    return toKnowledge(await this.prisma.knowledgeEntry.update({ where: { id }, data }));
+  }
+  async finishExecution(id: string, result: AgentExecutionResult) {
+    const u = result.usage;
+    return toExecution(
+      await this.prisma.agentExecution.update({
+        where: { id },
+        data: {
+          status: result.status,
+          finishedAt: new Date(),
+          result: json(result),
+          costUsd: u.costUsd ?? null,
+          inputTokens: u.inputTokens ?? null,
+          outputTokens: u.outputTokens ?? null,
+          usageSource: u.source,
+        },
+      }),
+    );
+  }
+  async getExecution(id: string) {
+    const r = await this.prisma.agentExecution.findUnique({ where: { id } });
+    return r ? toExecution(r) : null;
+  }
+  async listExecutions(taskId: string) {
+    return (
+      await this.prisma.agentExecution.findMany({ where: { taskId }, orderBy: { startedAt: 'asc' } })
+    ).map(toExecution);
+  }
+
+  async saveGateResults(taskId: string, runNumber: number, cycle: number, results: GateResult[]) {
+    const recs: GateRecord[] = results.map((result) => ({
+      id: randomUUID(),
+      taskId,
+      runNumber,
+      cycle,
+      result,
+      createdAt: new Date().toISOString(),
+    }));
+    await this.prisma.qualityGateResult.createMany({
+      data: recs.map((r) => ({
+        id: r.id,
+        taskId,
+        runNumber,
+        cycle,
+        gate: r.result.gate,
+        status: r.result.status,
+        blocking: r.result.blocking,
+        result: json(r.result),
+      })),
+    });
+    return recs;
+  }
+  async listGateResults(taskId: string) {
+    const rows = await this.prisma.qualityGateResult.findMany({
+      where: { taskId },
+      orderBy: [{ createdAt: 'asc' }, { gate: 'asc' }],
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      taskId,
+      runNumber: r.runNumber,
+      cycle: r.cycle,
+      result: r.result as GateResult,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async saveReview(r: Omit<ReviewRecord, 'id' | 'createdAt'>) {
+    const id = randomUUID();
+    const row = await this.prisma.review.create({
+      data: {
+        id,
+        taskId: r.taskId,
+        executionId: r.executionId,
+        provider: r.provider,
+        runNumber: r.runNumber,
+        cycle: r.cycle,
+        verdict: r.review.verdict,
+        review: json(r.review),
+        ...(r.verification ? { verification: json(r.verification) } : {}),
+        findings: {
+          create: r.review.findings.map((f) => ({
+            id: randomUUID(),
+            findingId: f.id,
+            severity: f.severity,
+            category: f.category,
+            file: f.file,
+            lineStart: f.lineStart,
+            description: f.description,
+            evidence: f.evidence,
+            recommendation: f.recommendation,
+            verification: r.verification?.find((v) => v.findingId === f.id)?.verdict ?? null,
+          })),
+        },
+      },
+    });
+    return { ...r, id, createdAt: row.createdAt.toISOString() };
+  }
+  async listReviews(taskId: string) {
+    const rows = await this.prisma.review.findMany({ where: { taskId }, orderBy: { createdAt: 'asc' } });
+    return rows.map((r) => ({
+      id: r.id,
+      taskId,
+      executionId: r.executionId,
+      provider: r.provider as ReviewRecord['provider'],
+      runNumber: r.runNumber,
+      cycle: r.cycle,
+      review: r.review as ReviewRecord['review'],
+      verification: (r.verification as ReviewRecord['verification']) ?? null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async createApproval(
+    a: Omit<ApprovalRecord, 'id' | 'createdAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionNote'>,
+  ) {
+    return toApproval(
+      await this.prisma.approval.create({
+        data: { ...a, id: randomUUID(), evidence: json(a.evidence), expiresAt: new Date(a.expiresAt) },
+      }),
+    );
+  }
+  async getApproval(id: string) {
+    const r = await this.prisma.approval.findUnique({ where: { id } });
+    return r ? toApproval(r) : null;
+  }
+  async listApprovals(filter: { status?: ApprovalRecord['status']; taskId?: string } = {}) {
+    const rows = await this.prisma.approval.findMany({
+      where: {
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(filter.taskId ? { taskId: filter.taskId } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(toApproval);
+  }
+  async decideApproval(
+    id: string,
+    status: 'approved' | 'rejected' | 'expired',
+    by: string,
+    note: string | null,
+    effects: ApprovalEffects = {},
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.approval.updateMany({
+        where: { id, status: 'pending' },
+        data: { status, decidedBy: by, decidedAt: new Date(), decisionNote: note },
+      });
+      if (res.count !== 1) throw new FactoryError('VALIDATION_FAILED', `approval ${id} is not pending`);
+      for (const t of effects.transitions ?? []) {
+        const moved = await tx.task.updateMany({
+          where: { id: t.taskId, state: t.from },
+          data: { state: t.to },
+        });
+        if (moved.count !== 1)
+          throw new FactoryError(
+            'INVALID_TRANSITION',
+            `task ${t.taskId} is not ${t.from}; approval decision rolled back`,
+          );
+        await tx.auditEvent.create({ data: auditData(t.audit) });
+      }
+      for (const e of effects.events ?? []) await tx.auditEvent.create({ data: auditData(e) });
+      return toApproval(await tx.approval.findUniqueOrThrow({ where: { id } }));
+    });
+  }
+
+  async appendAudit(e: FactoryEvent) {
+    await this.prisma.auditEvent.create({ data: auditData(e) });
+  }
+  async listAudit(filter: { taskId?: string; projectId?: string; limit?: number }) {
+    const rows = await this.prisma.auditEvent.findMany({
+      where: {
+        ...(filter.taskId ? { taskId: filter.taskId } : {}),
+        ...(filter.projectId ? { projectId: filter.projectId } : {}),
+      },
+      orderBy: { seq: 'desc' },
+      take: filter.limit ?? 500,
+    });
+    return rows.reverse().map(toAudit);
+  }
+
+  async enqueueJob(j: { type: JobType; taskId: string; idempotencyKey: string; maxAttempts?: number }) {
+    const r = await this.prisma.job.upsert({
+      where: { idempotencyKey: j.idempotencyKey },
+      create: {
+        id: randomUUID(),
+        type: j.type,
+        taskId: j.taskId,
+        idempotencyKey: j.idempotencyKey,
+        maxAttempts: j.maxAttempts ?? 3,
+      },
+      update: {},
+    });
+    return toJob(r);
+  }
+  async claimJob(owner: string, leaseMs: number) {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      UPDATE "Job" SET status = 'running', attempts = attempts + 1, "leaseOwner" = ${owner},
+        "leaseExpiresAt" = now() + (${leaseMs}::int * interval '1 millisecond'), "updatedAt" = now()
+      WHERE id = (
+        SELECT id FROM "Job"
+        WHERE (status = 'queued' AND "runAfter" <= now()) OR (status = 'running' AND "leaseExpiresAt" < now())
+        ORDER BY "createdAt" ASC
+        FOR UPDATE SKIP LOCKED
+        LIMIT 1
+      )
+      RETURNING id`;
+    const id = rows[0]?.id;
+    return id ? toJob(await this.prisma.job.findUniqueOrThrow({ where: { id } })) : null;
+  }
+  async heartbeatJob(id: string, owner: string, leaseMs: number) {
+    const res = await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running' },
+      data: { leaseExpiresAt: new Date(Date.now() + leaseMs) },
+    });
+    return res.count === 1;
+  }
+  async completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled') {
+    await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running' },
+      data: { status, leaseOwner: null, leaseExpiresAt: null },
+    });
+  }
+  async releaseJob(id: string, owner: string, delayMs: number, note: string) {
+    await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running' },
+      data: {
+        status: 'queued',
+        attempts: { decrement: 1 },
+        lastError: note.slice(0, 4000),
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        runAfter: new Date(Date.now() + delayMs),
+      },
+    });
+    const job = await this.prisma.job.findUnique({ where: { id } });
+    if (!job) throw new FactoryError('NOT_FOUND', `job ${id}`);
+    return toJob(job);
+  }
+  async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
+    const job = await this.prisma.job.findUnique({ where: { id } });
+    if (!job) throw new FactoryError('NOT_FOUND', `job ${id}`);
+    if (job.leaseOwner !== owner) return toJob(job);
+    const dead = retryInMs === null || job.attempts >= job.maxAttempts;
+    // Compare-and-set on the lease: if another worker reclaimed the job since the read above,
+    // leave its lease and status alone.
+    await this.prisma.job.updateMany({
+      where: { id, leaseOwner: owner, status: 'running', attempts: job.attempts },
+      data: {
+        status: dead ? 'dead' : 'queued',
+        lastError: error.slice(0, 4000),
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        runAfter: new Date(Date.now() + (retryInMs ?? 0)),
+      },
+    });
+    return toJob(await this.prisma.job.findUniqueOrThrow({ where: { id } }));
+  }
+  async getJob(id: string) {
+    const r = await this.prisma.job.findUnique({ where: { id } });
+    return r ? toJob(r) : null;
+  }
+}

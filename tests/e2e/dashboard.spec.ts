@@ -1,0 +1,184 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/** Scopes are unique per test so file ownership never makes tasks wait on each other. */
+const spec = (title: string, scope: string, extra: Record<string, unknown> = {}) => ({
+  title,
+  objective: `${title}: do the work`,
+  acceptanceCriteria: ['done'],
+  allowedPaths: [`${scope}/**`],
+  ...extra,
+});
+
+async function projectId(page: Page): Promise<string> {
+  const projects = (await (await page.request.get('/projects')).json()) as Array<{
+    id: string;
+    name: string;
+  }>;
+  return projects.find((p) => p.name === 'E2E line')!.id;
+}
+
+const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+const card = (page: Page, column_: string, title: string) =>
+  column(page, column_).getByRole('button', { name: new RegExp(title) });
+const approval = (page: Page, title: string) =>
+  page.getByRole('article', { name: new RegExp(`Approval for .*${title}`) });
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/ui/');
+  await expect(page.getByLabel(/Event stream: Live/)).toBeVisible();
+});
+
+test('specify, run, review, approve and merge a task from the dashboard', async ({ page }) => {
+  await page.getByRole('button', { name: 'New task' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New task' });
+  await dialog.getByLabel('Title').fill('Ledger core');
+  await dialog.getByLabel('Objective').fill('Introduce the ledger core');
+  await dialog.getByLabel('Acceptance criteria').fill('module exists');
+  await dialog.getByLabel('File scope').fill('core/**');
+  await dialog.getByRole('button', { name: 'Create task' }).click();
+
+  // The task sheet opens on the new task; it waits in the Backlog.
+  const sheet = page.getByRole('dialog', { name: 'Ledger core' });
+  await expect(sheet.getByText('Ready', { exact: true })).toBeVisible();
+  await expect(card(page, 'Backlog', 'Ledger core')).toBeVisible();
+
+  // Run: the worker implements, gates and the cross-provider review pass; live updates move the card.
+  await sheet.getByRole('button', { name: 'Run' }).click();
+  await expect(card(page, 'Approval', 'Ledger core')).toBeVisible();
+  await sheet.getByRole('tab', { name: /Changes/ }).click();
+  await expect(sheet.getByText(/core\/factory-mock-.*\.txt/)).toBeVisible();
+  await sheet.getByRole('tab', { name: 'Review' }).click();
+  await expect(sheet.getByText('approved', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Opening the confirmation and cancelling never approves.
+  const item = approval(page, 'Ledger core');
+  await item.getByRole('button', { name: 'Approve' }).click();
+  const confirm = page.getByRole('alertdialog', { name: /Approve TASK-\d+\?/ });
+  await expect(confirm).toContainText('binds to this exact commit');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(1000);
+  await expect(item).toBeVisible();
+
+  // Confirming approves; the merge job completes the task.
+  await item.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and merge' }).click();
+  await expect(item).toHaveCount(0);
+  await expect(card(page, 'Done', 'Ledger core')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Activity' })).toContainText(/merged .* via fast-forward/);
+});
+
+test('approve without merging, and reject with a reason', async ({ page }) => {
+  const pid = await projectId(page);
+  for (const [title, scope] of [
+    ['Keyboard approval', 'kbd'],
+    ['Rejected change', 'rej'],
+  ] as const) {
+    const t = await (
+      await page.request.post('/tasks', { data: { projectId: pid, ...spec(title, scope) } })
+    ).json();
+    await page.request.post(`/tasks/${t.id}/run`, { data: { wait: true } });
+  }
+  await page.reload();
+
+  const kbd = approval(page, 'Keyboard approval');
+  await kbd.getByRole('button', { name: 'Approve' }).focus();
+  await page.keyboard.press('Enter');
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('checkbox', { name: 'Merge after approval' }).uncheck();
+  await confirm.getByRole('button', { name: 'Approve', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(kbd).toHaveCount(0);
+  await expect(column(page, 'Approval').getByRole('button', { name: /Keyboard approval/ })).toContainText(
+    'Approved',
+  );
+
+  const rej = approval(page, 'Rejected change');
+  await rej.getByRole('button', { name: 'Reject', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /Reject TASK-/ });
+  await dialog.getByLabel('Reason').fill('scope is wrong');
+  await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(rej).toHaveCount(0);
+  await expect(card(page, 'Backlog', 'Rejected change')).toContainText('Blocked');
+});
+
+test('import a task graph, see it in the dependency view, and refuse a cycle', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Import task graph' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import task graph' });
+  const graph = {
+    tasks: [
+      { ref: 'db', ...spec('Graph storage', 'g-db') },
+      { ref: 'api', ...spec('Graph API', 'g-api'), dependsOn: ['db'] },
+      { ref: 'ui', ...spec('Graph screens', 'g-ui'), dependsOn: ['api'] },
+    ],
+  };
+  await dialog.getByLabel('Graph JSON').fill(JSON.stringify(graph));
+  await dialog.getByRole('button', { name: 'Create tasks' }).click();
+  await expect(dialog.getByRole('table', { name: 'Created tasks' }).getByRole('row')).toHaveCount(4);
+
+  const cycle = {
+    tasks: [
+      { ref: 'a', ...spec('Loop A', 'la'), dependsOn: ['b'] },
+      { ref: 'b', ...spec('Loop B', 'lb'), dependsOn: ['a'] },
+    ],
+  };
+  await dialog.getByLabel('Graph JSON').fill(JSON.stringify(cycle));
+  await dialog.getByRole('button', { name: 'Create tasks' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(/dependency cycle: a → b → a/);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+
+  await page.getByRole('tab', { name: 'Dependencies' }).click();
+  const map = page.getByRole('img', { name: /dependencies/ });
+  await expect(map.locator('path[data-state="waiting"]')).toHaveCount(2);
+  await map.getByRole('button', { name: /Graph API, blocked/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Graph API' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Board' }).click();
+});
+
+test('project settings: budget and auto-run', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Project settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Project settings' });
+  await dialog.getByLabel('Budget (USD)').fill('5');
+  await dialog.getByLabel('Budget (tokens)').fill('250000');
+  await dialog.getByRole('switch', { name: 'Auto-run' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const budget = page.getByRole('group', { name: 'Budget usage' });
+  await expect(budget).toContainText('of $5.00');
+  await expect(budget).toContainText('of 250k tokens');
+
+  // With auto-run on, a new READY task starts by itself and reaches approval.
+  const pid = await projectId(page);
+  await page.request.post('/tasks', { data: { projectId: pid, ...spec('Auto started', 'auto') } });
+  await expect(card(page, 'Approval', 'Auto started')).toBeVisible();
+});
+
+test('knowledge: add an entry, see it in a task context, archive it', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await page.getByRole('button', { name: 'Add knowledge' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add knowledge' });
+  await dialog.getByLabel('Title').fill('Ledger amounts are integers');
+  await dialog.getByLabel('Content').fill('Store money as integer cents; never floats.');
+  await dialog.getByLabel('Applies to').fill('ledger/**');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  const entry = page.getByRole('article', { name: 'Ledger amounts are integers' });
+  await expect(entry).toContainText('ledger/**');
+
+  const pid = await projectId(page);
+  const t = await (
+    await page.request.post('/tasks', { data: { projectId: pid, ...spec('Ledger totals', 'ledger') } })
+  ).json();
+  await page.goto(`/ui/#task/${t.id}`);
+  const ctx = page.getByRole('list', { name: 'Context for agents' });
+  await expect(ctx).toContainText('Ledger amounts are integers');
+  await expect(ctx).toContainText('applies to ledger/**');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await entry.getByRole('button', { name: 'Archive' }).click();
+  await expect(entry).toHaveCount(0);
+  await page.goto(`/ui/#task/${t.id}`);
+  await expect(page.getByText('No project knowledge or related work applies to this task.')).toBeVisible();
+});

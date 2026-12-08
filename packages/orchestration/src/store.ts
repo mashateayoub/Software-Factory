@@ -1,0 +1,308 @@
+import type {
+  AgentExecutionResult,
+  Budget,
+  Integration,
+  Sandbox,
+  Scheduling,
+  PlanningMode,
+  AgentRole,
+  ContextManifest,
+  KnowledgeKind,
+  KnowledgeStatus,
+  ExecutionMode,
+  FindingVerification,
+  FactoryEvent,
+  GateResult,
+  ProviderId,
+  ReviewResult,
+  RiskLevel,
+  TaskKind,
+  TaskState,
+} from '@factory/contracts';
+import type { GateCommand } from '@factory/quality-gates';
+
+export interface ProjectRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  repositoryPath: string;
+  defaultBranch: string;
+  gates: GateCommand[];
+  integration: Integration;
+  scheduling: Scheduling;
+  budget: Budget;
+  sandbox: Sandbox;
+  createdAt: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  projectId: string;
+  key: string;
+  kind: TaskKind;
+  title: string;
+  objective: string;
+  description: string;
+  acceptanceCriteria: string[];
+  allowedPaths: string[];
+  requiredTests: string[];
+  role: AgentRole;
+  risk: RiskLevel;
+  riskReasons: string[];
+  implementerProvider: ProviderId | null;
+  reviewerProvider: ProviderId | null;
+  dependsOn: string[];
+  planning: PlanningMode;
+  state: TaskState;
+  /** Incremented by each retry; workflow checkpoints are scoped to a run. */
+  runNumber: number;
+  /** Completed repair cycles in the current run. */
+  reviewCycles: number;
+  branch: string | null;
+  baselineSha: string | null;
+  worktreePath: string | null;
+  /** Set in pull-request integration mode once the factory has opened a PR. */
+  pullRequestUrl: string | null;
+  pullRequestNumber: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExecutionRecordStatus = 'running' | AgentExecutionResult['status'];
+
+export interface ExecutionRecord {
+  id: string;
+  projectId: string;
+  taskId: string;
+  provider: ProviderId;
+  providerVersion: string | null;
+  mode: ExecutionMode;
+  runNumber: number;
+  cycle: number;
+  correlationId: string;
+  status: ExecutionRecordStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  result: AgentExecutionResult | null;
+  eventsArtifact: string | null;
+  /** Which knowledge and history the execution was given (null for older executions). */
+  contextManifest?: ContextManifest | null;
+}
+
+export interface KnowledgeRecord {
+  id: string;
+  projectId: string;
+  kind: KnowledgeKind;
+  title: string;
+  body: string;
+  appliesTo: string[];
+  roles: AgentRole[];
+  taskKinds: TaskKind[];
+  tags: string[];
+  status: KnowledgeStatus;
+  source: 'human' | 'factory';
+  provenance: Record<string, unknown>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StepRecord {
+  taskId: string;
+  runNumber: number;
+  name: string;
+  cycle: number;
+  output: Record<string, unknown>;
+  completedAt: string;
+}
+
+export interface GateRecord {
+  id: string;
+  taskId: string;
+  runNumber: number;
+  cycle: number;
+  result: GateResult;
+  createdAt: string;
+}
+
+export interface ReviewRecord {
+  id: string;
+  taskId: string;
+  executionId: string;
+  provider: ProviderId;
+  runNumber: number;
+  cycle: number;
+  review: ReviewResult;
+  /** Independent verification of the blocking findings, when it ran. */
+  verification: FindingVerification[] | null;
+  createdAt: string;
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired';
+
+export interface ApprovalRecord {
+  id: string;
+  projectId: string;
+  taskId: string;
+  action: 'merge';
+  status: ApprovalStatus;
+  risk: RiskLevel;
+  justification: string;
+  /** The exact artifact this approval is bound to (branch head). */
+  boundRef: string;
+  boundSha: string;
+  evidence: Record<string, unknown>;
+  requiredRole: string;
+  requestedBy: string;
+  expiresAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+}
+
+export interface ApprovalEffects {
+  transitions?: Array<{ taskId: string; from: TaskState; to: TaskState; audit: FactoryEvent }>;
+  events?: FactoryEvent[];
+}
+
+export type JobType = 'run_task' | 'merge_task';
+
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
+
+export interface JobRecord {
+  id: string;
+  type: JobType;
+  taskId: string;
+  status: JobStatus;
+  attempts: number;
+  maxAttempts: number;
+  runAfter: string;
+  leaseOwner: string | null;
+  leaseExpiresAt: string | null;
+  idempotencyKey: string;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewTask = Omit<
+  TaskRecord,
+  | 'id'
+  | 'state'
+  | 'runNumber'
+  | 'reviewCycles'
+  | 'branch'
+  | 'baselineSha'
+  | 'worktreePath'
+  | 'pullRequestUrl'
+  | 'pullRequestNumber'
+  | 'createdAt'
+  | 'updatedAt'
+>;
+
+/**
+ * Persistence port for the control plane. Implementations must make `transitionTask`
+ * atomic (compare-and-set on the current state + audit event in one transaction).
+ */
+export interface FactoryStore {
+  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
+  getProject(id: string): Promise<ProjectRecord | null>;
+  listProjects(): Promise<ProjectRecord[]>;
+  updateProject(
+    id: string,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>,
+  ): Promise<ProjectRecord>;
+  /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
+  projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;
+
+  createTask(t: NewTask, initialAudit: FactoryEvent): Promise<TaskRecord>;
+  getTask(id: string): Promise<TaskRecord | null>;
+  listTasks(filter?: { projectId?: string; state?: TaskState }): Promise<TaskRecord[]>;
+  nextTaskKey(projectId: string): Promise<string>;
+  /** Compare-and-set the task state and append the audit event atomically. Throws if `from` is stale. */
+  transitionTask(
+    id: string,
+    from: TaskState,
+    to: TaskState,
+    audit: FactoryEvent,
+    patch?: Partial<TaskRecord>,
+  ): Promise<TaskRecord>;
+  updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>): Promise<TaskRecord>;
+
+  getStep(taskId: string, runNumber: number, name: string, cycle: number): Promise<StepRecord | null>;
+  completeStep(step: Omit<StepRecord, 'completedAt'>): Promise<StepRecord>;
+
+  createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>): Promise<ExecutionRecord>;
+  finishExecution(id: string, result: AgentExecutionResult): Promise<ExecutionRecord>;
+  getExecution(id: string): Promise<ExecutionRecord | null>;
+  listExecutions(taskId: string): Promise<ExecutionRecord[]>;
+
+  saveGateResults(
+    taskId: string,
+    runNumber: number,
+    cycle: number,
+    results: GateResult[],
+  ): Promise<GateRecord[]>;
+  listGateResults(taskId: string): Promise<GateRecord[]>;
+
+  saveReview(r: Omit<ReviewRecord, 'id' | 'createdAt'>): Promise<ReviewRecord>;
+  listReviews(taskId: string): Promise<ReviewRecord[]>;
+
+  createApproval(
+    a: Omit<ApprovalRecord, 'id' | 'createdAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionNote'>,
+  ): Promise<ApprovalRecord>;
+  getApproval(id: string): Promise<ApprovalRecord | null>;
+  listApprovals(filter?: { status?: ApprovalStatus; taskId?: string }): Promise<ApprovalRecord[]>;
+  /**
+   * Decide a pending approval. The decision, the task transitions (compare-and-set) and the audit
+   * events commit together or not at all: no approved approval with a task left behind.
+   */
+  decideApproval(
+    id: string,
+    status: 'approved' | 'rejected' | 'expired',
+    by: string,
+    note: string | null,
+    effects?: ApprovalEffects,
+  ): Promise<ApprovalRecord>;
+
+  createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<KnowledgeRecord>;
+  getKnowledge(id: string): Promise<KnowledgeRecord | null>;
+  listKnowledge(filter: {
+    projectId: string;
+    status?: KnowledgeStatus;
+    kind?: KnowledgeKind;
+  }): Promise<KnowledgeRecord[]>;
+  updateKnowledge(
+    id: string,
+    patch: Partial<
+      Omit<KnowledgeRecord, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy'>
+    >,
+  ): Promise<KnowledgeRecord>;
+
+  appendAudit(e: FactoryEvent): Promise<void>;
+  listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;
+
+  /** Idempotent: returns the existing job when the key was already enqueued. */
+  enqueueJob(j: {
+    type: JobType;
+    taskId: string;
+    idempotencyKey: string;
+    maxAttempts?: number;
+  }): Promise<JobRecord>;
+  /** Claim one due job (queued, or running with an expired lease). */
+  claimJob(owner: string, leaseMs: number): Promise<JobRecord | null>;
+  heartbeatJob(id: string, owner: string, leaseMs: number): Promise<boolean>;
+  completeJob(id: string, owner: string, status: 'succeeded' | 'cancelled'): Promise<void>;
+  failJob(id: string, owner: string, error: string, retryInMs: number | null): Promise<JobRecord>;
+  /** Put a claimed job back in the queue after `delayMs` without counting the attempt (deferral). */
+  releaseJob(id: string, owner: string, delayMs: number, note: string): Promise<JobRecord>;
+  getJob(id: string): Promise<JobRecord | null>;
+}
+
+/** The next TASK-n key: one above the highest existing number (explicit keys included), never a reused one. */
+export function nextKeyAfter(keys: readonly string[]): string {
+  const max = Math.max(0, ...keys.map((k) => Number(/^TASK-(\d+)$/.exec(k)?.[1] ?? 0)));
+  return `TASK-${String(max + 1).padStart(3, '0')}`;
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@factory/quality-gates",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "*",
+    "@factory/provider-sdk": "*",
+    "@factory/policy-engine": "*"
+  }
+}

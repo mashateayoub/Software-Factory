@@ -1,0 +1,14 @@
+{
+  "name": "@factory/provider-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "*",
+    "execa": "^9.6.1",
+    "zod": "^4.6.7"
+  }
+}
