@@ -1,6 +1,6 @@
 # Next actions (highest value first)
 
-1. **Register the Jenkins job (user action).** With a Jenkins API token and a Jenkins credential that can read the GitHub repository: `JENKINS_USER=… JENKINS_API_TOKEN=… JENKINS_GIT_CREDENTIALS_ID=… ci/jenkins-setup.sh`. `ci/run-ci.sh` already passes locally.
+1. **Register the Jenkins job (user action).** Put `JENKINS_USER`, `JENKINS_API_TOKEN`, `GITHUB_USER` and `GITHUB_TOKEN` (fine-grained, read-only Contents on this repository) in `~/.config/software-factory/jenkins.env` (mode 600), then run `ci/jenkins-setup.sh`. It stores the GitHub credential in Jenkins, creates the job for `main` (polled every 5 minutes) and queues a build. Secrets never appear on the command line or in output.
 2. ~~Reduce provider run cost (R5).~~ Done (ADR 0008).
 3. ~~Findings verification.~~ Done (ADR 0012).
 4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.
