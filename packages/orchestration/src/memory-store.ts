@@ -6,6 +6,7 @@ import type {
   FactoryStore,
   GateRecord,
   JobRecord,
+  KnowledgeRecord,
   JobType,
   NewTask,
   ProjectRecord,
@@ -23,6 +24,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   tasks = new Map<string, TaskRecord>();
   steps = new Map<string, StepRecord>();
   executions = new Map<string, ExecutionRecord>();
+  knowledge = new Map<string, KnowledgeRecord>();
   gates: GateRecord[] = [];
   reviews: ReviewRecord[] = [];
   approvals = new Map<string, ApprovalRecord>();
@@ -131,6 +133,36 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone(rec);
   }
 
+  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    const rec: KnowledgeRecord = { ...clone(k), id: randomUUID(), createdAt: iso(), updatedAt: iso() };
+    this.knowledge.set(rec.id, rec);
+    return clone(rec);
+  }
+  async getKnowledge(id: string) {
+    return clone(this.knowledge.get(id) ?? null);
+  }
+  async listKnowledge(filter: {
+    projectId: string;
+    status?: KnowledgeRecord['status'];
+    kind?: KnowledgeRecord['kind'];
+  }) {
+    return clone(
+      [...this.knowledge.values()]
+        .filter(
+          (k) =>
+            k.projectId === filter.projectId &&
+            (!filter.status || k.status === filter.status) &&
+            (!filter.kind || k.kind === filter.kind),
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+    const k = this.knowledge.get(id);
+    if (!k) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+    Object.assign(k, clone(patch), { updatedAt: iso() });
+    return clone(k);
+  }
   async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {
     const rec: ExecutionRecord = { ...clone(e), status: 'running', finishedAt: null, result: null };
     this.executions.set(rec.id, rec);

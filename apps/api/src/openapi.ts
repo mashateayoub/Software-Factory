@@ -5,6 +5,8 @@ import {
   FactoryEventSchema,
   ProjectCreateSchema,
   ProjectUpdateSchema,
+  KnowledgeCreateSchema,
+  KnowledgeUpdateSchema,
   TaskGraphCreateSchema,
   ProviderCapabilitiesSchema,
   ProviderHealthSchema,
@@ -62,6 +64,33 @@ export function openApiDocument() {
     responses: ok,
   });
   r.registerPath({ method: 'get', path: '/projects/{id}/usage', request: { params: id }, responses: ok });
+  r.registerPath({
+    method: 'get',
+    path: '/projects/{id}/knowledge',
+    request: { params: id, query: z.object({ status: z.string().optional(), kind: z.string().optional() }) },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/projects/{id}/knowledge',
+    description: 'Add a convention, decision, skill or lesson (active immediately)',
+    request: { params: id, body: json(KnowledgeCreateSchema.meta({ id: 'KnowledgeCreate' })) },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'patch',
+    path: '/knowledge/{id}',
+    description: 'Edit, approve (status: active) or archive a knowledge entry',
+    request: { params: id, body: json(KnowledgeUpdateSchema.meta({ id: 'KnowledgeUpdate' })) },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/tasks/{id}/context',
+    description: 'The knowledge and history an execution of this task would be given',
+    request: { params: id, query: z.object({ mode: z.string().optional() }) },
+    responses: ok,
+  });
   r.registerPath({
     method: 'post',
     path: '/projects/{id}/task-graph',

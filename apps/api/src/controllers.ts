@@ -93,6 +93,15 @@ export class ProjectsController {
   usage(@Param('id') id: string) {
     return this.svc.projectUsage(id);
   }
+  /** Project knowledge (conventions, decisions, skills, lessons). */
+  @Get(':id/knowledge')
+  knowledge(@Param('id') id: string, @Query('status') status?: string, @Query('kind') kind?: string) {
+    return this.svc.listKnowledge(id, { ...(status ? { status } : {}), ...(kind ? { kind } : {}) });
+  }
+  @Post(':id/knowledge')
+  addKnowledge(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.createKnowledge(id, body, actorOf(h));
+  }
   /** Create several tasks with dependencies at once (cycle-checked, all-or-nothing validation). */
   @Post(':id/task-graph')
   taskGraph(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
@@ -117,6 +126,11 @@ export class TasksController {
   @Get(':id')
   detail(@Param('id') id: string) {
     return this.svc.taskDetail(id);
+  }
+  /** The knowledge and history an execution of this task would be given (default mode: implement). */
+  @Get(':id/context')
+  context(@Param('id') id: string, @Query('mode') mode?: string) {
+    return this.svc.contextPreview(id, mode ?? 'implement');
   }
   /** The task branch against its baseline (unified patch + per-file line counts). */
   @Get(':id/diff')
@@ -167,6 +181,16 @@ export class ExecutionsController {
       .split('\n')
       .filter(Boolean)
       .map((l) => JSON.parse(l) as unknown);
+  }
+}
+
+@Controller('knowledge')
+export class KnowledgeController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Edit, approve (proposed → active) or archive an entry. */
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.updateKnowledge(id, body, actorOf(h));
   }
 }
 
@@ -239,5 +263,6 @@ export const CONTROLLERS = [
   ExecutionsController,
   ApprovalsController,
   PullRequestsController,
+  KnowledgeController,
   EventsController,
 ];

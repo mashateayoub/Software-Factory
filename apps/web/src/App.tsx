@@ -26,12 +26,13 @@ import { Activity } from './features/Activity';
 import { Approvals } from './features/Approvals';
 import { Board } from './features/Board';
 import { DependencyGraph } from './features/DependencyGraph';
+import { Knowledge } from './features/Knowledge';
 import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
 import { TaskSheet } from './features/TaskSheet';
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph';
+type View = 'board' | 'graph' | 'knowledge';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -53,7 +54,11 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(localStorage.getItem(PROJECT_KEY));
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
-  const [view, setView] = useState<View>(localStorage.getItem(VIEW_KEY) === 'graph' ? 'graph' : 'board');
+  const [view, setView] = useState<View>(
+    (['board', 'graph', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+      ? localStorage.getItem(VIEW_KEY)
+      : 'board') as View,
+  );
   const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | null>(null);
 
   const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
@@ -142,6 +147,7 @@ export function App() {
           <TabsList>
             <TabsTrigger value="board">Board</TabsTrigger>
             <TabsTrigger value="graph">Dependencies</TabsTrigger>
+            <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-3">
@@ -178,8 +184,10 @@ export function App() {
             <EmptyState />
           ) : view === 'board' ? (
             <Board tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
-          ) : (
+          ) : view === 'graph' ? (
             <DependencyGraph tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+          ) : (
+            <Knowledge projectId={project.id} />
           )}
         </main>
         <aside className="min-h-0 border-l bg-muted/20">

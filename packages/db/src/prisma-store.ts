@@ -17,6 +17,7 @@ import type {
   FactoryStore,
   GateRecord,
   JobRecord,
+  KnowledgeRecord,
   JobType,
   NewTask,
   ProjectRecord,
@@ -110,6 +111,26 @@ const toExecution = (r: ExecRow): ExecutionRecord => ({
   finishedAt: iso(r.finishedAt),
   result: (r.result as AgentExecutionResult | null) ?? null,
   eventsArtifact: r.eventsArtifact,
+  contextManifest: (r.contextManifest as ExecutionRecord['contextManifest']) ?? null,
+});
+
+type KnowledgeRow = Prisma.KnowledgeEntryGetPayload<object>;
+const toKnowledge = (r: KnowledgeRow): KnowledgeRecord => ({
+  id: r.id,
+  projectId: r.projectId,
+  kind: r.kind as KnowledgeRecord['kind'],
+  title: r.title,
+  body: r.body,
+  appliesTo: r.appliesTo as string[],
+  roles: r.roles as KnowledgeRecord['roles'],
+  taskKinds: r.taskKinds as KnowledgeRecord['taskKinds'],
+  tags: r.tags as string[],
+  status: r.status as KnowledgeRecord['status'],
+  source: r.source as KnowledgeRecord['source'],
+  provenance: r.provenance as Record<string, unknown>,
+  createdBy: r.createdBy,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
 });
 
 type ApprovalRow = Prisma.ApprovalGetPayload<object>;
@@ -348,9 +369,61 @@ export class PrismaFactoryStore implements FactoryStore {
   async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {
     return toExecution(
       await this.prisma.agentExecution.create({
-        data: { ...e, startedAt: new Date(e.startedAt), status: 'running' },
+        data: {
+          ...e,
+          contextManifest: e.contextManifest ? json(e.contextManifest) : Prisma.JsonNull,
+          startedAt: new Date(e.startedAt),
+          status: 'running',
+        },
       }),
     );
+  }
+  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    return toKnowledge(
+      await this.prisma.knowledgeEntry.create({
+        data: {
+          ...k,
+          id: randomUUID(),
+          appliesTo: json(k.appliesTo),
+          roles: json(k.roles),
+          taskKinds: json(k.taskKinds),
+          tags: json(k.tags),
+          provenance: json(k.provenance),
+        },
+      }),
+    );
+  }
+  async getKnowledge(id: string) {
+    const r = await this.prisma.knowledgeEntry.findUnique({ where: { id } });
+    return r ? toKnowledge(r) : null;
+  }
+  async listKnowledge(filter: {
+    projectId: string;
+    status?: KnowledgeRecord['status'];
+    kind?: KnowledgeRecord['kind'];
+  }) {
+    const rows = await this.prisma.knowledgeEntry.findMany({
+      where: {
+        projectId: filter.projectId,
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(filter.kind ? { kind: filter.kind } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(toKnowledge);
+  }
+  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+    const data: Prisma.KnowledgeEntryUpdateInput = {};
+    if (patch.kind !== undefined) data.kind = patch.kind;
+    if (patch.title !== undefined) data.title = patch.title;
+    if (patch.body !== undefined) data.body = patch.body;
+    if (patch.status !== undefined) data.status = patch.status;
+    if (patch.appliesTo !== undefined) data.appliesTo = json(patch.appliesTo);
+    if (patch.roles !== undefined) data.roles = json(patch.roles);
+    if (patch.taskKinds !== undefined) data.taskKinds = json(patch.taskKinds);
+    if (patch.tags !== undefined) data.tags = json(patch.tags);
+    if (patch.provenance !== undefined) data.provenance = json(patch.provenance);
+    return toKnowledge(await this.prisma.knowledgeEntry.update({ where: { id }, data }));
   }
   async finishExecution(id: string, result: AgentExecutionResult) {
     const u = result.usage;

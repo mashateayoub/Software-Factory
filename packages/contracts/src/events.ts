@@ -3,6 +3,9 @@ import { z } from 'zod';
 export const FACTORY_EVENT_TYPES = [
   'project.created',
   'project.updated',
+  'knowledge.created',
+  'knowledge.updated',
+  'knowledge.proposed',
   'task.created',
   'task.transitioned',
   'task.assigned',

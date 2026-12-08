@@ -398,6 +398,74 @@ task
       table(created.map((c) => ({ ref: c.ref, key: c.task.key, state: c.task.state, id: c.task.id }))),
     );
   });
+// ---------- knowledge ----------
+const knowledge = program.command('knowledge').description('Project knowledge given to agents as context');
+knowledge
+  .command('list')
+  .requiredOption('--project <id>')
+  .addOption(new Option('--status <status>').choices(['active', 'proposed', 'archived']))
+  .action(async (o: { project: string; status?: string }) => {
+    const ks = await client().get<Json[]>(
+      `/projects/${o.project}/knowledge${o.status ? `?status=${o.status}` : ''}`,
+    );
+    out(ks, () =>
+      table(
+        ks.map((k) => ({
+          id: k.id,
+          kind: k.kind,
+          status: k.status,
+          source: k.source,
+          title: k.title,
+          appliesTo: k.appliesTo.join(' '),
+        })),
+      ),
+    );
+  });
+knowledge
+  .command('add')
+  .requiredOption('--project <id>')
+  .addOption(
+    new Option('--kind <kind>').choices(['convention', 'decision', 'skill', 'lesson']).makeOptionMandatory(),
+  )
+  .requiredOption('--title <text>')
+  .requiredOption('--body <text>')
+  .option('--applies-to <glob>', 'file glob (repeatable); default: whole project', collect, [])
+  .option('--role <role>', 'agent role (repeatable); default: every role', collect, [])
+  .action(
+    async (o: {
+      project: string;
+      kind: string;
+      title: string;
+      body: string;
+      appliesTo: string[];
+      role: string[];
+    }) => {
+      const k = await client().post<Json>(`/projects/${o.project}/knowledge`, {
+        kind: o.kind,
+        title: o.title,
+        body: o.body,
+        appliesTo: o.appliesTo,
+        roles: o.role,
+      });
+      out(k, () => console.log(`added ${k.kind} "${k.title}" (${k.id})`));
+    },
+  );
+for (const [verb, status] of [
+  ['approve', 'active'],
+  ['archive', 'archived'],
+] as const)
+  knowledge
+    .command(`${verb} <id>`)
+    .description(
+      verb === 'approve'
+        ? 'Activate a proposed lesson so agents receive it'
+        : 'Stop giving an entry to agents',
+    )
+    .action(async (id: string) => {
+      const k = await client().patch<Json>(`/knowledge/${id}`, { status });
+      out(k, () => console.log(`${k.title}: ${k.status}`));
+    });
+
 program
   .command('prs')
   .description('Pull-request integration')

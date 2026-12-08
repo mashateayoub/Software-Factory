@@ -22,6 +22,7 @@ export const ContextItemSchema = z.object({
     'review-findings',
     'diff',
     'plan',
+    'knowledge',
     'other',
   ]),
   title: z.string(),

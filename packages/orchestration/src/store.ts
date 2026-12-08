@@ -6,6 +6,9 @@ import type {
   Scheduling,
   PlanningMode,
   AgentRole,
+  ContextManifest,
+  KnowledgeKind,
+  KnowledgeStatus,
   ExecutionMode,
   FindingVerification,
   FactoryEvent,
@@ -83,6 +86,26 @@ export interface ExecutionRecord {
   finishedAt: string | null;
   result: AgentExecutionResult | null;
   eventsArtifact: string | null;
+  /** Which knowledge and history the execution was given (null for older executions). */
+  contextManifest?: ContextManifest | null;
+}
+
+export interface KnowledgeRecord {
+  id: string;
+  projectId: string;
+  kind: KnowledgeKind;
+  title: string;
+  body: string;
+  appliesTo: string[];
+  roles: AgentRole[];
+  taskKinds: TaskKind[];
+  tags: string[];
+  status: KnowledgeStatus;
+  source: 'human' | 'factory';
+  provenance: Record<string, unknown>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StepRecord {
@@ -233,6 +256,20 @@ export interface FactoryStore {
     by: string,
     note: string | null,
   ): Promise<ApprovalRecord>;
+
+  createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<KnowledgeRecord>;
+  getKnowledge(id: string): Promise<KnowledgeRecord | null>;
+  listKnowledge(filter: {
+    projectId: string;
+    status?: KnowledgeStatus;
+    kind?: KnowledgeKind;
+  }): Promise<KnowledgeRecord[]>;
+  updateKnowledge(
+    id: string,
+    patch: Partial<
+      Omit<KnowledgeRecord, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy'>
+    >,
+  ): Promise<KnowledgeRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
   listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;

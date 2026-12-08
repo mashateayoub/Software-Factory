@@ -162,3 +162,34 @@ export interface TaskDiff {
   patch: string;
   files: Array<{ path: string; added: number; removed: number }>;
 }
+
+export type KnowledgeKind = 'convention' | 'decision' | 'skill' | 'lesson';
+
+export interface KnowledgeEntry {
+  id: string;
+  projectId: string;
+  kind: KnowledgeKind;
+  title: string;
+  body: string;
+  appliesTo: string[];
+  roles: string[];
+  taskKinds: string[];
+  tags: string[];
+  status: 'active' | 'proposed' | 'archived';
+  source: 'human' | 'factory';
+  provenance: { taskKey?: string; findingId?: string };
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ContextPreview {
+  items: Array<{ kind: string; title: string; content: string; trusted: boolean }>;
+  manifest: Array<{
+    source: 'knowledge' | 'history';
+    id: string;
+    title: string;
+    kind: string;
+    reason: string;
+    chars: number;
+  }>;
+}

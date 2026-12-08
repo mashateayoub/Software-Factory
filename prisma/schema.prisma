@@ -72,6 +72,7 @@ model Project {
 
   tasks      Task[]
   approvals  Approval[]
+  knowledge  KnowledgeEntry[]
   executions AgentExecution[]
 }
 
@@ -160,6 +161,8 @@ model AgentExecution {
   /// Normalized AgentExecutionResult (summary, files, usage, error); events live in eventsArtifact.
   result          Json?
   eventsArtifact  String?
+  /// ContextManifest — which knowledge and history this execution was given
+  contextManifest Json?
   costUsd         Decimal?  @db.Decimal(12, 6)
   inputTokens     Int?
   outputTokens    Int?
@@ -295,4 +298,30 @@ model Job {
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([status, runAfter])
+}
+
+/// Project knowledge given to agents as context (ADR 0013). Only `active` entries are used;
+/// factory-captured lessons start as `proposed` and need a human to activate them.
+model KnowledgeEntry {
+  id         String   @id @db.Uuid
+  projectId  String   @db.Uuid
+  kind       String
+  title      String
+  body       String
+  appliesTo  Json     @default("[]")
+  roles      Json     @default("[]")
+  taskKinds  Json     @default("[]")
+  tags       Json     @default("[]")
+  status     String   @default("active")
+  /// human | factory
+  source     String
+  /// e.g. { taskId, findingId } for factory-captured lessons
+  provenance Json     @default("{}")
+  createdBy  String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
 }

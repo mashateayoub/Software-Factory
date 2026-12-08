@@ -154,3 +154,31 @@ test('project settings: budget and auto-run', async ({ page }) => {
   await page.request.post('/tasks', { data: { projectId: pid, ...spec('Auto started', 'auto') } });
   await expect(card(page, 'Approval', 'Auto started')).toBeVisible();
 });
+
+test('knowledge: add an entry, see it in a task context, archive it', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await page.getByRole('button', { name: 'Add knowledge' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add knowledge' });
+  await dialog.getByLabel('Title').fill('Ledger amounts are integers');
+  await dialog.getByLabel('Content').fill('Store money as integer cents; never floats.');
+  await dialog.getByLabel('Applies to').fill('ledger/**');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  const entry = page.getByRole('article', { name: 'Ledger amounts are integers' });
+  await expect(entry).toContainText('ledger/**');
+
+  const pid = await projectId(page);
+  const t = await (
+    await page.request.post('/tasks', { data: { projectId: pid, ...spec('Ledger totals', 'ledger') } })
+  ).json();
+  await page.goto(`/ui/#task/${t.id}`);
+  const ctx = page.getByRole('list', { name: 'Context for agents' });
+  await expect(ctx).toContainText('Ledger amounts are integers');
+  await expect(ctx).toContainText('applies to ledger/**');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await entry.getByRole('button', { name: 'Archive' }).click();
+  await expect(entry).toHaveCount(0);
+  await page.goto(`/ui/#task/${t.id}`);
+  await expect(page.getByText('No project knowledge or related work applies to this task.')).toBeVisible();
+});

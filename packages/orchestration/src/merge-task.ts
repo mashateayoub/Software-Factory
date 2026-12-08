@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { FactoryError, type TaskState } from '@factory/contracts';
+import { FactoryError, actionableFindings, type TaskState } from '@factory/contracts';
 import { transition } from '@factory/domain';
 import { gatesPassed, renderGateEvidence, runGates } from '@factory/quality-gates';
 import { redactSecrets } from '@factory/provider-sdk';
@@ -368,8 +368,52 @@ export class TaskMerge {
       });
     }
     await this.to('COMPLETED', 'merged; workspace cleaned', {}, { worktreePath: null });
+    await this.proposeLessons();
     await this.releaseDependents();
     return this.task;
+  }
+
+  /**
+   * Learn from the outcome: every finding that drove a repair (survived verification) and was fixed
+   * before this merge becomes a *proposed* lesson. Proposals reach agents only after a human approves
+   * them, so agent-written text never feeds back into prompts unreviewed.
+   */
+  private async proposeLessons() {
+    const reviews = (await this.deps.store.listReviews(this.task.id)).filter(
+      (r) => r.runNumber === this.task.runNumber,
+    );
+    const lastCycle = Math.max(-1, ...reviews.map((r) => r.cycle));
+    const existing = new Set(
+      (await this.deps.store.listKnowledge({ projectId: this.project.id })).map((k) => k.title.toLowerCase()),
+    );
+    for (const r of reviews.filter((x) => x.cycle < lastCycle)) {
+      for (const f of actionableFindings(r.review, r.verification)) {
+        const title = `${f.category}: ${f.description}`.slice(0, 200);
+        if (existing.has(title.toLowerCase())) continue;
+        existing.add(title.toLowerCase());
+        const entry = await this.deps.store.createKnowledge({
+          projectId: this.project.id,
+          kind: 'lesson',
+          title,
+          body: [
+            f.description,
+            f.recommendation ? `How it was fixed / what to do: ${f.recommendation}` : '',
+            `Found by the ${r.provider} review of ${this.task.key} (${f.severity}) in ${f.file}.`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          appliesTo: f.file ? [f.file] : [],
+          roles: [],
+          taskKinds: [],
+          tags: [f.category],
+          status: 'proposed',
+          source: 'factory',
+          provenance: { taskId: this.task.id, taskKey: this.task.key, reviewId: r.id, findingId: f.id },
+          createdBy: this.actor,
+        });
+        await this.emit('knowledge.proposed', { knowledgeId: entry.id, title, from: this.task.key });
+      }
+    }
   }
 
   /** Dependents that were blocked only on prerequisites (never started) become READY once all are COMPLETED. */

@@ -186,3 +186,43 @@ describe.skipIf(!enabled)('M4 scheduling on PostgreSQL', () => {
     expect((await store.getTask(waiting.id))?.state).toBe('READY');
   });
 });
+
+describe.skipIf(!enabled)('M6 knowledge on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('persists knowledge, status changes and the context manifest of executions', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const k = await h.service.createKnowledge(
+      h.projectId,
+      {
+        kind: 'decision',
+        title: 'Pure math',
+        body: 'No I/O in math.',
+        appliesTo: ['src/**'],
+        tags: ['math'],
+      },
+      'lead',
+    );
+    const archived = await h.service.updateKnowledge(k.id, { status: 'archived' }, 'lead');
+    expect(archived).toMatchObject({
+      status: 'archived',
+      appliesTo: ['src/**'],
+      tags: ['math'],
+      source: 'human',
+    });
+    await h.service.updateKnowledge(k.id, { status: 'active' }, 'lead');
+    expect(await store.listKnowledge({ projectId: h.projectId, status: 'active' })).toHaveLength(1);
+
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(task.id);
+    const impl = (await store.listExecutions(task.id)).find((e) => e.mode === 'implement')!;
+    expect(impl.contextManifest).toEqual([
+      expect.objectContaining({ id: k.id, title: 'Pure math', source: 'knowledge' }),
+    ]);
+  });
+});

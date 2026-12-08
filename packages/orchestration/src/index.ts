@@ -6,5 +6,6 @@ export * from './providers.js';
 export * from './run-task.js';
 export * from './merge-task.js';
 export * from './scheduling.js';
+export * from './context.js';
 export * from './worker.js';
 export * from './service.js';

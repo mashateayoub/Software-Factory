@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api, type ApiError } from '@/api';
 import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
-import type { FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
+import type { ContextPreview, FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
 import { DiffView } from './DiffView';
 import { RiskBadge, StatusBadge } from './status';
 
@@ -155,6 +155,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
               </Row>
             )}
           </dl>
+          <AgentContext taskId={t.id} />
           {agent.length > 0 && (
             <div className="grid gap-2">
               <h3 className="text-sm font-medium">Live agent activity</h3>
@@ -330,5 +331,36 @@ function Verification({
       </Badge>
       <span>{v.evidence}</span>
     </p>
+  );
+}
+
+/** What an implementer of this task is given from the knowledge base and history, and why. */
+function AgentContext({ taskId }: { taskId: string }) {
+  const preview = useQuery({
+    queryKey: ['context', taskId],
+    queryFn: () => api.get<ContextPreview>(`/tasks/${taskId}/context`),
+  });
+  const manifest = preview.data?.manifest ?? [];
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Context for agents</h3>
+      {!manifest.length ? (
+        <p className="text-sm text-muted-foreground">
+          No project knowledge or related work applies to this task.
+        </p>
+      ) : (
+        <ul className="grid gap-1.5" aria-label="Context for agents">
+          {manifest.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-baseline gap-2 text-sm">
+              <Badge variant="outline" className="font-normal capitalize">
+                {m.source === 'history' ? 'Related task' : m.kind}
+              </Badge>
+              <span>{m.title}</span>
+              <span className="text-xs text-muted-foreground">{m.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

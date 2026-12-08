@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import {
+  ExecutionModeSchema,
   FactoryError,
+  KnowledgeCreateSchema,
+  KnowledgeKindSchema,
+  KnowledgeStatusSchema,
+  KnowledgeUpdateSchema,
   ProjectCreateSchema,
   ProjectUpdateSchema,
   TaskCreateSchema,
@@ -17,6 +22,7 @@ import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import type { Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
+import { assembleContext } from './context.js';
 import type { ApprovalRecord, FactoryStore, ProjectRecord, TaskRecord } from './store.js';
 
 const slugify = (s: string) =>
@@ -411,6 +417,73 @@ export class FactoryService {
   /** Merge synchronously in this process (used by tests and `--wait`). */
   mergeNow(taskId: string, actor: string) {
     return this.orchestrator.mergeTask(taskId, { actor });
+  }
+
+  // ---------- knowledge (M6) ----------
+
+  listKnowledge(projectId: string, filter: { status?: string; kind?: string } = {}) {
+    return this.store.listKnowledge({
+      projectId,
+      ...(filter.status ? { status: KnowledgeStatusSchema.parse(filter.status) } : {}),
+      ...(filter.kind ? { kind: KnowledgeKindSchema.parse(filter.kind) } : {}),
+    });
+  }
+
+  /** Human-written knowledge is active immediately. */
+  async createKnowledge(projectId: string, input: unknown, actor: string) {
+    const k = KnowledgeCreateSchema.parse(input);
+    await this.getProject(projectId);
+    const entry = await this.store.createKnowledge({
+      projectId,
+      ...k,
+      status: 'active',
+      source: 'human',
+      provenance: {},
+      createdBy: actor,
+    });
+    await this.publishAudit(
+      makeEvent('knowledge.created', { projectId, correlationId: randomUUID() }, actor, {
+        knowledgeId: entry.id,
+        kind: entry.kind,
+        title: entry.title,
+      }),
+    );
+    return entry;
+  }
+
+  /** Edit, approve (proposed → active) or archive an entry; every change is audited with its actor. */
+  async updateKnowledge(id: string, input: unknown, actor: string) {
+    const patch = KnowledgeUpdateSchema.parse(input);
+    const before = await this.store.getKnowledge(id);
+    if (!before) throw new FactoryError('NOT_FOUND', `knowledge ${id} not found`);
+    const entry = await this.store.updateKnowledge(id, patch);
+    await this.publishAudit(
+      makeEvent('knowledge.updated', { projectId: entry.projectId, correlationId: randomUUID() }, actor, {
+        knowledgeId: id,
+        title: entry.title,
+        ...(patch.status && patch.status !== before.status
+          ? { status: { from: before.status, to: patch.status } }
+          : {}),
+        fields: Object.keys(patch),
+      }),
+    );
+    return entry;
+  }
+
+  /** What an execution of this task would be given right now (default: implementation). */
+  async contextPreview(taskId: string, mode = 'implement') {
+    const task = await this.getTask(taskId);
+    const project = await this.getProject(task.projectId);
+    const m = ExecutionModeSchema.parse(mode);
+    const role =
+      m === 'review'
+        ? 'independent-reviewer'
+        : m === 'plan'
+          ? 'technical-lead'
+          : m === 'verify'
+            ? 'qa-engineer'
+            : task.role;
+    return assembleContext(this.store, project, task, m, role);
   }
 
   listApprovals(filter: { status?: ApprovalRecord['status']; taskId?: string } = {}) {

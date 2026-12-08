@@ -30,6 +30,7 @@ import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import { scopeConflicts } from './scheduling.js';
+import { assembleContext } from './context.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
 import type { FactoryStore, ProjectRecord, TaskRecord } from './store.js';
@@ -428,6 +429,16 @@ class TaskRun {
       .join('\n');
   }
 
+  private roleFor(mode: ExecutionMode) {
+    return mode === 'review'
+      ? 'independent-reviewer'
+      : mode === 'plan'
+        ? 'technical-lead'
+        : mode === 'verify'
+          ? 'qa-engineer'
+          : this.task.role;
+  }
+
   private baseRequest(
     mode: ExecutionMode,
     provider: ProviderId,
@@ -453,14 +464,7 @@ class TaskRun {
       executionId,
       correlationId: this.correlationId,
       mode,
-      role:
-        mode === 'review'
-          ? 'independent-reviewer'
-          : mode === 'plan'
-            ? 'technical-lead'
-            : mode === 'verify'
-              ? 'qa-engineer'
-              : this.task.role,
+      role: this.roleFor(mode),
       ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
       systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
         '{{ALLOWED}}',
@@ -491,6 +495,15 @@ class TaskRun {
     context: ContextItem[],
   ): Promise<{ executionId: string; result: AgentExecutionResult }> {
     const remainingBudgetUsd = await this.enforceBudget(mode);
+    // Project knowledge and related history come first; task-specific context (diff, findings, plans) follows.
+    const assembled = await assembleContext(
+      this.deps.store,
+      this.project,
+      this.task,
+      mode,
+      this.roleFor(mode),
+    );
+    context = [...assembled.items, ...context];
     const executionId = randomUUID();
     const caps = await this.deps.providers.get(provider).getCapabilities();
     const dir = this.artifactDir(cycle);
@@ -508,6 +521,7 @@ class TaskRun {
       correlationId: this.correlationId,
       startedAt: new Date().toISOString(),
       eventsArtifact,
+      contextManifest: assembled.manifest,
     });
     await this.emit(
       'agent.execution.started',
