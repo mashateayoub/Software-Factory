@@ -16,10 +16,25 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 # ---- build: dependencies, Prisma client, dashboard ----
 FROM base AS build
 WORKDIR /app
+# Manifests first, so the dependency layer is reused until a manifest or the lockfile changes.
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/cli/package.json apps/cli/
+COPY apps/web/package.json apps/web/
+COPY packages/claude-provider/package.json packages/claude-provider/
+COPY packages/codex-provider/package.json packages/codex-provider/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/db/package.json packages/db/
+COPY packages/domain/package.json packages/domain/
+COPY packages/mock-provider/package.json packages/mock-provider/
+COPY packages/orchestration/package.json packages/orchestration/
+COPY packages/policy-engine/package.json packages/policy-engine/
+COPY packages/provider-sdk/package.json packages/provider-sdk/
+COPY packages/quality-gates/package.json packages/quality-gates/
+COPY packages/workspace-manager/package.json packages/workspace-manager/
+RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm ci --no-audit --no-fund \
- && npx prisma generate \
- && npm run -s web:build
+RUN npx prisma generate && npm run -s web:build
 
 # ---- runtime ----
 FROM base AS runtime

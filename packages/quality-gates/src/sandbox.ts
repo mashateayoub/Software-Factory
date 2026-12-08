@@ -45,6 +45,18 @@ export function hostExecutor(workspacePath: string): GateExecutor {
 }
 
 const WORKDIR = '/tmp/work';
+const GATE_HOME = '/tmp/home';
+
+/**
+ * The user gate containers run as: the factory's own uid:gid, so the read-only worktree mount is
+ * readable exactly when the factory can read it (worktrees may be private, mode 0700). Never root:
+ * if the factory itself runs as root, the image's unprivileged `node` user is used instead.
+ */
+export function gateUser(
+  ids: { uid?: number; gid?: number } = { uid: process.getuid?.(), gid: process.getgid?.() },
+): string {
+  return ids.uid !== undefined && ids.gid !== undefined && ids.uid !== 0 ? `${ids.uid}:${ids.gid}` : 'node';
+}
 
 /**
  * A throwaway container per gate run:
@@ -75,7 +87,10 @@ export async function containerExecutor(
       '--network',
       network,
       '--user',
-      'node',
+      gateUser(),
+      // An arbitrary uid has no home directory in the image; give tools (npm, caches) a scratch one.
+      '--env',
+      `HOME=${GATE_HOME}`,
       '--cap-drop',
       'ALL',
       '--security-opt',
@@ -107,7 +122,7 @@ export async function containerExecutor(
   };
   try {
     for (const step of [
-      ['mkdir', '-p', WORKDIR],
+      ['mkdir', '-p', WORKDIR, GATE_HOME],
       ['cp', '-a', '/src/.', `${WORKDIR}/`],
     ]) {
       const r = await d(['exec', name, ...step], 300_000);

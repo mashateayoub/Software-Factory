@@ -15,6 +15,8 @@ const FAKE_KEY = ['AKIA', 'IOSFODNN7REALKEY'].join('');
 const dockerOk =
   (await runProcess(['docker', 'info', '--format', '{{.ServerVersion}}'], { timeoutMs: 15_000 })).exitCode ===
   0;
+if (!dockerOk && process.env.FACTORY_REQUIRE_SANDBOX_TESTS === '1')
+  throw new Error('FACTORY_REQUIRE_SANDBOX_TESTS=1 but Docker is unavailable: the sandbox tests cannot run');
 
 describe.skipIf(!dockerOk)('M7: the workflow with sandboxed gates and the secret scan', () => {
   it('runs the tests in the container sandbox and reaches approval', async () => {

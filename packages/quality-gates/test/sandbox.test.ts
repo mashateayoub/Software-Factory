@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from '@factory/provider-sdk';
 import { DEFAULT_GATE_SANDBOX, addedLines, runGates, type GateCommand } from '../src/index.js';
+import { gateUser } from '../src/sandbox.js';
 
 // Fake AWS keys, assembled at runtime so the literal never appears in source (keeps the repo scan strict).
 const FAKE_KEY = ['AKIA', 'IOSFODNN7REALKEY'].join('');
@@ -12,6 +13,8 @@ const OLD_FAKE_KEY = ['AKIA', 'IOSFODNN7OLDKEYX'].join('');
 const dockerOk =
   (await runProcess(['docker', 'info', '--format', '{{.ServerVersion}}'], { timeoutMs: 15_000 })).exitCode ===
   0;
+if (!dockerOk && process.env.FACTORY_REQUIRE_SANDBOX_TESTS === '1')
+  throw new Error('FACTORY_REQUIRE_SANDBOX_TESTS=1 but Docker is unavailable: the sandbox tests cannot run');
 const node = (code: string, name = 'probe', gate: GateCommand['gate'] = 'D'): GateCommand => ({
   gate,
   name,
@@ -165,5 +168,14 @@ describe('gate E: secret scan of the change', () => {
       docker: '/nonexistent/docker',
     });
     expect(gate(r, 'E')).toMatchObject({ status: 'WARNING', blocking: false });
+  });
+});
+
+describe('gate container user', () => {
+  it("runs as the factory's own uid:gid, and never as root", () => {
+    expect(gateUser({ uid: 1001, gid: 1001 })).toBe('1001:1001');
+    expect(gateUser({ uid: 1000, gid: 50 })).toBe('1000:50');
+    expect(gateUser({ uid: 0, gid: 0 })).toBe('node');
+    expect(gateUser({})).toBe('node'); // platforms without getuid
   });
 });

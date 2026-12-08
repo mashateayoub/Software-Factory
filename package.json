@@ -27,9 +27,6 @@
     "web:build": "npm run build -w @factory/web",
     "test:e2e": "npm run -s web:build && playwright test"
   },
-  "prisma": {
-    "schema": "prisma/schema.prisma"
-  },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@types/node": "^20.19.43",
@@ -39,6 +36,10 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.75.0",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.6"
   }
 }
