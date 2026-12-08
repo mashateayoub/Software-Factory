@@ -32,12 +32,14 @@ cred="${JENKINS_GIT_CREDENTIALS_ID:-github-software-factory}"
 
 # Basic auth via a curl config on its own file descriptor (stdin stays free for request bodies),
 # so the token never appears in the process list.
+# exists URL: a quiet existence check (a 404 is an answer, not an error to print).
+exists() { curl -sf -o /dev/null -K <(printf 'user = "%s:%s"\n' "$JENKINS_USER" "$JENKINS_API_TOKEN") "$1"; }
 jc() { curl -sSf -K <(printf 'user = "%s:%s"\n' "$JENKINS_USER" "$JENKINS_API_TOKEN") "$@"; }
 
 jc -o /dev/null "$url/whoAmI/api/json" || { echo "cannot authenticate to $url as $JENKINS_USER" >&2; exit 1; }
 
 store="$url/credentials/store/system/domain/_"
-if jc -o /dev/null "$store/credential/$cred/api/json"; then
+if exists "$store/credential/$cred/api/json"; then
   echo "credential $cred: exists"
 elif [ -n "${GITHUB_TOKEN:-}" ]; then
   : "${GITHUB_USER:?set GITHUB_USER together with GITHUB_TOKEN}"
@@ -55,7 +57,7 @@ else
 fi
 
 config="$(sed -e "s#__CREDENTIALS_ID__#${cred}#" -e "s#__BRANCH__#${branch}#" jenkins-job.xml)"
-if jc -o /dev/null "$url/job/$job/config.xml"; then
+if exists "$url/job/$job/config.xml"; then
   jc -X POST -H 'Content-Type: application/xml' --data-binary "$config" "$url/job/$job/config.xml"
   echo "job $job: updated"
 else
