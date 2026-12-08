@@ -30,8 +30,9 @@ job="${JENKINS_JOB:-software-factory}"
 branch="${CI_BRANCH:-*/main}"
 cred="${JENKINS_GIT_CREDENTIALS_ID:-github-software-factory}"
 
-# Basic auth via a curl config on stdin, so the token never appears in the process list.
-jc() { printf 'user = "%s:%s"\n' "$JENKINS_USER" "$JENKINS_API_TOKEN" | curl -sf -K - "$@"; }
+# Basic auth via a curl config on its own file descriptor (stdin stays free for request bodies),
+# so the token never appears in the process list.
+jc() { curl -sSf -K <(printf 'user = "%s:%s"\n' "$JENKINS_USER" "$JENKINS_API_TOKEN") "$@"; }
 
 jc -o /dev/null "$url/whoAmI/api/json" || { echo "cannot authenticate to $url as $JENKINS_USER" >&2; exit 1; }
 
