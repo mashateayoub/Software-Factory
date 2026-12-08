@@ -33,6 +33,8 @@ export const FACTORY_EVENT_TYPES = [
   'merge.conflict',
   'pull_request.opened',
   'pull_request.closed',
+  'target.refreshed',
+  'target.stale',
   'task.unblocked',
   'job.enqueued',
   'job.failed',

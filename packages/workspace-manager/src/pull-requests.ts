@@ -61,6 +61,35 @@ export async function pushBranch(opts: {
     );
 }
 
+/** Fetch `branch` from `remote` (read-only for local refs) and return the remote head. */
+export async function fetchBranch(opts: {
+  repoPath: string;
+  remote: string;
+  branch: string;
+  timeoutMs?: number;
+}): Promise<string> {
+  const env = minimalEnv(['GIT_CONFIG_NOSYSTEM', ...HOST_ENV], NON_INTERACTIVE);
+  const r = await runProcess(
+    ['git', 'fetch', '--no-tags', '--quiet', opts.remote, `refs/heads/${opts.branch}`],
+    {
+      cwd: opts.repoPath,
+      env,
+      timeoutMs: opts.timeoutMs ?? 120_000,
+    },
+  );
+  if (r.exitCode !== 0)
+    throw new FactoryError(
+      'WORKSPACE_ERROR',
+      `git fetch from ${opts.remote} failed: ${redactSecrets((r.stderr || r.stdout).trim()).slice(-500)}`,
+    );
+  const head = await runProcess(['git', 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'], {
+    cwd: opts.repoPath,
+    env,
+    timeoutMs: 30_000,
+  });
+  return head.stdout.trim();
+}
+
 const PR_FIELDS = 'number,url,state,mergeCommit,headRefOid';
 
 function toPullRequest(v: unknown): PullRequest {

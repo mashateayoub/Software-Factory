@@ -3,7 +3,13 @@ import { FactoryError, actionableFindings, type TaskState } from '@factory/contr
 import { transition } from '@factory/domain';
 import { gatesPassed, renderGateEvidence, runGates } from '@factory/quality-gates';
 import { redactSecrets } from '@factory/provider-sdk';
-import { git, pushBranch, type Integration, type PullRequestHost } from '@factory/workspace-manager';
+import {
+  fetchBranch,
+  git,
+  pushBranch,
+  type Integration,
+  type PullRequestHost,
+} from '@factory/workspace-manager';
 import { makeEvent } from './events.js';
 import { enqueueTaskRun } from './scheduling.js';
 import type { OrchestratorDeps } from './run-task.js';
@@ -81,6 +87,12 @@ export class TaskMerge {
   }
 
   async execute(): Promise<TaskRecord> {
+    // Post-merge effects are idempotent: a merge job retried after a crash (or a failed effect)
+    // finds the task COMPLETED and finishes them.
+    if (this.task.state === 'COMPLETED') {
+      await this.afterCompletion();
+      return this.task;
+    }
     if (this.task.state === 'MERGED') return this.complete();
     if (this.task.state !== 'APPROVED' && this.task.state !== 'MERGING')
       throw new FactoryError(
@@ -368,9 +380,56 @@ export class TaskMerge {
       });
     }
     await this.to('COMPLETED', 'merged; workspace cleaned', {}, { worktreePath: null });
-    await this.proposeLessons();
-    await this.releaseDependents();
+    await this.afterCompletion();
     return this.task;
+  }
+
+  /** Effects of a completed merge; each step is idempotent so it can be replayed. */
+  private async afterCompletion() {
+    await this.proposeLessons();
+    if (this.project.integration.mode === 'pull-request') await this.refreshTarget();
+    await this.releaseDependents();
+  }
+
+  /**
+   * Pull-request mode: the merge happened on the host, so bring the local target branch up to date
+   * before dependents start from it. Fast-forward only, never over a dirty checkout or a diverged
+   * branch; otherwise fail (the job retries) and keep dependents blocked.
+   */
+  private async refreshTarget() {
+    const repo = this.project.repositoryPath;
+    const target = this.project.defaultBranch;
+    const remoteSha = await fetchBranch({
+      repoPath: repo,
+      remote: this.project.integration.remote,
+      branch: target,
+    });
+    const localSha = await this.deps.workspaces.resolveRef(repo, `refs/heads/${target}`);
+    if (localSha === remoteSha) return;
+    if (!(await this.deps.workspaces.isAncestor(repo, localSha, remoteSha))) {
+      await this.emit('target.stale', {
+        target,
+        localSha,
+        remoteSha,
+        reason: 'local branch diverged from the remote',
+      });
+      throw new FactoryError(
+        'WORKSPACE_ERROR',
+        `local ${target} has diverged from ${this.project.integration.remote}/${target}; reconcile it, then merge again to release dependents`,
+      );
+    }
+    try {
+      const published = await this.deps.workspaces.publish({
+        repoPath: repo,
+        targetBranch: target,
+        newSha: remoteSha,
+        expectedSha: localSha,
+      });
+      await this.emit('target.refreshed', { target, from: localSha, to: remoteSha, via: published.via });
+    } catch (e) {
+      await this.emit('target.stale', { target, localSha, remoteSha, reason: (e as Error).message });
+      throw e;
+    }
   }
 
   /**

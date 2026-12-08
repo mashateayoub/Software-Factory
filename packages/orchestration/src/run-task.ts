@@ -407,8 +407,10 @@ class TaskRun {
           reviewerProvider: out.reviewer as ProviderId,
         },
       );
-      // File ownership: checked after taking ASSIGNED so two racing tasks always see each other;
-      // both may back off (the worker retries with jitter), but two overlapping tasks never both run.
+    }
+    // File ownership: checked whenever the task holds ASSIGNED (fresh or resumed after a crash),
+    // before any workspace or execution, so a resumed run can never bypass it.
+    if (this.task.state === 'ASSIGNED') {
       const conflicts = await scopeConflicts(this.deps.store, this.task);
       if (conflicts.length) {
         const owners = conflicts.map((c) => `${c.task.key} (${c.task.state})`).join(', ');
@@ -982,10 +984,29 @@ class TaskRun {
     );
     const implementer = this.task.implementerProvider!;
     const reviewer = this.task.reviewerProvider!;
+    // Never the implementer's provider: a third provider, else the reviewer's if it differs; if no
+    // independent provider exists, verification does not run and every finding is kept.
     const verifier =
       this.deps.config.providerPreference.find(
         (p) => healthy.has(p) && p !== implementer && p !== reviewer,
-      ) ?? reviewer;
+      ) ?? (reviewer !== implementer ? reviewer : null);
+    if (!verifier) {
+      const kept: FindingVerification[] = findings.map((f) => ({
+        findingId: f.id,
+        verdict: 'inconclusive',
+        evidence: 'not verified: no provider independent of the implementer is available',
+        provider: 'none',
+        executionId: null,
+      }));
+      await this.emit('review.verified', {
+        verifier: null,
+        confirmed: 0,
+        refuted: 0,
+        inconclusive: kept.length,
+        cycle,
+      });
+      return kept;
+    }
     const context: ContextItem[] = [
       {
         kind: 'review-findings',

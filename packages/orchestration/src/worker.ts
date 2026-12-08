@@ -78,18 +78,26 @@ export class JobWorker {
       }
     } catch (e) {
       // E.g. the database is briefly unavailable: report and keep polling; never crash the process.
-      this.opts.onError?.(e as Error);
-      if (!this.opts.onError) console.error(`job worker: polling failed: ${(e as Error).message}`);
+      this.report('polling', e as Error);
     } finally {
       this.schedule(this.opts.pollMs ?? 1_000);
     }
+  }
+
+  /** Infrastructure failures (e.g. the database briefly down) are reported, never left unhandled. */
+  private report(what: string, e: Error) {
+    if (this.opts.onError) this.opts.onError(e);
+    else console.error(`job worker: ${what} failed: ${e.message}`);
   }
 
   /** Process one claimed job (exposed for tests). */
   async process(job: JobRecord): Promise<void> {
     const leaseMs = this.opts.leaseMs ?? 60_000;
     const hb = setInterval(
-      () => void this.store.heartbeatJob(job.id, this.owner, leaseMs),
+      () =>
+        void this.store
+          .heartbeatJob(job.id, this.owner, leaseMs)
+          .catch((e: Error) => this.report('heartbeat', e)),
       this.opts.heartbeatMs ?? 15_000,
     );
     try {
