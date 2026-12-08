@@ -10,7 +10,7 @@
 8. **Approval expiry** is checked when someone decides, not by a background sweeper.
 9. **CLI and API run TypeScript through tsx** (no build artefact); a bundled CLI is needed to install it outside the repo.
 10. **CI runs on the local Jenkins, not GitHub Actions.** `Jenkinsfile` runs `ci/run-ci.sh` (containers only: CI image, throwaway PostgreSQL, lint, typecheck, format, tests, audit, gitleaks). Registering the job needs a Jenkins API token and a read-only GitHub token, read by `ci/jenkins-setup.sh` from a private env file. GitHub Actions is manual-only because Actions is limited on the account.
-11. **Prisma 6 dev-tool advisories** (RISKS R4).
+11. ~~Prisma 6 dev-tool advisories (RISKS R4).~~ Fixed: `deepmerge-ts` and `effect` pinned to patched versions; Vitest upgraded to 4 (tinypool/mocker advisories). `npm audit`: 0 vulnerabilities. Prisma 7 remains a later upgrade.
 12. **Planning is advisory.** Plans are passed to the implementer, but open questions in a plan do not pause the task for a human, and there is no human plan approval step at autonomy level 1 yet.
 13. **Dashboard limits.** The project selector lists every project in the database, including leftovers from test runs made before tests moved to their own schema. The network map uses a simple layered layout (no edge-crossing minimisation), which is fine for tens of tasks.
 14. **Isolation limits.** Provider CLIs run on the host (Codex in its own sandbox, Claude Code with its sandbox for shells). Gate containers need Docker; projects created before M7 run gates on the host until switched in Settings.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Factory, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
 import { Toaster } from 'sonner';
@@ -25,10 +25,14 @@ import { useEventStream, type StreamStatus } from './stream';
 import { Activity } from './features/Activity';
 import { Approvals } from './features/Approvals';
 import { Board } from './features/Board';
-import { DependencyGraph } from './features/DependencyGraph';
-import { Knowledge } from './features/Knowledge';
 import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
-import { TaskSheet } from './features/TaskSheet';
+
+// Views that are not on screen at first load are fetched when first shown.
+const DependencyGraph = lazy(() =>
+  import('./features/DependencyGraph').then((m) => ({ default: m.DependencyGraph })),
+);
+const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
+const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ default: m.TaskSheet })));
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
@@ -185,9 +189,13 @@ export function App() {
           ) : view === 'board' ? (
             <Board tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
           ) : view === 'graph' ? (
-            <DependencyGraph tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+            <Suspense fallback={null}>
+              <DependencyGraph tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+            </Suspense>
           ) : (
-            <Knowledge projectId={project.id} />
+            <Suspense fallback={null}>
+              <Knowledge projectId={project.id} />
+            </Suspense>
           )}
         </main>
         <aside className="min-h-0 border-l bg-muted/20">
@@ -201,7 +209,9 @@ export function App() {
         </aside>
       </div>
 
-      <TaskSheet taskId={taskId} tasks={byId} events={events} onClose={() => openTask(null)} />
+      <Suspense fallback={null}>
+        <TaskSheet taskId={taskId} tasks={byId} events={events} onClose={() => openTask(null)} />
+      </Suspense>
       {pid && (
         <NewTaskDialog
           open={dialog === 'new'}
