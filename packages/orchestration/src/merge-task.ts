@@ -485,7 +485,13 @@ export class TaskMerge {
       const reason = `dependencies completed: ${deps.map((d) => d!.key).join(', ')}`;
       transition('BLOCKED', 'READY', reason);
       const moved = makeEvent('task.transitioned', ids, this.actor, { from: 'BLOCKED', to: 'READY', reason });
-      await this.deps.store.transitionTask(t.id, 'BLOCKED', 'READY', moved);
+      try {
+        await this.deps.store.transitionTask(t.id, 'BLOCKED', 'READY', moved);
+      } catch (e) {
+        // Released concurrently (e.g. by its own creation re-check): nothing left to do for it.
+        if (e instanceof FactoryError && e.code === 'INVALID_TRANSITION') continue;
+        throw e;
+      }
       this.deps.bus.publish(moved);
       const e = makeEvent('task.unblocked', ids, this.actor, { key: t.key, releasedBy: this.task.key });
       await this.deps.store.appendAudit(e);

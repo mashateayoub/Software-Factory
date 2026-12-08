@@ -70,3 +70,38 @@ describe('Codex review 6 of PR #1: regressions', () => {
     expect((await first).state).toBe('COMPLETED');
   });
 });
+
+describe('Codex review 7 of PR #1: regressions', () => {
+  it('P2: a prerequisite completing while a dependent is being created never leaves it BLOCKED', async () => {
+    class Racy extends InMemoryFactoryStore {
+      onBlocked: (() => void) | null = null;
+      override async transitionTask(...a: Parameters<InMemoryFactoryStore['transitionTask']>) {
+        const r = await super.transitionTask(...a);
+        if (a[2] === 'BLOCKED' && this.onBlocked) {
+          const hook = this.onBlocked;
+          this.onBlocked = null;
+          hook(); // the prerequisite completed (and its release sweep already ran) just now
+        }
+        return r;
+      }
+    }
+    const store = new Racy();
+    const h = await createHarness({
+      store,
+      implement: () => writes,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const first = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    store.onBlocked = () => Object.assign(store.tasks.get(first.id)!, { state: 'COMPLETED' });
+    const dependent = await h.service.createTask(
+      multiplyTask(h.projectId, {
+        title: 'Depends on first',
+        allowedPaths: ['docs/**'],
+        dependsOn: [first.id],
+      }),
+      'test',
+    );
+    expect(dependent.state).toBe('READY');
+    expect((await h.service.getTask(dependent.id)).state).toBe('READY');
+  });
+});

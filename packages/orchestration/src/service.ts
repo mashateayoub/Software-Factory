@@ -237,12 +237,21 @@ export class FactoryService {
     });
     await move('PLANNED', 'single-task plan with explicit dependencies', { dependsOn: t.dependsOn });
     const unmet = deps.filter((d) => d && d.state !== 'COMPLETED').map((d) => d!.key);
-    if (unmet.length) await move('BLOCKED', `waiting for dependencies: ${unmet.join(', ')}`, { unmet });
-    else {
-      await move('READY', 'all dependencies satisfied');
-      if (project.scheduling.autoRun)
-        await enqueueTaskRun(this.store, this.bus, task, 'scheduler', 'auto-run');
-    }
+    if (unmet.length) {
+      await move('BLOCKED', `waiting for dependencies: ${unmet.join(', ')}`, { unmet });
+      // A prerequisite may have completed (and run its release sweep) after we read it above.
+      // Re-check now that BLOCKED is persisted: either we see it completed here, or its sweep sees us.
+      if (!(await this.orchestrator.unmetDependencies(task)).length) {
+        try {
+          await move('READY', 'dependencies completed while the task was being created');
+        } catch (e) {
+          if (!(e instanceof FactoryError && e.code === 'INVALID_TRANSITION')) throw e;
+          task = await this.getTask(task.id); // the prerequisite's sweep released it first
+        }
+      }
+    } else await move('READY', 'all dependencies satisfied');
+    if (task.state === 'READY' && project.scheduling.autoRun)
+      await enqueueTaskRun(this.store, this.bus, task, 'scheduler', 'auto-run');
     return task;
   }
 
