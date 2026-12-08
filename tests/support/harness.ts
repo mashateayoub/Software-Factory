@@ -106,6 +106,7 @@ export async function createHarness(opts: {
   /** Script for planning executions on either provider (default: a plan touching src/math.js). */
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
   sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
+  gates?: Array<{ gate: 'C' | 'D' | 'E'; name: string; argv: string[]; timeoutMs: number }>;
   /** Script for verification executions (default: confirm every finding). */
   verify?: (
     ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
@@ -159,7 +160,7 @@ export async function createHarness(opts: {
       name: 'Tiny Repo',
       repositoryPath: repo,
       defaultBranch: 'main',
-      gates: [{ gate: 'D', name: 'node-test', argv: ['node', '--test'], timeoutMs: 60_000 }],
+      gates: opts.gates ?? [{ gate: 'D', name: 'node-test', argv: ['node', '--test'], timeoutMs: 60_000 }],
       ...(opts.integration ? { integration: opts.integration } : {}),
       // Gates run on the host unless a test asks for the container sandbox (Docker may be absent in CI).
       sandbox: opts.sandbox ?? { mode: 'host' },

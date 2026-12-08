@@ -11,6 +11,7 @@ import {
   type GateResult,
   type TaskState,
 } from '@factory/contracts';
+import { nextKeyAfter } from '@factory/orchestration';
 import type {
   ApprovalRecord,
   ExecutionRecord,
@@ -303,8 +304,8 @@ export class PrismaFactoryStore implements FactoryStore {
     return rows.map(toTask);
   }
   async nextTaskKey(projectId: string) {
-    const n = (await this.prisma.task.count({ where: { projectId } })) + 1;
-    return `TASK-${String(n).padStart(3, '0')}`;
+    const keys = await this.prisma.task.findMany({ where: { projectId }, select: { key: true } });
+    return nextKeyAfter(keys.map((k) => k.key));
   }
   async transitionTask(
     id: string,

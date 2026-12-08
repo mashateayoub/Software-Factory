@@ -24,7 +24,7 @@ import {
 } from '@factory/contracts';
 import { ACTIVE_STATES, transition } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
-import { redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
+import { redactDeep, redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/quality-gates';
 import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
@@ -98,6 +98,8 @@ export class Orchestrator {
   private readonly running = new Map<string, RunningExecution>();
   private readonly cancelRequested = new Set<string>();
   private readonly merging = new Set<string>();
+  /** Tasks with a run in progress in this process (a second concurrent run is refused). */
+  private readonly activeRuns = new Set<string>();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -191,6 +193,31 @@ export class Orchestrator {
         'POLICY_VIOLATION',
         `autonomy level ${this.deps.config.autonomyLevel} does not allow implementation`,
       );
+    if (this.activeRuns.has(taskId))
+      throw new FactoryError('WORKSPACE_LOCKED', `task ${task.key} is already running`);
+    // Dependencies are checked again at run time: a READY task must never overtake its prerequisites.
+    if (task.state === 'READY') {
+      const unmet = await this.unmetDependencies(task);
+      if (unmet.length) {
+        transition(task.state, 'BLOCKED', 'waiting for dependencies');
+        return this.deps.store.transitionTask(
+          task.id,
+          task.state,
+          'BLOCKED',
+          makeEvent(
+            'task.transitioned',
+            { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() },
+            'orchestrator',
+            {
+              from: task.state,
+              to: 'BLOCKED',
+              reason: `waiting for dependencies: ${unmet.join(', ')}`,
+            },
+          ),
+        );
+      }
+    }
+    this.activeRuns.add(taskId);
     const run = new TaskRun(
       this.deps,
       project,
@@ -202,9 +229,16 @@ export class Orchestrator {
     try {
       return await run.execute();
     } finally {
+      this.activeRuns.delete(taskId);
       this.running.delete(taskId);
       this.cancelRequested.delete(taskId);
     }
+  }
+
+  /** Keys of prerequisites that are not COMPLETED. */
+  async unmetDependencies(task: TaskRecord): Promise<string[]> {
+    const deps = await Promise.all(task.dependsOn.map((id) => this.deps.store.getTask(id)));
+    return deps.filter((d) => !d || d.state !== 'COMPLETED').map((d, i) => d?.key ?? task.dependsOn[i]!);
   }
 }
 
@@ -312,11 +346,13 @@ class TaskRun {
           );
           continue;
         }
+        // Request the approval first (checkpointed), then move the state: a crash in between resumes
+        // from REVIEWING and finds the approval step already done, so no task is left without one.
+        await this.requestApproval(cycle, impl.headSha, review.reviewId);
         await this.to('APPROVAL_PENDING', 'gates passed and independent review approved', {
           headSha: impl.headSha,
           reviewId: review.reviewId,
         });
-        await this.requestApproval(cycle, impl.headSha, review.reviewId);
         await this.emit('workflow.completed', { outcome: 'approval_pending', cycles: cycle });
         return this.task;
       }
@@ -562,6 +598,9 @@ class TaskRun {
     }
     if (this.cancelRequested.has(this.task.id) && result.status !== 'succeeded')
       result = { ...result, status: 'cancelled' };
+    // Agent output (summaries, structured output, commands, errors) may echo credentials: redact every
+    // string before the result is stored, returned by the API or used downstream.
+    result = redactDeep(result);
     await this.deps.store.finishExecution(executionId, result);
     this.deps.providers.recordOutcome(
       provider,
@@ -807,6 +846,19 @@ class TaskRun {
         sandbox: this.project.sandbox,
         patch,
       });
+      // Gates must not change the code under test (e.g. a formatter in write mode, regenerated
+      // fixtures): otherwise the reviewed/approved commit would differ from what was tested.
+      const mutated = await this.deps.workspaces.dirtyPaths(this.ws!);
+      if (mutated.length) {
+        await this.deps.workspaces.resetToHead(this.ws!);
+        results.push({
+          gate: 'C',
+          status: 'FAILED',
+          summary: `gate commands modified the code under test (${mutated.slice(0, 10).join(', ')}); the changes were discarded. Use check modes (e.g. prettier --check), not write modes.`,
+          blocking: true,
+          evidence: [],
+        });
+      }
       await this.deps.store.saveGateResults(this.task.id, this.task.runNumber, cycle, results);
       const passed = gatesPassed(results);
       const droppedCommit = results.some((r) => r.gate === 'E' && r.blocking)

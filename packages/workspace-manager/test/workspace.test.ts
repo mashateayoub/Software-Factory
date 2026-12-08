@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceManager, git } from '../src/index.js';
 
@@ -53,7 +53,7 @@ describe('WorkspaceManager', () => {
     expect(d.patch).toContain('+changed');
   });
 
-  it('enforces a single writer per worktree but is re-entrant for the same owner', async () => {
+  it('one writer per worktree: a live holder blocks even the same run; a crashed holder is recovered', async () => {
     const opts = {
       projectSlug: 'p1',
       repoPath: repo,
@@ -64,9 +64,19 @@ describe('WorkspaceManager', () => {
     };
     const ws = await wm.acquire(opts);
     await expect(wm.acquire({ ...opts, owner: 'w2' })).rejects.toThrow(/locked by w1/);
-    const again = await wm.acquire(opts); // crash recovery path
+    // Same run from a live process (e.g. a second concurrent request): still locked.
+    await expect(wm.acquire(opts)).rejects.toThrow(/locked by w1/);
+
+    // Crash recovery: the holder process is gone, so the same run may take over.
+    writeFileSync(ws.lockPath, JSON.stringify({ owner: 'w1', pid: 2 ** 22 + 12345, host: hostname() }));
+    const again = await wm.acquire(opts);
     expect(again.path).toBe(ws.path);
     expect(again.baselineSha).toBe(ws.baselineSha);
+
+    // release() never removes a lock held by another process.
+    writeFileSync(ws.lockPath, JSON.stringify({ owner: 'w1', pid: process.ppid, host: hostname() }));
+    await wm.release(ws);
+    expect(existsSync(ws.lockPath)).toBe(true);
   });
 
   it('commits as the factory and detects a moved baseline', async () => {
@@ -115,14 +125,16 @@ describe('WorkspaceManager', () => {
 
   it('refuses to reuse a directory that is not a worktree of this repository', async () => {
     const other = await makeRepo();
-    await wm.acquire({
-      projectSlug: 'p1',
-      repoPath: other,
-      baseRef: 'main',
-      taskKey: 'TASK-009',
-      kind: 'feature',
-      owner: 'w1',
-    });
+    await wm
+      .acquire({
+        projectSlug: 'p1',
+        repoPath: other,
+        baseRef: 'main',
+        taskKey: 'TASK-009',
+        kind: 'feature',
+        owner: 'w1',
+      })
+      .then((w) => wm.release(w));
     await expect(
       wm.acquire({
         projectSlug: 'p1',

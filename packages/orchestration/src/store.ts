@@ -290,3 +290,9 @@ export interface FactoryStore {
   releaseJob(id: string, owner: string, delayMs: number, note: string): Promise<JobRecord>;
   getJob(id: string): Promise<JobRecord | null>;
 }
+
+/** The next TASK-n key: one above the highest existing number (explicit keys included), never a reused one. */
+export function nextKeyAfter(keys: readonly string[]): string {
+  const max = Math.max(0, ...keys.map((k) => Number(/^TASK-(\d+)$/.exec(k)?.[1] ?? 0)));
+  return `TASK-${String(max + 1).padStart(3, '0')}`;
+}

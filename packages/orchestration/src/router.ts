@@ -51,8 +51,27 @@ export function routeTask(input: RoutingInput): RoutingDecision | { blocked: tru
     reviewer = order.find((p) => p !== implementer);
     if (reviewer) reasons.push(`reviewer: first healthy provider different from implementer (${reviewer})`);
   }
+  const highRisk = input.risk === 'high' || input.risk === 'critical';
+  // An explicit choice never weakens independence for high-risk work: replace a same-provider
+  // reviewer with an independent one, or block when there is none.
+  if (reviewer && reviewer === implementer && highRisk) {
+    const independent = order.find((p) => p !== implementer);
+    if (independent) {
+      reasons.push(
+        `risk ${input.risk} requires an independent reviewer: ${independent} instead of the requested ${reviewer}`,
+      );
+      reviewer = independent;
+    } else
+      return {
+        blocked: true,
+        reasons: [
+          ...reasons,
+          `risk ${input.risk} requires an independent provider for review; none available`,
+        ],
+      };
+  }
   if (!reviewer) {
-    if (input.risk === 'high' || input.risk === 'critical')
+    if (highRisk)
       return {
         blocked: true,
         reasons: [

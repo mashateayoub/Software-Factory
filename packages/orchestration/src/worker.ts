@@ -14,6 +14,8 @@ export interface JobWorkerOptions {
   concurrency?: number;
   /** Backoff base for retries of infrastructure failures (ms). */
   retryBaseMs?: number;
+  /** Called when polling fails (default: logged to stderr). */
+  onError?: (e: Error) => void;
   /** Base delay before re-trying a task deferred by file ownership (ms, plus up to the same again as jitter). */
   deferMs?: number;
 }
@@ -74,6 +76,10 @@ export class JobWorker {
         });
         this.inflight.add(p);
       }
+    } catch (e) {
+      // E.g. the database is briefly unavailable: report and keep polling; never crash the process.
+      this.opts.onError?.(e as Error);
+      if (!this.opts.onError) console.error(`job worker: polling failed: ${(e as Error).message}`);
     } finally {
       this.schedule(this.opts.pollMs ?? 1_000);
     }

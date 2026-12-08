@@ -14,6 +14,7 @@ import type {
   StepRecord,
   TaskRecord,
 } from './store.js';
+import { nextKeyAfter } from './store.js';
 
 const iso = () => new Date().toISOString();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -94,8 +95,7 @@ export class InMemoryFactoryStore implements FactoryStore {
     );
   }
   async nextTaskKey(projectId: string) {
-    const n = [...this.tasks.values()].filter((t) => t.projectId === projectId).length + 1;
-    return `TASK-${String(n).padStart(3, '0')}`;
+    return nextKeyAfter([...this.tasks.values()].filter((t) => t.projectId === projectId).map((t) => t.key));
   }
   async transitionTask(
     id: string,

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import { ReviewResultSchema } from '@factory/contracts';
-import { ClaudeCodeProvider } from '../src/index.js';
+import { ClaudeCodeProvider, detectShellSandbox } from '../src/index.js';
 import { fixture, makeRequest } from '../../../tests/support/request.js';
 
 const bin = fixture('bin/fake-claude.mjs');
@@ -154,5 +154,17 @@ describe('ClaudeCodeProvider (fake binary)', () => {
     const review = await argvOf(true, 'review');
     expect(review).not.toContain('--settings');
     expect(after(review, '--disallowedTools')).toMatch(/Edit/);
+  });
+
+  it('detects a usable sandbox by creating one, not by finding the binary', async () => {
+    // A bwrap that exists but cannot create namespaces (as inside most containers) must not count.
+    const dir = mkdtempSync(join(tmpdir(), 'fake-bwrap-'));
+    const fake = join(dir, 'bwrap');
+    writeFileSync(
+      fake,
+      '#!/bin/sh\n[ "$1" = "--version" ] && { echo "bubblewrap 0.9.0"; exit 0; }\necho "No permissions to create new namespace" >&2; exit 1\n',
+    );
+    chmodSync(fake, 0o755);
+    expect(await detectShellSandbox(fake)).toBe(false);
   });
 });

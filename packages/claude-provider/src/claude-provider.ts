@@ -345,9 +345,16 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 }
 
-/** Claude Code's sandbox uses bubblewrap on Linux and the built-in Seatbelt on macOS. */
-async function detectShellSandbox(): Promise<boolean> {
+/**
+ * Claude Code's sandbox uses bubblewrap on Linux and the built-in Seatbelt on macOS. On Linux, an
+ * installed bwrap is not enough: inside most containers it cannot create namespaces. So actually
+ * create a throwaway sandbox; if that fails, implementers get no shell.
+ */
+export async function detectShellSandbox(bwrap = 'bwrap'): Promise<boolean> {
   if (process.platform === 'darwin') return true;
   if (process.platform !== 'linux') return false;
-  return (await runProcess(['bwrap', '--version'], { timeoutMs: 5_000 })).exitCode === 0;
+  const probe = await runProcess([bwrap, '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-all', 'true'], {
+    timeoutMs: 10_000,
+  });
+  return probe.exitCode === 0;
 }

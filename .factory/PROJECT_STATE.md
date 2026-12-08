@@ -38,7 +38,7 @@ Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled
 
 ## Test evidence (2026-12-07)
 
-- `npm test`: **161 passed**, 2 skipped (live). `npm run test:e2e`: **4 passed** (Playwright; local Chrome, Chromium in CI). `ci/run-ci.sh` runs both in containers and passes. Includes the PostgreSQL suite (requires `docker compose up -d db`).
+- `npm test`: **173 passed**, 2 skipped (live). `npm run test:e2e`: **4 passed** (Playwright; local Chrome, Chromium in CI). `ci/run-ci.sh` runs both in containers and passes. Includes the PostgreSQL suite (requires `docker compose up -d db`).
 - gitleaks v8.28.0 working-tree scan: no leaks.
 - Merge end-to-end (API + Postgres + worker + CLI, mock provider, scratch repo): `task run --wait` → APPROVAL_PENDING; `approvals approve --merge` → merge_task job → `fast-forward:checkout-fast-forward` → COMPLETED; the scratch repo's `main` held the factory commit with a clean checkout; `task merge` on the COMPLETED task was refused with exit 6.
 - Pull-request end-to-end (API + worker + CLI, mock provider, fake `gh`, bare remote): `project create --integration pull-request`; `approvals approve --merge` pushed the approved commit to the remote and opened draft PR #1 with an evidence body; local `main` unchanged; after the PR was marked merged on the fake host, the background sync moved the task to COMPLETED. `factory doctor` reports the real `gh` as authenticated (optional check).

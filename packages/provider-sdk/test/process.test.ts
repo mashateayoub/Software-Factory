@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { runProcess, minimalEnv } from '../src/index.js';
+import { CancellationRegistry, runProcess, minimalEnv } from '../src/index.js';
 
 const bin = fileURLToPath(new URL('../../../tests/fixtures/bin/lines-then-sleep.mjs', import.meta.url));
 
@@ -40,5 +40,17 @@ describe('runProcess', () => {
     const r = await runProcess(['/nonexistent/definitely-not-here']);
     expect(r.spawnFailed).toBe(true);
     expect(r.exitCode).toBeNull();
+  });
+});
+
+describe('CancellationRegistry', () => {
+  it('honours a cancel that arrives before the execution registers', () => {
+    const r = new CancellationRegistry();
+    expect(r.cancel('e1')).toBe(false); // not running yet…
+    const c = r.register('e1'); // …but it starts already aborted
+    expect(c.signal.aborted).toBe(true);
+    expect((c.signal.reason as { code?: string }).code).toBe('EXECUTION_CANCELLED');
+    r.release('e1');
+    expect(r.register('e1').signal.aborted).toBe(false); // released: no stale cancellation
   });
 });

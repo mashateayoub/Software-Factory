@@ -152,6 +152,15 @@ describe('CodexProvider (fake binary)', () => {
     expect(r.status).toBe('timed_out');
   });
 
+  it('honours a cancel sent before the execution started (no race with CLI probing)', async () => {
+    const p = provider({ FAKE_SLEEP_MS: '10000' });
+    const req = makeRequest({ workspacePath: tmpdir() });
+    await p.cancel(req.executionId);
+    const started = Date.now();
+    expect((await runToCompletion(p, req)).status).toBe('cancelled');
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it('supports cancellation by execution id', async () => {
     const p = provider({ FAKE_SLEEP_MS: '10000' });
     const req = makeRequest({ workspacePath: tmpdir() });

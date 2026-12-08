@@ -343,6 +343,14 @@ export class FactoryService {
     const task = await this.getTask(taskId);
     if (!RETRYABLE_STATES.includes(task.state))
       throw new FactoryError('INVALID_TRANSITION', `task in ${task.state} cannot be retried`);
+    // Never make a task runnable ahead of its prerequisites.
+    const unmet = await this.orchestrator.unmetDependencies(task);
+    if (unmet.length)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${task.key} is waiting for dependencies: ${unmet.join(', ')}`,
+        { unmet },
+      );
     transition(task.state, 'READY', reason);
     // After a merge conflict the next run starts over from the current target on a fresh branch.
     const archived =
@@ -356,6 +364,9 @@ export class FactoryService {
     const updated = await this.store.transitionTask(taskId, task.state, 'READY', e, {
       runNumber: task.runNumber + 1,
       reviewCycles: 0,
+      // A new run publishes its own pull request; never sync a previous run's (e.g. closed) PR.
+      pullRequestUrl: null,
+      pullRequestNumber: null,
       ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
     });
     this.bus.publish(e);

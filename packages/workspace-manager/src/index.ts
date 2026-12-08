@@ -1,4 +1,5 @@
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FactoryError, type TaskKind } from '@factory/contracts';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
@@ -145,23 +146,37 @@ export class WorkspaceManager {
     }
   }
 
+  /**
+   * One writer per worktree. The lock records the owning run, process and host. It is taken over only
+   * for crash recovery: same run, same host, and the holding process is no longer alive. A live holder
+   * (even of the same run, e.g. a second concurrent request) keeps the lock.
+   */
   private async lock(lockPath: string, owner: string): Promise<void> {
+    const me = JSON.stringify({ owner, pid: process.pid, host: hostname(), at: new Date().toISOString() });
     try {
       const fh = await open(lockPath, 'wx');
-      await fh.writeFile(JSON.stringify({ owner, pid: process.pid, at: new Date().toISOString() }));
+      await fh.writeFile(me);
       await fh.close();
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      const holder = JSON.parse(await readFile(lockPath, 'utf8').catch(() => '{}')) as { owner?: string };
-      if (holder.owner === owner) return; // re-entrant for the same lease owner (crash recovery)
-      throw new FactoryError('WORKSPACE_LOCKED', `workspace locked by ${holder.owner ?? 'unknown'}`, {
-        lockPath,
-      });
+      const holder = JSON.parse(await readFile(lockPath, 'utf8').catch(() => '{}')) as LockHolder;
+      const recoverable = holder.owner === owner && holder.host === hostname() && !processAlive(holder.pid);
+      if (!recoverable)
+        throw new FactoryError(
+          'WORKSPACE_LOCKED',
+          `workspace locked by ${holder.owner ?? 'unknown'} (pid ${holder.pid ?? '?'})`,
+          {
+            lockPath,
+          },
+        );
+      await writeFile(lockPath, me); // the previous holder crashed: take over
     }
   }
 
+  /** Release only a lock this process holds; never another execution's. */
   async release(ws: Pick<Workspace, 'lockPath'>): Promise<void> {
-    await rm(ws.lockPath, { force: true });
+    const holder = JSON.parse(await readFile(ws.lockPath, 'utf8').catch(() => '{}')) as LockHolder;
+    if (holder.pid === process.pid && holder.host === hostname()) await rm(ws.lockPath, { force: true });
   }
 
   /** All changes relative to the baseline, including uncommitted and untracked files. */
@@ -202,6 +217,15 @@ export class WorkspaceManager {
    */
   async uncommit(ws: Workspace, sha: string): Promise<void> {
     await git(ws.path, ['reset', '--mixed', '--quiet', sha]);
+  }
+
+  /** Paths changed (tracked or untracked, not ignored) relative to HEAD. */
+  async dirtyPaths(ws: Workspace): Promise<string[]> {
+    const out = (await git(ws.path, ['status', '--porcelain', '--untracked-files=all'])).stdout;
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.slice(3));
   }
 
   /** Discard uncommitted changes (e.g. after a rejected scope violation). Committed history is kept. */
@@ -337,6 +361,23 @@ export class WorkspaceManager {
       opts.expectedSha,
     ]);
     return { via: 'update-ref', checkout: null };
+  }
+}
+
+interface LockHolder {
+  owner?: string;
+  pid?: number;
+  host?: string;
+}
+
+/** Whether a process exists on this host (EPERM means it exists but belongs to someone else). */
+function processAlive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
