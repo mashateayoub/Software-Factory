@@ -10,20 +10,42 @@ import {
   KnowledgeUpdateSchema,
   ProjectCreateSchema,
   ProjectUpdateSchema,
+  SpecificationCreateSchema,
+  SpecificationDecisionSchema,
+  SpecificationStateSchema,
   TaskCreateSchema,
   TaskGraphCreateSchema,
   type ProviderCapabilities,
   type ProviderHealth,
   type TaskState,
 } from '@factory/contracts';
-import { classifyRisk, topologicalOrder, transition } from '@factory/domain';
+import {
+  ROLES,
+  assertSpecificationTransition,
+  classifyRisk,
+  topologicalOrder,
+  transition,
+} from '@factory/domain';
 import { git } from '@factory/workspace-manager';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import type { Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
-import type { ApprovalRecord, FactoryStore, ProjectRecord, TaskRecord } from './store.js';
+import { specificationOutputs, validateSpecificationPlan, type SpecificationWorkflow } from './run-spec.js';
+import type {
+  ApprovalRecord,
+  FactoryStore,
+  ProjectRecord,
+  SpecificationRecord,
+  TaskRecord,
+} from './store.js';
+
+/** Traceability carried from an approved specification into the tasks it creates. */
+interface TaskTrace {
+  specificationId: string;
+  requirementIds: string[];
+}
 
 const slugify = (s: string) =>
   s
@@ -52,6 +74,7 @@ export class FactoryService {
     private readonly orchestrator: Orchestrator,
     private readonly providers: ProviderRegistry,
     private readonly bus: EventBus,
+    private readonly specifications?: SpecificationWorkflow,
   ) {}
 
   private async publishAudit(e: ReturnType<typeof makeEvent>) {
@@ -131,7 +154,12 @@ export class FactoryService {
    * Create several tasks with dependencies between them (refs local to the request, or ids of
    * existing tasks). Everything is validated, including cycles, before any task is created.
    */
-  async createTaskGraph(projectId: string, input: unknown, actor: string) {
+  async createTaskGraph(
+    projectId: string,
+    input: unknown,
+    actor: string,
+    traces: ReadonlyMap<string, TaskTrace> = new Map(),
+  ) {
     const graph = TaskGraphCreateSchema.parse(input);
     const project = await this.getProject(projectId);
     const refs = new Set(graph.tasks.map((t) => t.ref));
@@ -158,6 +186,7 @@ export class FactoryService {
         await this.createTask(
           { ...spec, projectId, dependsOn: dependsOn.map((d) => created.get(d)?.id ?? d) },
           actor,
+          traces.get(ref),
         ),
       );
     }
@@ -181,7 +210,7 @@ export class FactoryService {
   }
 
   /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
-  async createTask(input: unknown, actor: string): Promise<TaskRecord> {
+  async createTask(input: unknown, actor: string, trace?: TaskTrace): Promise<TaskRecord> {
     const t = TaskCreateSchema.parse(input);
     const project = await this.getProject(t.projectId);
     const deps = await Promise.all(t.dependsOn.map((id) => this.store.getTask(id)));
@@ -211,10 +240,12 @@ export class FactoryService {
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
         planning: t.planning,
+        ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
       },
       makeEvent('task.created', { projectId: project.id, taskId, correlationId }, actor, {
         key,
         title: t.title,
+        ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
         risk: risk.level,
         riskReasons: risk.reasons,
       }),
@@ -253,6 +284,250 @@ export class FactoryService {
     if (task.state === 'READY' && project.scheduling.autoRun)
       await enqueueTaskRun(this.store, this.bus, task, 'scheduler', 'auto-run');
     return task;
+  }
+
+  // ---- Specifications (M8): idea → requirements → decisions → task graph, approved by a human ----
+
+  /** The agent organization: every role's charter, permissions and output contract. */
+  listRoles() {
+    return Object.values(ROLES);
+  }
+
+  async createSpecification(input: unknown, actor: string): Promise<SpecificationRecord> {
+    const s = SpecificationCreateSchema.parse(input);
+    const project = await this.getProject(s.projectId);
+    for (const p of [s.authorProvider, s.criticProvider])
+      if (p && !this.providers.ids().includes(p))
+        throw new FactoryError('VALIDATION_FAILED', `provider ${p} is not registered`);
+    const id = randomUUID();
+    const key = await this.store.nextSpecificationKey(project.id);
+    const created = makeEvent(
+      'specification.created',
+      { projectId: project.id, workflowId: id, correlationId: randomUUID() },
+      actor,
+      { specification: key, title: s.title },
+    );
+    const spec = await this.store.createSpecification(
+      {
+        id,
+        projectId: project.id,
+        key,
+        title: s.title,
+        idea: s.idea,
+        authorProvider: s.authorProvider ?? null,
+        criticProvider: s.criticProvider ?? null,
+        createdBy: actor,
+      },
+      created,
+    );
+    this.bus.publish(created);
+    await this.enqueueSpecification(spec, actor);
+    return spec;
+  }
+
+  private async enqueueSpecification(spec: SpecificationRecord, actor: string) {
+    const job = await this.store.enqueueJob({
+      type: 'run_specification',
+      specificationId: spec.id,
+      idempotencyKey: `spec:${spec.id}:run${spec.runNumber}`,
+    });
+    await this.publishAudit(
+      makeEvent(
+        'job.enqueued',
+        { projectId: spec.projectId, workflowId: spec.id, correlationId: job.id },
+        actor,
+        { jobId: job.id, type: job.type, specification: spec.key },
+      ),
+    );
+    return job;
+  }
+
+  async getSpecification(id: string) {
+    const s = await this.store.getSpecification(id);
+    if (!s) throw new FactoryError('NOT_FOUND', `specification ${id} not found`);
+    return s;
+  }
+
+  listSpecifications(filter: { projectId?: string; state?: string } = {}) {
+    return this.store.listSpecifications({
+      ...(filter.projectId ? { projectId: filter.projectId } : {}),
+      ...(filter.state ? { state: SpecificationStateSchema.parse(filter.state) } : {}),
+    });
+  }
+
+  /** Everything an approver needs: the outputs, the validation result, the executions and the tasks. */
+  async specificationDetail(id: string) {
+    const spec = await this.getSpecification(id);
+    const outputs = specificationOutputs(spec);
+    const issues =
+      outputs.product && outputs.design ? validateSpecificationPlan(outputs.product, outputs.design) : [];
+    const executions = await this.store.listSpecificationExecutions(id);
+    const tasks = (await this.store.listTasks({ projectId: spec.projectId })).filter(
+      (t) => t.specificationId === id,
+    );
+    return { specification: spec, ...outputs, issues, executions, tasks };
+  }
+
+  private async moveSpecification(
+    spec: SpecificationRecord,
+    to: SpecificationRecord['state'],
+    actor: string,
+    reason: string,
+    patch: Parameters<FactoryStore['transitionSpecification']>[4] = {},
+  ) {
+    assertSpecificationTransition(spec.state, to);
+    const e = makeEvent(
+      'specification.transitioned',
+      { projectId: spec.projectId, workflowId: spec.id, correlationId: randomUUID() },
+      actor,
+      { specification: spec.key, from: spec.state, to, reason },
+    );
+    const next = await this.store.transitionSpecification(spec.id, spec.state, to, e, patch);
+    this.bus.publish(e);
+    return next;
+  }
+
+  /**
+   * Approve a specification: its plan is validated again, its tasks are created with traceability
+   * (and scheduled like any other task), and its decisions become active project knowledge.
+   */
+  async approveSpecification(id: string, actor: string, input: unknown = {}) {
+    const { note } = SpecificationDecisionSchema.parse(input);
+    const spec = await this.getSpecification(id);
+    if (spec.state !== 'REVIEW_PENDING')
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `specification ${spec.key} is ${spec.state}, not REVIEW_PENDING`,
+      );
+    const { product, design } = specificationOutputs(spec);
+    if (!product || !design)
+      throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} has no complete plan`);
+    const issues = validateSpecificationPlan(product, design);
+    if (issues.length)
+      throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} plan is invalid`, { issues });
+    // Claim the approval first (compare-and-set): a concurrent approval fails here, before any task exists.
+    let current = await this.moveSpecification(spec, 'APPROVED', actor, 'approved by a human', {
+      decidedBy: actor,
+      decidedAt: new Date().toISOString(),
+      decisionNote: note ?? null,
+    });
+    const requirements = new Map(product.requirements.map((r) => [r.id, r]));
+    const graph = {
+      tasks: design.tasks.map((t) => ({
+        ref: t.ref,
+        kind: t.kind,
+        title: t.title,
+        objective: t.objective,
+        description: [
+          `From ${spec.key} (${spec.title}). Implements:`,
+          ...t.requirementIds.map((r) => `- ${r}: ${requirements.get(r)?.statement ?? ''}`),
+        ].join('\n'),
+        acceptanceCriteria: t.acceptanceCriteria,
+        allowedPaths: t.allowedPaths,
+        role: t.role,
+        dependsOn: t.dependsOn,
+      })),
+    };
+    const traces = new Map(
+      design.tasks.map((t) => [t.ref, { specificationId: spec.id, requirementIds: t.requirementIds }]),
+    );
+    let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
+    try {
+      created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
+    } catch (e) {
+      const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(
+        (t) => t.specificationId === spec.id,
+      );
+      // Nothing was created: undo the approval so it can be retried. Otherwise keep it and say so.
+      if (!made.length)
+        await this.moveSpecification(
+          current,
+          'REVIEW_PENDING',
+          actor,
+          `task creation failed: ${(e as Error).message}`,
+        );
+      throw e;
+    }
+    const decisionIds: string[] = [];
+    for (const d of design.decisions) {
+      const k = await this.store.createKnowledge({
+        projectId: spec.projectId,
+        kind: 'decision',
+        title: `${spec.key} ${d.id}: ${d.title}`.slice(0, 200),
+        body: [
+          `Context: ${d.context}`,
+          `Decision: ${d.decision}`,
+          `Consequences: ${d.consequences}`,
+          d.alternatives.length ? `Alternatives considered: ${d.alternatives.join('; ')}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 4000),
+        appliesTo: [],
+        roles: [],
+        taskKinds: [],
+        tags: ['specification', spec.key.toLowerCase()],
+        status: 'active', // the human approved the specification and its decisions together
+        source: 'factory',
+        provenance: { specificationId: spec.id, decisionId: d.id, approvedBy: actor },
+        createdBy: actor,
+      });
+      decisionIds.push(k.id);
+    }
+    const e = makeEvent(
+      'task_graph.created',
+      { projectId: spec.projectId, workflowId: spec.id, correlationId: randomUUID() },
+      actor,
+      {
+        specification: spec.key,
+        tasks: created.map((c) => ({ ref: c.ref, key: c.task.key })),
+        decisions: decisionIds.length,
+      },
+    );
+    // Same state: records what the approval produced, guarded by the compare-and-set.
+    current = await this.store.transitionSpecification(spec.id, 'APPROVED', 'APPROVED', e, {
+      createdTaskIds: created.map((c) => c.task.id),
+      outcome: {
+        ...current.outcome,
+        decisionKnowledgeIds: decisionIds,
+        taskRefs: Object.fromEntries(created.map((c) => [c.ref, c.task.id])),
+      },
+    });
+    this.bus.publish(e);
+    return { specification: current, tasks: created };
+  }
+
+  async rejectSpecification(id: string, actor: string, input: unknown = {}) {
+    const { note } = SpecificationDecisionSchema.parse(input);
+    const spec = await this.getSpecification(id);
+    return this.moveSpecification(spec, 'REJECTED', actor, note ? `rejected: ${note}` : 'rejected', {
+      decidedBy: actor,
+      decidedAt: new Date().toISOString(),
+      decisionNote: note ?? null,
+    });
+  }
+
+  /** Start a new run of a failed, rejected or cancelled specification, optionally with feedback for the agents. */
+  async rerunSpecification(id: string, actor: string, input: unknown = {}) {
+    const { note } = SpecificationDecisionSchema.parse(input);
+    const spec = await this.getSpecification(id);
+    const next = await this.moveSpecification(spec, 'DRAFTING', actor, 'rerun requested', {
+      runNumber: spec.runNumber + 1,
+      stages: {},
+      outcome: note ? { feedback: note } : {},
+      decidedBy: null,
+      decidedAt: null,
+      decisionNote: null,
+    });
+    await this.enqueueSpecification(next, actor);
+    return next;
+  }
+
+  async cancelSpecification(id: string, actor: string) {
+    const spec = await this.getSpecification(id);
+    const next = await this.moveSpecification(spec, 'CANCELLED', actor, 'cancelled');
+    await this.specifications?.cancel(id);
+    return next;
   }
 
   async getTask(id: string) {

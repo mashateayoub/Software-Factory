@@ -120,7 +120,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       budgetLimit: has('--max-budget-usd'),
       toolAllowlist: has('--allowedTools') || has('--allowed-tools'),
       mcp: has('--mcp-config'),
-      supportsModes: ['implement', 'review', 'plan', 'verify'],
+      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify'],
     };
     return this.capabilities;
   }

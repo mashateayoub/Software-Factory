@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AgentRoleSchema, IdSchema, ProviderIdSchema, UsageSchema } from './common.js';
 
-export const ExecutionModeSchema = z.enum(['implement', 'review', 'plan', 'verify']);
+export const ExecutionModeSchema = z.enum(['implement', 'review', 'plan', 'verify', 'specify']);
 export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
 
 export const ExecutionPolicySchema = z.object({
@@ -35,7 +35,9 @@ export type ContextItem = z.infer<typeof ContextItemSchema>;
 
 export const AgentExecutionRequestSchema = z.object({
   projectId: IdSchema,
-  taskId: IdSchema,
+  /** The task this execution works on; absent for specification work, which belongs to a specification. */
+  taskId: IdSchema.optional(),
+  specificationId: IdSchema.optional(),
   executionId: IdSchema,
   correlationId: IdSchema,
   mode: ExecutionModeSchema,

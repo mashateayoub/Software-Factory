@@ -184,6 +184,51 @@ export class ExecutionsController {
   }
 }
 
+@Controller('specifications')
+export class SpecificationsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Start specification work for an idea; agents run as a durable job. */
+  @Post()
+  create(@Body() body: unknown, @Headers() h: H) {
+    return this.svc.createSpecification(body, actorOf(h));
+  }
+  @Get()
+  list(@Query('projectId') projectId?: string, @Query('state') state?: string) {
+    return this.svc.listSpecifications({ ...(projectId ? { projectId } : {}), ...(state ? { state } : {}) });
+  }
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.svc.specificationDetail(id);
+  }
+  /** Human approval: creates the traced tasks and activates the decisions. */
+  @Post(':id/approve')
+  approve(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.approveSpecification(id, actorOf(h), body ?? {});
+  }
+  @Post(':id/reject')
+  reject(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.rejectSpecification(id, actorOf(h), body ?? {});
+  }
+  /** New run of a failed, rejected or cancelled specification; `note` is passed to the agents as feedback. */
+  @Post(':id/rerun')
+  rerun(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.rerunSpecification(id, actorOf(h), body ?? {});
+  }
+  @Post(':id/cancel')
+  cancel(@Param('id') id: string, @Headers() h: H) {
+    return this.svc.cancelSpecification(id, actorOf(h));
+  }
+}
+
+@Controller('roles')
+export class RolesController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Get()
+  list() {
+    return this.svc.listRoles();
+  }
+}
+
 @Controller('knowledge')
 export class KnowledgeController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -264,5 +309,7 @@ export const CONTROLLERS = [
   ApprovalsController,
   PullRequestsController,
   KnowledgeController,
+  SpecificationsController,
+  RolesController,
   EventsController,
 ];

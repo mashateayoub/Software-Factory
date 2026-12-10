@@ -186,4 +186,37 @@ describe('dashboard support', () => {
       await dash.close();
     }
   });
+
+  it('runs the specification lifecycle over HTTP: create, inspect, cancel, rerun; roles are listed', async () => {
+    const repo = await createTinyRepo();
+    const p = await call('POST', '/projects', {
+      name: 'spec-api',
+      repositoryPath: repo,
+      defaultBranch: 'main',
+    });
+    const created = await call('POST', '/specifications', {
+      projectId: p.body.id,
+      title: 'Idea',
+      idea: 'A small tool',
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ key: 'SPEC-001', state: 'DRAFTING' });
+    expect((await call('POST', '/specifications', { projectId: p.body.id, title: 'x' })).status).toBe(400);
+    const detail = await call('GET', `/specifications/${created.body.id}`);
+    expect(detail.body).toMatchObject({ specification: { state: 'DRAFTING' }, product: null, issues: [] });
+    // Not approvable before agents have produced a plan.
+    expect((await call('POST', `/specifications/${created.body.id}/approve`, {})).status).toBe(409);
+    expect((await call('POST', `/specifications/${created.body.id}/cancel`)).body.state).toBe('CANCELLED');
+    const rerun = await call('POST', `/specifications/${created.body.id}/rerun`, { note: 'smaller' });
+    expect(rerun.body).toMatchObject({ state: 'DRAFTING', runNumber: 2, outcome: { feedback: 'smaller' } });
+    const list = await call('GET', `/specifications?projectId=${p.body.id}`);
+    expect(list.body).toHaveLength(1);
+    expect((await call('GET', '/specifications?state=NOPE')).status).toBe(400);
+    const roles = await call('GET', '/roles');
+    expect(roles.body.map((r: { id: string }) => r.id)).toEqual(
+      expect.arrayContaining(['product-manager', 'business-analyst', 'solution-architect']),
+    );
+    const doc = await call('GET', '/openapi.json');
+    expect(Object.keys(doc.body.paths)).toContain('/specifications/{id}/approve');
+  });
 });

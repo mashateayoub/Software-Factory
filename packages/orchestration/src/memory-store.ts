@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { FactoryError, type FactoryEvent, type TaskState } from '@factory/contracts';
+import {
+  FactoryError,
+  type FactoryEvent,
+  type SpecificationStage,
+  type SpecificationState,
+  type TaskState,
+} from '@factory/contracts';
 import type {
   ApprovalEffects,
   ApprovalRecord,
@@ -9,13 +15,16 @@ import type {
   JobRecord,
   KnowledgeRecord,
   JobType,
+  NewSpecification,
   NewTask,
   ProjectRecord,
+  SpecificationRecord,
+  SpecificationStageRecord,
   ReviewRecord,
   StepRecord,
   TaskRecord,
 } from './store.js';
-import { nextKeyAfter } from './store.js';
+import { nextKeyAfter, nextSpecKeyAfter } from './store.js';
 
 const iso = () => new Date().toISOString();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -32,6 +41,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
   jobs = new Map<string, JobRecord>();
+  specifications = new Map<string, SpecificationRecord>();
 
   async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
     if ([...this.projects.values()].some((x) => x.slug === p.slug))
@@ -67,6 +77,8 @@ export class InMemoryFactoryStore implements FactoryStore {
   async createTask(t: NewTask, initialAudit: FactoryEvent) {
     const rec: TaskRecord = {
       ...clone(t),
+      specificationId: t.specificationId ?? null,
+      requirementIds: clone(t.requirementIds ?? []),
       id: initialAudit.taskId ?? randomUUID(),
       state: 'DRAFT',
       runNumber: 1,
@@ -181,6 +193,76 @@ export class InMemoryFactoryStore implements FactoryStore {
   async listExecutions(taskId: string) {
     return clone([...this.executions.values()].filter((e) => e.taskId === taskId));
   }
+  async listSpecificationExecutions(specificationId: string) {
+    return clone([...this.executions.values()].filter((e) => e.specificationId === specificationId));
+  }
+
+  async createSpecification(s: NewSpecification, audit: FactoryEvent) {
+    if ([...this.specifications.values()].some((x) => x.projectId === s.projectId && x.key === s.key))
+      throw new FactoryError('VALIDATION_FAILED', `specification ${s.key} exists`);
+    const rec: SpecificationRecord = {
+      ...clone(s),
+      state: 'DRAFTING',
+      runNumber: 1,
+      stages: {},
+      outcome: {},
+      createdTaskIds: [],
+      decidedBy: null,
+      decidedAt: null,
+      decisionNote: null,
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
+    this.specifications.set(rec.id, rec);
+    this.audit.push(clone(audit));
+    return clone(rec);
+  }
+  async getSpecification(id: string) {
+    return clone(this.specifications.get(id) ?? null);
+  }
+  async listSpecifications(filter: { projectId?: string; state?: SpecificationState } = {}) {
+    return clone(
+      [...this.specifications.values()]
+        .filter(
+          (x) =>
+            (!filter.projectId || x.projectId === filter.projectId) &&
+            (!filter.state || x.state === filter.state),
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+  async nextSpecificationKey(projectId: string) {
+    return nextSpecKeyAfter(
+      [...this.specifications.values()].filter((x) => x.projectId === projectId).map((x) => x.key),
+    );
+  }
+  async transitionSpecification(
+    id: string,
+    from: SpecificationState,
+    to: SpecificationState,
+    audit: FactoryEvent,
+    patch: Partial<SpecificationRecord> = {},
+  ) {
+    const x = this.specifications.get(id);
+    if (!x) throw new FactoryError('NOT_FOUND', `specification ${id}`);
+    if (x.state !== from)
+      throw new FactoryError('INVALID_TRANSITION', `specification ${x.key} is ${x.state}, expected ${from}`);
+    Object.assign(x, clone(patch), { state: to, updatedAt: iso() });
+    this.audit.push(clone(audit));
+    return clone(x);
+  }
+  async saveSpecificationStage(
+    id: string,
+    runNumber: number,
+    stage: SpecificationStage,
+    record: SpecificationStageRecord,
+  ) {
+    const x = this.specifications.get(id);
+    if (!x || x.state !== 'DRAFTING' || x.runNumber !== runNumber) return null;
+    x.stages = { ...x.stages, [stage]: clone(record) };
+    x.updatedAt = iso();
+    return clone(x);
+  }
 
   async saveGateResults(taskId: string, runNumber: number, cycle: number, results: GateRecord['result'][]) {
     const recs = results.map((result) => ({
@@ -276,13 +358,22 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone(all.slice(-(filter.limit ?? 500)));
   }
 
-  async enqueueJob(j: { type: JobType; taskId: string; idempotencyKey: string; maxAttempts?: number }) {
+  async enqueueJob(j: {
+    type: JobType;
+    taskId?: string;
+    specificationId?: string;
+    idempotencyKey: string;
+    maxAttempts?: number;
+  }) {
+    if ((j.taskId === undefined) === (j.specificationId === undefined))
+      throw new FactoryError('VALIDATION_FAILED', 'a job belongs to exactly one task or specification');
     const existing = [...this.jobs.values()].find((x) => x.idempotencyKey === j.idempotencyKey);
     if (existing) return clone(existing);
     const rec: JobRecord = {
       id: randomUUID(),
       type: j.type,
-      taskId: j.taskId,
+      taskId: j.taskId ?? null,
+      specificationId: j.specificationId ?? null,
       status: 'queued',
       attempts: 0,
       maxAttempts: j.maxAttempts ?? 3,

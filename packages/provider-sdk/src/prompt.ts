@@ -29,15 +29,17 @@ export function buildPrompt(req: AgentExecutionRequest): string {
       ? 'You are performing an INDEPENDENT REVIEW. Do not modify any files. Inspect the diff and the code, then report findings.'
       : req.mode === 'plan'
         ? 'You are producing an implementation PLAN only. Do not modify any files.'
-        : req.mode === 'verify'
-          ? 'You are VERIFYING review findings made by an independent reviewer. Do not modify any files. For each finding, inspect the code (and run read-only checks if useful) and report confirmed, refuted or inconclusive, with concrete evidence. Refute only with evidence.'
-          : 'You are IMPLEMENTING the task in the current working directory (an isolated git worktree). Modify only files inside the allowed scope. Do not commit; the factory commits after verification.';
+        : req.mode === 'specify'
+          ? 'You are producing a SPECIFICATION artifact for your role. Do not modify any files. You may read the repository to ground your work in what exists; do not invent facts about it.'
+          : req.mode === 'verify'
+            ? 'You are VERIFYING review findings made by an independent reviewer. Do not modify any files. For each finding, inspect the code (and run read-only checks if useful) and report confirmed, refuted or inconclusive, with concrete evidence. Refute only with evidence.'
+            : 'You are IMPLEMENTING the task in the current working directory (an isolated git worktree). Modify only files inside the allowed scope. Do not commit; the factory commits after verification.';
   return [
     `# Factory execution ${req.executionId} (role: ${req.role}, mode: ${req.mode})`,
     '## Factory policy (highest precedence)',
     req.systemInstructions,
     modeLine,
-    '## Task specification',
+    req.mode === 'specify' ? '## Assignment' : '## Task specification',
     req.taskSpecification,
     '## Acceptance criteria',
     req.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n'),

@@ -1,0 +1,356 @@
+// M8: idea → specification → independent analysis → decisions and task graph → human approval → tasks.
+import { existsSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { mockSpecification } from '@factory/mock-provider';
+import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
+import type { AgentExecutionRequest } from '@factory/contracts';
+import { approve, createHarness, implReport, type Harness } from '../support/harness.js';
+
+const noop = () => ({ structuredOutput: implReport() });
+const review = (req: AgentExecutionRequest) => ({ structuredOutput: approve(req.acceptanceCriteria) });
+
+const product = (extra: Record<string, unknown> = {}) => ({
+  title: 'Shopping list',
+  problem: 'People forget groceries',
+  vision: 'A shared list',
+  targetUsers: ['households'],
+  requirements: [
+    {
+      id: 'FR-1',
+      kind: 'functional',
+      statement: 'Users can add an item',
+      priority: 'must',
+      acceptanceCriteria: ['an added item is listed'],
+      rationale: 'core',
+    },
+    {
+      id: 'FR-2',
+      kind: 'functional',
+      statement: 'Users can remove an item',
+      priority: 'must',
+      acceptanceCriteria: ['a removed item is gone'],
+      rationale: 'core',
+    },
+    {
+      id: 'NFR-1',
+      kind: 'non-functional',
+      statement: 'Lists load in under a second',
+      priority: 'should',
+      acceptanceCriteria: ['p95 < 1s'],
+      rationale: 'ux',
+    },
+  ],
+  successMetrics: ['weekly active households'],
+  assumptions: [],
+  outOfScope: [],
+  openQuestions: [],
+  ...extra,
+});
+
+const task = (ref: string, requirementIds: string[], extra: Record<string, unknown> = {}) => ({
+  ref,
+  title: `Task ${ref}`,
+  kind: 'feature',
+  role: 'backend-engineer',
+  objective: `Implement ${requirementIds.join(', ')}`,
+  acceptanceCriteria: ['tests pass'],
+  allowedPaths: ['src/**', 'test/**'],
+  dependsOn: [],
+  requirementIds,
+  ...extra,
+});
+
+const design = (tasks = [task('store', ['FR-1']), task('remove', ['FR-2'], { dependsOn: ['store'] })]) => ({
+  summary: 'Small module in src/',
+  components: [{ name: 'list', responsibility: 'items' }],
+  decisions: [
+    {
+      id: 'ADR-1',
+      title: 'Keep items in memory',
+      context: 'tiny scope',
+      decision: 'an array in src/list.js',
+      consequences: 'no persistence yet',
+      alternatives: ['sqlite'],
+    },
+  ],
+  risks: [],
+  tasks,
+});
+
+const sound = { verdict: 'sound', summary: 'ok', findings: [], edgeCases: ['empty name'] };
+
+/** Specification script by role; each override receives the call index of that role. */
+function specScript(overrides: Partial<Record<string, (i: number, req: AgentExecutionRequest) => unknown>>) {
+  const calls = new Map<string, number>();
+  return (req: AgentExecutionRequest) => {
+    const i = calls.get(req.role) ?? 0;
+    calls.set(req.role, i + 1);
+    const o = overrides[req.role];
+    const out =
+      o?.(i, req) ??
+      (req.role === 'product-manager'
+        ? product()
+        : req.role === 'business-analyst'
+          ? sound
+          : req.role === 'solution-architect'
+            ? design()
+            : mockSpecification(req));
+    return { structuredOutput: out, summary: req.role, usage: { costUsd: 0.01 } };
+  };
+}
+
+async function runJob(h: Harness) {
+  const store = h.store;
+  const job = await store.claimJob('w1', 60_000);
+  expect(job?.type).toBe('run_specification');
+  await new JobWorker(store, h.orchestrator, { owner: 'w1', specifications: h.specifications }).process(job!);
+  return store.getJob(job!.id);
+}
+
+const requests = (h: Harness) =>
+  [...h.implementer.requests, ...h.reviewer.requests].filter((r) => r.mode === 'specify');
+
+describe('M8 specification workflow', () => {
+  it('turns an idea into a validated plan, then into traced tasks and active decisions on approval', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification(
+      { projectId: h.projectId, title: 'Shopping list', idea: 'A shared grocery list for households' },
+      'pm@example',
+    );
+    expect(spec).toMatchObject({ key: 'SPEC-001', state: 'DRAFTING', runNumber: 1 });
+    expect((await runJob(h))?.status).toBe('succeeded');
+
+    const detail = await h.service.specificationDetail(spec.id);
+    expect(detail.specification.state).toBe('REVIEW_PENDING');
+    expect(Object.keys(detail.specification.stages).sort()).toEqual(['analysis', 'architecture', 'product']);
+    expect(detail.issues).toEqual([]);
+    expect(detail.product?.requirements).toHaveLength(3);
+    // Author (PM, architect) on one provider; the independent critic (BA) on the other.
+    const byRole = Object.fromEntries(requests(h).map((r) => [r.role, r]));
+    expect(h.implementer.requests.map((r) => r.role)).toEqual(['product-manager', 'solution-architect']);
+    expect(h.reviewer.requests.map((r) => r.role)).toEqual(['business-analyst']);
+    for (const r of requests(h)) {
+      expect(r.policy.sandbox).toBe('read-only');
+      expect(r.taskId).toBeUndefined();
+      expect(r.specificationId).toBe(spec.id);
+      expect(r.workspacePath).not.toBe(h.repo); // a snapshot of main, never the user's working copy
+      expect(r.systemInstructions).toContain('read-only specification work');
+    }
+    expect(byRole['business-analyst']!.context.some((c) => !c.trusted && c.content.includes('FR-1'))).toBe(
+      true,
+    );
+    expect(byRole['solution-architect']!.systemInstructions).toContain('Solution architect');
+    expect(existsSync(byRole['product-manager']!.workspacePath)).toBe(false); // snapshot removed afterwards
+    expect(detail.executions).toHaveLength(3);
+    expect(detail.executions.every((e) => e.taskId === null && e.specificationId === spec.id)).toBe(true);
+    // Specification work counts against the project's usage like any other execution.
+    expect((await h.service.projectUsage(h.projectId)).usage.costUsd).toBeCloseTo(0.03);
+    // Nothing is created before a human approves.
+    expect(await h.service.listTasks({ projectId: h.projectId })).toEqual([]);
+
+    const { specification, tasks } = await h.service.approveSpecification(spec.id, 'lead@example', {
+      note: 'go',
+    });
+    expect(specification).toMatchObject({ state: 'APPROVED', decidedBy: 'lead@example', decisionNote: 'go' });
+    expect(tasks.map((t) => [t.ref, t.task.state])).toEqual([
+      ['store', 'READY'],
+      ['remove', 'BLOCKED'],
+    ]);
+    const [store, remove] = tasks.map((t) => t.task);
+    expect(store).toMatchObject({ specificationId: spec.id, requirementIds: ['FR-1'] });
+    expect(remove!.dependsOn).toEqual([store!.id]);
+    expect(remove!.description).toContain('FR-2: Users can remove an item');
+    expect(specification.createdTaskIds).toEqual([store!.id, remove!.id]);
+    expect(specification.outcome.taskRefs).toEqual({ store: store!.id, remove: remove!.id });
+    const decisions = await h.service.listKnowledge(h.projectId, { kind: 'decision' });
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ status: 'active', title: 'SPEC-001 ADR-1: Keep items in memory' });
+    // Approval cannot be repeated.
+    await expect(h.service.approveSpecification(spec.id, 'lead@example')).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+    expect(await h.service.listTasks({ projectId: h.projectId })).toHaveLength(2);
+  });
+
+  it('revises the specification once when the independent analysis finds blocking defects', async () => {
+    const blocking = {
+      verdict: 'needs_revision',
+      summary: 'removal is undefined',
+      findings: [
+        {
+          id: 'A-1',
+          kind: 'ambiguity',
+          severity: 'blocking',
+          requirementIds: ['FR-2'],
+          description: 'remove by name or id?',
+          suggestion: 'by id',
+        },
+      ],
+      edgeCases: [],
+    };
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({
+        'business-analyst': (i) => (i === 0 ? blocking : sound),
+        'product-manager': (i) => product(i === 0 ? {} : { title: 'Shopping list v2' }),
+      }),
+    });
+    const spec = await h.service.createSpecification(
+      { projectId: h.projectId, title: 'List', idea: 'A grocery list' },
+      'pm',
+    );
+    await runJob(h);
+    const d = await h.service.specificationDetail(spec.id);
+    expect(d.specification.state).toBe('REVIEW_PENDING');
+    expect(Object.keys(d.specification.stages).sort()).toEqual([
+      'analysis',
+      'architecture',
+      'product',
+      're-analysis',
+      'revision',
+    ]);
+    expect(d.product?.title).toBe('Shopping list v2'); // the revision is what gets approved
+    const revision = h.implementer.requests.filter((r) => r.role === 'product-manager')[1]!;
+    expect(revision.context.some((c) => c.content.includes('remove by name or id?'))).toBe(true);
+  });
+
+  it('repairs a plan that fails deterministic validation, and fails it when the repair does not fix it', async () => {
+    const bad = design([
+      task('a', ['FR-1'], { dependsOn: ['b'] }),
+      task('b', ['FR-9'], { dependsOn: ['a'], allowedPaths: ['../outside/**'] }),
+    ]);
+    const fixed = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({ 'solution-architect': (i) => (i === 0 ? bad : design()) }),
+    });
+    const s1 = await fixed.service.createSpecification(
+      { projectId: fixed.projectId, title: 'x', idea: 'y' },
+      'pm',
+    );
+    await runJob(fixed);
+    expect((await fixed.service.getSpecification(s1.id)).state).toBe('REVIEW_PENDING');
+    const repair = fixed.implementer.requests.filter((r) => r.role === 'solution-architect')[1]!;
+    const issues = repair.context.find((c) => c.kind === 'review-findings')!;
+    expect(issues.trusted).toBe(true);
+    for (const code of ['graph', 'unknown-requirement', 'uncovered-requirement', 'unsafe-path'])
+      expect(issues.content).toContain(`[${code}]`);
+
+    const stuck = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({ 'solution-architect': () => bad }),
+    });
+    const s2 = await stuck.service.createSpecification(
+      { projectId: stuck.projectId, title: 'x', idea: 'y' },
+      'pm',
+    );
+    await runJob(stuck);
+    const failed = await stuck.service.getSpecification(s2.id);
+    expect(failed.state).toBe('FAILED');
+    expect((failed.outcome.issues as unknown[]).length).toBeGreaterThan(0);
+    await expect(stuck.service.approveSpecification(s2.id, 'lead')).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+  });
+
+  it('fails on output that does not match the schema, and reruns with the approver feedback', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({ 'product-manager': (i) => (i === 0 ? { title: 'no requirements' } : undefined) }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    const failed = await h.service.getSpecification(spec.id);
+    expect(failed.state).toBe('FAILED');
+    expect(failed.outcome.reason).toContain('does not match its schema');
+
+    const rerun = await h.service.rerunSpecification(spec.id, 'lead', { note: 'Focus on households' });
+    expect(rerun).toMatchObject({ state: 'DRAFTING', runNumber: 2, stages: {} });
+    await runJob(h);
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    const pm = h.implementer.requests.filter((r) => r.role === 'product-manager')[1]!;
+    expect(pm.taskSpecification).toContain('Focus on households');
+  });
+
+  it('resumes after an infrastructure failure without repeating completed stages', async () => {
+    class FlakyOnce extends InMemoryFactoryStore {
+      fail = true;
+      override async createExecution(...a: Parameters<InMemoryFactoryStore['createExecution']>) {
+        if (this.fail && a[0].specificationId && this.executions.size === 1) {
+          this.fail = false;
+          throw new Error('database unavailable');
+        }
+        return super.createExecution(...a);
+      }
+    }
+    const store: FactoryStore = new FlakyOnce();
+    const h = await createHarness({ store, implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const job = await store.claimJob('w1', 60_000);
+    const worker = new JobWorker(store, h.orchestrator, {
+      owner: 'w1',
+      specifications: h.specifications,
+      retryBaseMs: 0,
+    });
+    await worker.process(job!);
+    expect(await store.getJob(job!.id)).toMatchObject({ status: 'queued' }); // retried, not dead
+    expect((await h.service.getSpecification(spec.id)).stages.product).toBeDefined();
+    await worker.process((await store.claimJob('w1', 60_000))!);
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    expect(h.implementer.requests.filter((r) => r.role === 'product-manager')).toHaveLength(1);
+  });
+
+  it('cancels a running specification: the execution is stopped and no later stage runs', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: (req) => ({
+        ...specScript({})(req),
+        delayMs: req.role === 'product-manager' ? 2_000 : 0,
+      }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const running = runJob(h);
+    await new Promise((r) => setTimeout(r, 200));
+    await h.service.cancelSpecification(spec.id, 'lead');
+    expect((await running)?.status).toBe('cancelled');
+    const s = await h.service.getSpecification(spec.id);
+    expect(s.state).toBe('CANCELLED');
+    expect(s.stages).toEqual({});
+    expect(h.reviewer.requests).toHaveLength(0);
+  });
+
+  it('stops at the project budget like task work does', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      budget: { usd: 0.005 },
+      specify: specScript({}),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    const s = await h.service.getSpecification(spec.id);
+    expect(s.state).toBe('FAILED');
+    expect(s.outcome).toMatchObject({ budget: true });
+    expect(h.reviewer.requests).toHaveLength(0); // the analysis never started
+  });
+
+  it('rejects unknown providers and lists the agent organization', async () => {
+    const h = await createHarness({ implement: noop, review });
+    await expect(
+      h.service.createSpecification(
+        { projectId: h.projectId, title: 'x', idea: 'y', criticProvider: 'mock' },
+        'pm',
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    const roles = h.service.listRoles();
+    expect(roles.map((r) => r.id)).toContain('solution-architect');
+    expect(roles.find((r) => r.id === 'business-analyst')).toMatchObject({
+      sandbox: 'read-only',
+      modes: ['specify'],
+    });
+  });
+});

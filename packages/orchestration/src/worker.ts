@@ -4,6 +4,7 @@ import { FactoryError, type ErrorCode } from '@factory/contracts';
 import { ACTIVE_STATES, canTransition } from '@factory/domain';
 import { makeEvent } from './events.js';
 import type { Orchestrator } from './run-task.js';
+import type { SpecificationWorkflow } from './run-spec.js';
 import type { FactoryStore, JobRecord } from './store.js';
 
 export interface JobWorkerOptions {
@@ -18,6 +19,8 @@ export interface JobWorkerOptions {
   onError?: (e: Error) => void;
   /** Base delay before re-trying a task deferred by file ownership (ms, plus up to the same again as jitter). */
   deferMs?: number;
+  /** Runs `run_specification` jobs; without it such jobs are dead-lettered as misconfiguration. */
+  specifications?: SpecificationWorkflow;
 }
 
 /** Deterministic caller errors: retrying cannot fix them, so the job is dead-lettered at once. */
@@ -103,22 +106,28 @@ export class JobWorker {
       this.opts.heartbeatMs ?? 15_000,
     );
     try {
-      const task =
-        job.type === 'merge_task'
-          ? await this.orchestrator.mergeTask(job.taskId, { actor: 'job-worker', correlationId: job.id })
-          : await this.orchestrator.runTask(job.taskId, { correlationId: job.id });
-      await this.store.completeJob(
-        job.id,
-        this.owner,
-        task.state === 'CANCELLED' ? 'cancelled' : 'succeeded',
-      );
+      let cancelled: boolean;
+      if (job.type === 'run_specification') {
+        if (!this.opts.specifications || !job.specificationId)
+          throw new FactoryError('VALIDATION_FAILED', 'this worker does not run specification jobs');
+        const spec = await this.opts.specifications.run(job.specificationId, { correlationId: job.id });
+        cancelled = spec.state === 'CANCELLED';
+      } else {
+        if (!job.taskId) throw new FactoryError('VALIDATION_FAILED', `${job.type} job without a task`);
+        const task =
+          job.type === 'merge_task'
+            ? await this.orchestrator.mergeTask(job.taskId, { actor: 'job-worker', correlationId: job.id })
+            : await this.orchestrator.runTask(job.taskId, { correlationId: job.id });
+        cancelled = task.state === 'CANCELLED';
+      }
+      await this.store.completeJob(job.id, this.owner, cancelled ? 'cancelled' : 'succeeded');
     } catch (e) {
       const message = (e as Error).message;
       if (e instanceof FactoryError && e.details.deferred === true) {
         // Waiting for another task's file scope is not a failure: requeue without using an attempt.
         const base = this.opts.deferMs ?? 15_000;
         await this.store.releaseJob(job.id, this.owner, base + Math.floor(Math.random() * base), message);
-        const task = await this.store.getTask(job.taskId);
+        const task = job.taskId ? await this.store.getTask(job.taskId) : null;
         if (task) {
           const ev = makeEvent(
             'job.deferred',
@@ -143,7 +152,8 @@ export class JobWorker {
 
   /** Dead-letter: the task is failed explicitly (never silently left running). */
   private async deadLetter(job: JobRecord, message: string) {
-    const task = await this.store.getTask(job.taskId);
+    if (job.specificationId) return this.deadLetterSpecification(job, job.specificationId, message);
+    const task = job.taskId ? await this.store.getTask(job.taskId) : null;
     if (!task) return;
     const e = makeEvent(
       'job.failed',
@@ -168,5 +178,32 @@ export class JobWorker {
         ),
       );
     }
+  }
+
+  /** A specification whose job died is failed explicitly too, unless its run is still active here. */
+  private async deadLetterSpecification(job: JobRecord, id: string, message: string) {
+    const spec = await this.store.getSpecification(id);
+    if (!spec) return;
+    const ids = { projectId: spec.projectId, workflowId: spec.id, correlationId: job.id };
+    await this.store.appendAudit(
+      makeEvent('job.failed', ids, 'job-worker', { jobId: job.id, attempts: job.attempts, error: message }),
+    );
+    if (this.opts.specifications?.isActive(id) || spec.state !== 'DRAFTING') return;
+    await this.store
+      .transitionSpecification(
+        id,
+        'DRAFTING',
+        'FAILED',
+        makeEvent('specification.transitioned', ids, 'job-worker', {
+          specification: spec.key,
+          from: 'DRAFTING',
+          to: 'FAILED',
+          reason: `job dead-lettered: ${message}`,
+        }),
+        { outcome: { ...spec.outcome, reason: `job dead-lettered: ${message}` } },
+      )
+      .catch((e: unknown) => {
+        if (!(e instanceof FactoryError && e.code === 'INVALID_TRANSITION')) throw e;
+      });
   }
 }

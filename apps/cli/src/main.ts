@@ -535,6 +535,169 @@ approvals
     out(a, () => console.log(`approval ${a.id}: ${a.status} by ${a.decidedBy}`));
   });
 
+// ---------- specifications (M8) ----------
+const spec = program
+  .command('spec')
+  .description('Specifications: an idea turned into requirements, decisions and a task graph by agents');
+
+function printSpecification(d: Json) {
+  const s = d.specification;
+  console.log(`${s.key} ${s.title}  [${s.state}]  run ${s.runNumber}  (${s.id})`);
+  if (s.outcome?.reason) console.log(`  ${s.outcome.reason}`);
+  if (d.product) {
+    console.log(`\nProblem: ${d.product.problem}\nVision: ${d.product.vision}`);
+    console.log('\nRequirements:');
+    for (const r of d.product.requirements)
+      console.log(`  ${r.id.padEnd(7)} ${r.priority.padEnd(6)} ${r.statement}`);
+    if (d.product.openQuestions.length)
+      console.log(`\nOpen questions:\n${d.product.openQuestions.map((q: string) => `  - ${q}`).join('\n')}`);
+  }
+  if (d.analysis?.findings.length) {
+    console.log(`\nAnalysis (${d.analysis.verdict}):`);
+    for (const f of d.analysis.findings)
+      console.log(
+        `  ${f.severity.padEnd(8)} ${f.kind.padEnd(11)} [${f.requirementIds.join(', ')}] ${f.description}`,
+      );
+  }
+  if (d.design) {
+    console.log(`\nDesign: ${d.design.summary}`);
+    for (const a of d.design.decisions) console.log(`  ${a.id} ${a.title}: ${a.decision}`);
+    console.log('\nTasks:');
+    for (const t of d.design.tasks)
+      console.log(
+        `  ${t.ref.padEnd(16)} ${t.title}  [${t.requirementIds.join(', ')}]${t.dependsOn.length ? `  after ${t.dependsOn.join(', ')}` : ''}  scope ${t.allowedPaths.join(' ')}`,
+      );
+  }
+  if (d.issues?.length)
+    console.log(`\nValidation issues:\n${d.issues.map((i: Json) => `  - ${i.message}`).join('\n')}`);
+  if (d.tasks?.length)
+    console.log(`\nCreated tasks: ${d.tasks.map((t: Json) => `${t.key} (${t.state})`).join(', ')}`);
+  if (s.state === 'REVIEW_PENDING') console.log(`\nApprove with: factory spec approve ${s.id}`);
+}
+
+const SPEC_DONE = new Set(['REVIEW_PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED']);
+async function waitForSpecification(id: string): Promise<Json> {
+  for (;;) {
+    const d = await client().get<Json>(`/specifications/${id}`);
+    if (SPEC_DONE.has(d.specification.state)) return d;
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+}
+
+spec
+  .command('create')
+  .description('Start specification work for an idea (product manager → analyst → architect)')
+  .requiredOption('--project <id>')
+  .requiredOption('--title <text>')
+  .option('--idea <text>', 'the idea, in plain words')
+  .option('--idea-file <path>', 'read the idea from a file')
+  .addOption(new Option('--author <provider>').choices(['codex', 'claude-code', 'mock']))
+  .addOption(new Option('--critic <provider>').choices(['codex', 'claude-code', 'mock']))
+  .option('--wait', 'wait until it is ready for review (or failed)', false)
+  .action(
+    async (o: {
+      project: string;
+      title: string;
+      idea?: string;
+      ideaFile?: string;
+      author?: string;
+      critic?: string;
+      wait: boolean;
+    }) => {
+      const idea = o.ideaFile ? readFileSync(o.ideaFile, 'utf8') : o.idea;
+      if (!idea) throw new ApiError(400, 'VALIDATION_FAILED', 'give --idea or --idea-file');
+      const s = await client().post<Json>('/specifications', {
+        projectId: o.project,
+        title: o.title,
+        idea,
+        ...(o.author ? { authorProvider: o.author } : {}),
+        ...(o.critic ? { criticProvider: o.critic } : {}),
+      });
+      if (!o.wait) return out(s, () => console.log(`${s.key} queued (${s.id})`));
+      const d = await waitForSpecification(s.id);
+      out(d, () => printSpecification(d));
+      if (d.specification.state !== 'REVIEW_PENDING') process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+    },
+  );
+spec
+  .command('list')
+  .option('--project <id>')
+  .option('--state <state>')
+  .action(async (o: { project?: string; state?: string }) => {
+    const q = new URLSearchParams({
+      ...(o.project ? { projectId: o.project } : {}),
+      ...(o.state ? { state: o.state } : {}),
+    });
+    const ss = await client().get<Json[]>(`/specifications?${q}`);
+    out(ss, () =>
+      table(
+        ss.map((s) => ({
+          id: s.id,
+          key: s.key,
+          state: s.state,
+          run: s.runNumber,
+          title: s.title,
+          tasks: s.createdTaskIds.length,
+        })),
+      ),
+    );
+  });
+spec
+  .command('show <id>')
+  .description('Requirements, analysis, decisions, the planned tasks and validation result')
+  .option('--wait', 'wait until it leaves DRAFTING', false)
+  .action(async (id: string, o: { wait: boolean }) => {
+    const d = o.wait ? await waitForSpecification(id) : await client().get<Json>(`/specifications/${id}`);
+    out(d, () => printSpecification(d));
+  });
+spec
+  .command('approve <id>')
+  .description('Approve: creates the traced tasks (scheduled as usual) and activates the decisions')
+  .option('--note <text>')
+  .action(async (id: string, o: { note?: string }) => {
+    const r = await client().post<Json>(`/specifications/${id}/approve`, o.note ? { note: o.note } : {});
+    out(r, () =>
+      console.log(
+        `${r.specification.key} approved; tasks: ${r.tasks.map((t: Json) => `${t.task.key} (${t.task.state})`).join(', ')}`,
+      ),
+    );
+  });
+for (const verb of ['reject', 'rerun'] as const)
+  spec
+    .command(`${verb} <id>`)
+    .description(
+      verb === 'reject'
+        ? 'Reject the specification'
+        : 'Run it again; --note is passed to the agents as feedback',
+    )
+    .option('--note <text>')
+    .action(async (id: string, o: { note?: string }) => {
+      const s = await client().post<Json>(`/specifications/${id}/${verb}`, o.note ? { note: o.note } : {});
+      out(s, () => console.log(`${s.key}: ${s.state} (run ${s.runNumber})`));
+    });
+spec.command('cancel <id>').action(async (id: string) => {
+  const s = await client().post<Json>(`/specifications/${id}/cancel`, {});
+  out(s, () => console.log(`${s.key}: ${s.state}`));
+});
+
+program
+  .command('roles')
+  .description('The agent organization: each role, what it may do and what it returns')
+  .action(async () => {
+    const rs = await client().get<Json[]>('/roles');
+    out(rs, () =>
+      table(
+        rs.map((r) => ({
+          role: r.id,
+          modes: r.modes.join(' '),
+          sandbox: r.sandbox,
+          output: r.output,
+          description: r.description,
+        })),
+      ),
+    );
+  });
+
 // ---------- logs ----------
 program
   .command('logs <taskId>')

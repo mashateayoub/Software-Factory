@@ -11,7 +11,9 @@ import {
   JobWorker,
   Orchestrator,
   ProviderRegistry,
+  SpecificationWorkflow,
   type FactoryStore,
+  type OrchestratorConfig,
 } from '@factory/orchestration';
 import type { AgentProvider } from '@factory/provider-sdk';
 import { GhCliPullRequestHost, WorkspaceManager, type PullRequestHost } from '@factory/workspace-manager';
@@ -51,34 +53,43 @@ export function createContainer(
   const bus = new EventBus();
   const providers = new ProviderRegistry(adapters);
   const autonomy = num(env.FACTORY_AUTONOMY_LEVEL, 2);
+  const workspaces = new WorkspaceManager(resolve(env.FACTORY_WORKSPACE_ROOT ?? './var/workspaces'));
+  const artifactRoot = resolve(env.FACTORY_ARTIFACT_ROOT ?? './var/artifacts');
+  const config: OrchestratorConfig = {
+    ...DEFAULT_ORCHESTRATOR_CONFIG,
+    autonomyLevel: (autonomy >= 0 && autonomy <= 4 ? autonomy : 2) as 0 | 1 | 2 | 3 | 4,
+    // The mock provider is never a routing fallback: it runs only when a task requests it explicitly.
+    providerPreference: ['codex', 'claude-code'],
+    executionTimeoutMs: num(env.FACTORY_EXECUTION_TIMEOUT_MS, DEFAULT_ORCHESTRATOR_CONFIG.executionTimeoutMs),
+    ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
+    models: {
+      ...(env.FACTORY_CODEX_MODEL ? { codex: env.FACTORY_CODEX_MODEL } : {}),
+      ...(env.FACTORY_CLAUDE_MODEL ? { 'claude-code': env.FACTORY_CLAUDE_MODEL } : {}),
+    },
+  };
   const orchestrator = new Orchestrator({
     store,
     providers,
-    workspaces: new WorkspaceManager(resolve(env.FACTORY_WORKSPACE_ROOT ?? './var/workspaces')),
+    workspaces,
     bus,
-    artifactRoot: resolve(env.FACTORY_ARTIFACT_ROOT ?? './var/artifacts'),
+    artifactRoot,
     pullRequests:
       overrides.pullRequests ??
       new GhCliPullRequestHost({ ...(env.FACTORY_GH_PATH ? { ghPath: env.FACTORY_GH_PATH } : {}) }),
-    config: {
-      ...DEFAULT_ORCHESTRATOR_CONFIG,
-      autonomyLevel: (autonomy >= 0 && autonomy <= 4 ? autonomy : 2) as 0 | 1 | 2 | 3 | 4,
-      // The mock provider is never a routing fallback: it runs only when a task requests it explicitly.
-      providerPreference: ['codex', 'claude-code'],
-      executionTimeoutMs: num(
-        env.FACTORY_EXECUTION_TIMEOUT_MS,
-        DEFAULT_ORCHESTRATOR_CONFIG.executionTimeoutMs,
-      ),
-      ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
-      models: {
-        ...(env.FACTORY_CODEX_MODEL ? { codex: env.FACTORY_CODEX_MODEL } : {}),
-        ...(env.FACTORY_CLAUDE_MODEL ? { 'claude-code': env.FACTORY_CLAUDE_MODEL } : {}),
-      },
-    },
+    config,
   });
-  const service = new FactoryService(store, orchestrator, providers, bus);
+  const specifications = new SpecificationWorkflow({
+    store,
+    providers,
+    workspaces,
+    bus,
+    artifactRoot,
+    config,
+  });
+  const service = new FactoryService(store, orchestrator, providers, bus, specifications);
   const worker = new JobWorker(store, orchestrator, {
     concurrency: num(env.FACTORY_MAX_PARALLEL_EXECUTIONS, 2),
+    specifications,
   });
   return {
     prisma,

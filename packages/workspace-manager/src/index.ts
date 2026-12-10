@@ -253,6 +253,27 @@ export class WorkspaceManager {
     return true;
   }
 
+  /**
+   * A detached, throwaway checkout of `ref` for read-only agent work (e.g. specification): agents see
+   * committed content only, never the user's uncommitted files. Recreated fresh on every call.
+   */
+  async snapshot(opts: {
+    projectSlug: string;
+    repoPath: string;
+    ref: string;
+    name: string;
+  }): Promise<{ path: string; sha: string }> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(opts.name))
+      throw new FactoryError('VALIDATION_FAILED', `invalid snapshot name ${opts.name}`);
+    const path = join(this.root, opts.projectSlug, 'snapshots', opts.name);
+    await this.removeWorktree(opts.repoPath, path);
+    await git(opts.repoPath, ['worktree', 'prune']);
+    await mkdir(join(this.root, opts.projectSlug, 'snapshots'), { recursive: true });
+    const sha = (await git(opts.repoPath, ['rev-parse', '--verify', `${opts.ref}^{commit}`])).stdout.trim();
+    await git(opts.repoPath, ['worktree', 'add', '--detach', path, sha]);
+    return { path, sha };
+  }
+
   /** Rename a branch out of the way (keeping its history) so the task can restart from the target. */
   async archiveBranch(repoPath: string, branch: string, archiveName: string): Promise<void> {
     await git(repoPath, ['check-ref-format', '--branch', archiveName]);

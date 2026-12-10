@@ -296,3 +296,64 @@ describe.skipIf(!enabled)('job leases on PostgreSQL: lost lease', () => {
     expect(await store.getJob(enqueued.id)).toMatchObject({ status: 'running', leaseOwner: 'new-worker' });
   });
 });
+
+describe.skipIf(!enabled)('M8 specifications on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+  beforeEach(async () => {
+    await prisma.job.deleteMany({});
+  });
+
+  it('runs a specification through the job queue and approves it into traced tasks', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const spec = await h.service.createSpecification(
+      { projectId: h.projectId, title: 'Mock idea', idea: 'Something small' },
+      'pm',
+    );
+    const job = await store.claimJob('pg-w', 60_000);
+    expect(job).toMatchObject({ type: 'run_specification', specificationId: spec.id, taskId: null });
+    await new JobWorker(store, h.orchestrator, { owner: 'pg-w', specifications: h.specifications }).process(
+      job!,
+    );
+    const ready = await store.getSpecification(spec.id);
+    expect(ready?.state).toBe('REVIEW_PENDING');
+    expect(Object.keys(ready!.stages).sort()).toEqual(['analysis', 'architecture', 'product']);
+    const execs = await store.listSpecificationExecutions(spec.id);
+    expect(execs.map((e) => [e.mode, e.taskId, e.specificationId])).toEqual(
+      Array(3).fill(['specify', null, spec.id]),
+    );
+    // A stale run cannot checkpoint into the current one.
+    expect(
+      await store.saveSpecificationStage(spec.id, 1, 'product', {
+        executionId: randomUUID(),
+        provider: 'codex',
+        output: {},
+        completedAt: new Date().toISOString(),
+      }),
+    ).toBeNull();
+
+    const { tasks } = await h.service.approveSpecification(spec.id, 'lead');
+    const t = await store.getTask(tasks[0]!.task.id);
+    expect(t).toMatchObject({ specificationId: spec.id, requirementIds: ['FR-1'] });
+    expect((await store.getSpecification(spec.id))?.createdTaskIds).toEqual([t!.id]);
+    await expect(h.service.approveSpecification(spec.id, 'lead')).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+    expect(await store.nextSpecificationKey(h.projectId)).toBe('SPEC-002');
+  });
+
+  it('refuses a job or an execution that belongs to neither or both of a task and a specification', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    await expect(
+      store.enqueueJob({ type: 'run_task', idempotencyKey: randomUUID() } as never),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    // The database enforces it too, whatever the application sends.
+    await expect(
+      prisma.job.create({ data: { id: randomUUID(), type: 'run_task', idempotencyKey: randomUUID() } }),
+    ).rejects.toThrow(/Job_owner_check/);
+  });
+});

@@ -19,14 +19,23 @@ export const tokens = (n: number) =>
 export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>): string {
   const p = e.payload;
   const key = e.taskId ? (tasks.get(e.taskId)?.key ?? 'task') : '';
+  const spec = typeof p.specification === 'string' ? p.specification : '';
   switch (e.type) {
+    case 'specification.created':
+      return `${spec} created: ${String(p.title)}`;
+    case 'specification.transitioned':
+      return `${spec} ${String(p.from)} → ${String(p.to)}${p.reason ? ` · ${String(p.reason)}` : ''}`;
+    case 'specification.stage.completed':
+      return `${spec} ${String(p.stage)} done (${String(p.provider)})`;
+    case 'specification.validated':
+      return `${spec} plan ${p.passed ? 'passed' : 'failed'} validation`;
     case 'task.transitioned':
       return `${key} ${String(p.from)} → ${String(p.to)}${p.reason ? ` · ${String(p.reason)}` : ''}`;
     case 'agent.execution.started':
-      return `${key} ${String(p.provider)} ${String(p.mode)} started`;
+      return `${key || spec} ${String(p.provider)} ${String(p.role ?? p.mode)} started`;
     case 'agent.execution.completed':
     case 'agent.execution.failed':
-      return `${key} ${String(p.provider)} ${String(p.mode)} ${String(p.status)}`;
+      return `${key || spec} ${String(p.provider)} ${String(p.role ?? p.mode)} ${String(p.status)}`;
     case 'quality_gate.passed':
     case 'quality_gate.failed':
       return `${key} gate ${String(p.gate)} ${String(p.status)}`;
@@ -43,7 +52,7 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
     case 'agent.event': {
       const ev = p.event as { type?: string; text?: string; command?: string; path?: string } | undefined;
       const detail = ev?.command ?? ev?.path ?? ev?.text ?? '';
-      return `${key} ${ev?.type ?? 'event'} ${detail}`.trim();
+      return `${key || spec} ${ev?.type ?? 'event'} ${detail}`.trim();
     }
     default:
       return `${key} ${e.type}`.trim();

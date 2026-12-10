@@ -1,17 +1,17 @@
 # Next actions (highest value first)
 
-1. **Register the Jenkins job (user action).** Put `JENKINS_USER`, `JENKINS_API_TOKEN`, `GITHUB_USER` and `GITHUB_TOKEN` (fine-grained, read-only Contents on this repository) in `~/.config/software-factory/jenkins.env` (mode 600), then run `ci/jenkins-setup.sh`. It stores the GitHub credential in Jenkins, creates the job for `main` (polled every 5 minutes) and queues a build. Secrets never appear on the command line or in output.
+1. ~~Register the Jenkins job.~~ Done: job `software-factory` builds `main`. Kept for reference: Put `JENKINS_USER`, `JENKINS_API_TOKEN`, `GITHUB_USER` and `GITHUB_TOKEN` (fine-grained, read-only Contents on this repository) in `~/.config/software-factory/jenkins.env` (mode 600), then run `ci/jenkins-setup.sh`. It stores the GitHub credential in Jenkins, creates the job for `main` (polled every 5 minutes) and queues a build. Secrets never appear on the command line or in output.
 2. ~~Reduce provider run cost (R5).~~ Done (ADR 0008).
 3. ~~Findings verification.~~ Done (ADR 0012).
 4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.
 5. ~~Gate E.~~ Secret scan done (ADR 0012). Follow-up: dependency (OSV) and Semgrep scans as configurable gate E commands with severity thresholds.
-6. ~~M5 dashboard~~ and ~~M6 knowledge and context~~ done (ADR 0010/0011/0013). Next: M8 SDLC agents (idea → specification → decisions → task graph).
+6. ~~M5 dashboard~~, ~~M6 knowledge and context~~ and ~~M8 specification agents~~ done (ADR 0010/0011/0013/0015). M8 follow-ups: independent architecture review on a second provider, editing a specification before approval, a requirement → task → commit traceability view, and a live run of the specification pipeline (`spec create` without `mock`, quota required).
 7. **Workspace and artifact retention policy** plus an approval-expiry sweeper.
 8. **Bundle the CLI** (esbuild) so `factory` installs without tsx.
 
 ## How to resume
 
 ```bash
-docker compose up -d db && npx prisma migrate deploy && npm test   # expect 191 passed, 2 skipped; npm run test:e2e   # 5 passed
+docker compose up -d db && npx prisma migrate deploy && npm test   # expect 218 passed, 2 skipped; npm run test:e2e   # 6 passed
 npm run api & ./apps/cli/bin/factory.mjs doctor
 ```

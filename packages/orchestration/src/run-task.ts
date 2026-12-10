@@ -561,6 +561,7 @@ class TaskRun {
       id: executionId,
       projectId: this.project.id,
       taskId: this.task.id,
+      specificationId: null,
       provider,
       providerVersion: caps.version,
       mode,

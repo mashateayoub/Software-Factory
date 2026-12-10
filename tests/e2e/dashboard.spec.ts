@@ -182,3 +182,40 @@ test('knowledge: add an entry, see it in a task context, archive it', async ({ p
   await page.goto(`/ui/#task/${t.id}`);
   await expect(page.getByText('No project knowledge or related work applies to this task.')).toBeVisible();
 });
+
+test('specification: idea to approved plan, traced tasks and active decisions', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page.getByRole('button', { name: 'New specification' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New specification' });
+  await dialog.getByLabel('Title').fill('Expense tracker');
+  await dialog.getByLabel('Idea').fill('Households want to track shared expenses');
+  await dialog.getByRole('button', { name: 'Start' }).click();
+
+  // Agents run as a job; the page follows the live events until the plan waits for approval.
+  const panel = page.getByRole('article', { name: /SPEC-\d+ Expense tracker/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+  const pipeline = panel.getByRole('list', { name: 'Pipeline' });
+  await expect(pipeline).toContainText('Product manager(codex)');
+  await expect(pipeline).toContainText('Analyst review(claude-code)'); // critic on the other provider
+  await expect(panel.getByRole('cell', { name: 'FR-1' })).toBeVisible();
+
+  // Cancelling the confirmation creates nothing.
+  await panel.getByRole('button', { name: 'Approve' }).click();
+  const confirm = page.getByRole('alertdialog', { name: /Approve SPEC-\d+\?/ });
+  await expect(confirm).toContainText('This creates 1 task');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();
+  await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: /Plan/ }).click();
+  const created = panel.getByRole('button', { name: /TASK-\d+ MOCK task/ });
+  await expect(created).toBeVisible();
+  await created.click();
+  await expect(page.getByRole('dialog', { name: 'MOCK task' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await expect(page.getByRole('article', { name: /SPEC-\d+ ADR-1: MOCK decision/ })).toBeVisible();
+});
