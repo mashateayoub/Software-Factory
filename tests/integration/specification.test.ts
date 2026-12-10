@@ -2,7 +2,14 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mockSpecification } from '@factory/mock-provider';
-import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
+import {
+  InMemoryFactoryStore,
+  JobWorker,
+  makeEvent,
+  unanchoredScope,
+  validateSpecificationPlan,
+  type FactoryStore,
+} from '@factory/orchestration';
 import type { AgentExecutionRequest } from '@factory/contracts';
 import { approve, createHarness, implReport, type Harness } from '../support/harness.js';
 
@@ -352,5 +359,148 @@ describe('M8 specification workflow', () => {
       sandbox: 'read-only',
       modes: ['specify'],
     });
+  });
+});
+
+describe('Codex review 1 of PR #4: regressions', () => {
+  it('P2: a finished run never ends a newer run of the same specification', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: (req) => ({
+        ...specScript({})(req),
+        delayMs: req.role === 'product-manager' ? 800 : 0,
+      }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const run1 = runJob(h);
+    await new Promise((r) => setTimeout(r, 200));
+    // Another API process cancels and reruns while run 1's execution is still finishing.
+    const s = (await h.store.getSpecification(spec.id))!;
+    await h.store.transitionSpecification(
+      spec.id,
+      'DRAFTING',
+      'CANCELLED',
+      makeEvent(
+        'specification.transitioned',
+        { projectId: h.projectId, workflowId: spec.id, correlationId: 'c' },
+        'other-api',
+        {},
+      ),
+    );
+    await h.service.rerunSpecification(spec.id, 'lead');
+    expect(s.runNumber).toBe(1);
+    await run1;
+    // Run 1 stopped without touching run 2.
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'DRAFTING',
+      runNumber: 2,
+      stages: {},
+    });
+    await runJob(h);
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
+  });
+
+  it('P2: approved decisions are active before any generated task can be scheduled', async () => {
+    class Watch extends InMemoryFactoryStore {
+      decisionsAtFirstRun: number | null = null;
+      override async enqueueJob(...a: Parameters<InMemoryFactoryStore['enqueueJob']>) {
+        if (a[0].type === 'run_task' && this.decisionsAtFirstRun === null)
+          this.decisionsAtFirstRun = [...this.knowledge.values()].filter(
+            (k) => k.kind === 'decision' && k.status === 'active',
+          ).length;
+        return super.enqueueJob(...a);
+      }
+    }
+    const store = new Watch();
+    const h = await createHarness({ store, implement: noop, review, specify: specScript({}) });
+    await h.service.updateProject(h.projectId, { scheduling: { autoRun: true } }, 'lead');
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    await h.service.approveSpecification(spec.id, 'lead');
+    expect(store.decisionsAtFirstRun).toBe(1);
+  });
+
+  it('P2: undoing a failed approval also withdraws its decisions', async () => {
+    class FailGraph extends InMemoryFactoryStore {
+      override async createTask(...a: Parameters<InMemoryFactoryStore['createTask']>) {
+        if (a[0].specificationId) throw new Error('database unavailable');
+        return super.createTask(...a);
+      }
+    }
+    const h = await createHarness({
+      store: new FailGraph(),
+      implement: noop,
+      review,
+      specify: specScript({}),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    await expect(h.service.approveSpecification(spec.id, 'lead')).rejects.toThrow('database unavailable');
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    expect(await h.service.listKnowledge(h.projectId, { status: 'active' })).toEqual([]);
+  });
+
+  it('P2: repeated dependencies are rejected in a plan and collapsed for any task', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({
+        'solution-architect': (i) =>
+          design([
+            task('store', ['FR-1']),
+            task('remove', ['FR-2'], { dependsOn: i === 0 ? ['store', 'store'] : ['store'] }),
+          ]),
+      }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    const repair = h.implementer.requests.filter((r) => r.role === 'solution-architect')[1]!;
+    expect(repair.context.find((c) => c.kind === 'review-findings')!.content).toContain(
+      'lists store more than once in dependsOn',
+    );
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    const [a] = await h.service.createTaskGraph(
+      h.projectId,
+      {
+        tasks: [
+          { ref: 'a', title: 'a', objective: 'a', acceptanceCriteria: ['x'], allowedPaths: ['a/**'] },
+          {
+            ref: 'b',
+            title: 'b',
+            objective: 'b',
+            acceptanceCriteria: ['x'],
+            allowedPaths: ['b/**'],
+            dependsOn: ['a', 'a'],
+          },
+        ],
+      },
+      'lead',
+    );
+    const b = (await h.service.listTasks({ projectId: h.projectId })).find((t) => t.title === 'b')!;
+    expect(b.dependsOn).toEqual([a!.task.id]);
+  });
+
+  it.each(['**/**', '***', '*/**', '**/*', '*', '**/*.ts', '*/*/**'])(
+    'P2: rejects the whole-repository scope %s however it is spelled',
+    (glob) => expect(unanchoredScope(glob)).toBe(true),
+  );
+
+  it.each(['src/**', 'apps/web/**', '**/*.test.ts', 'docs/*.md', 'README.md', 'packages/*/src/**'])(
+    'accepts the anchored scope %s',
+    (glob) => expect(unanchoredScope(glob)).toBe(false),
+  );
+
+  it('P2: a plan with an equivalent whole-repository scope fails validation', () => {
+    const issues = validateSpecificationPlan(
+      product() as never,
+      design([task('a', ['FR-1'], { allowedPaths: ['**/**'] }), task('b', ['FR-2'])]) as never,
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({ code: 'unsafe-path', message: expect.stringContaining('**/**') }),
+    ]);
   });
 });

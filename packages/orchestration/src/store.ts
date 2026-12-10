@@ -293,7 +293,10 @@ export interface FactoryStore {
     state?: SpecificationState;
   }): Promise<SpecificationRecord[]>;
   nextSpecificationKey(projectId: string): Promise<string>;
-  /** Compare-and-set the state and append the audit event atomically. Throws if `from` is stale. */
+  /**
+   * Compare-and-set the state (and, with `guard`, the run number) and append the audit event
+   * atomically. Throws INVALID_TRANSITION if either is stale: a finished run can never move a newer one.
+   */
   transitionSpecification(
     id: string,
     from: SpecificationState,
@@ -305,6 +308,7 @@ export interface FactoryStore {
         'runNumber' | 'stages' | 'outcome' | 'createdTaskIds' | 'decidedBy' | 'decidedAt' | 'decisionNote'
       >
     >,
+    guard?: { runNumber: number },
   ): Promise<SpecificationRecord>;
   /**
    * Checkpoint one stage, only while the specification is DRAFTING in run `runNumber` (a cancelled

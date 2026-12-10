@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { resolve } from 'node:path';
-import { JobWorker } from '@factory/orchestration';
+import { JobWorker, makeEvent } from '@factory/orchestration';
 import { GhCliPullRequestHost } from '@factory/workspace-manager';
 import {
   CORRECT_MATH,
@@ -344,6 +344,46 @@ describe.skipIf(!enabled)('M8 specifications on PostgreSQL', () => {
       code: 'INVALID_TRANSITION',
     });
     expect(await store.nextSpecificationKey(h.projectId)).toBe('SPEC-002');
+  });
+
+  it('collapses repeated dependencies, and guards specification transitions by run number', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({
+      store,
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const created = await h.service.createTaskGraph(
+      h.projectId,
+      {
+        tasks: [
+          { ref: 'a', title: 'a', objective: 'a', acceptanceCriteria: ['x'], allowedPaths: ['a/**'] },
+          {
+            ref: 'b',
+            title: 'b',
+            objective: 'b',
+            acceptanceCriteria: ['x'],
+            allowedPaths: ['b/**'],
+            dependsOn: ['a', 'a'],
+          },
+        ],
+      },
+      'lead',
+    );
+    expect((await store.getTask(created[1]!.task.id))?.dependsOn).toEqual([created[0]!.task.id]);
+
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await h.service.cancelSpecification(spec.id, 'lead');
+    await h.service.rerunSpecification(spec.id, 'lead'); // run 2
+    const ev = makeEvent(
+      'specification.transitioned',
+      { projectId: h.projectId, correlationId: 'c' },
+      'old-run',
+    );
+    await expect(
+      store.transitionSpecification(spec.id, 'DRAFTING', 'FAILED', ev, {}, { runNumber: 1 }),
+    ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    expect(await store.getSpecification(spec.id)).toMatchObject({ state: 'DRAFTING', runNumber: 2 });
   });
 
   it('refuses a job or an execution that belongs to neither or both of a task and a specification', async () => {

@@ -528,6 +528,7 @@ export class PrismaFactoryStore implements FactoryStore {
     to: SpecificationState,
     audit: FactoryEvent,
     patch: Partial<SpecificationRecord> = {},
+    guard?: { runNumber: number },
   ) {
     const data: Prisma.SpecificationUpdateManyMutationInput = { state: to };
     if (patch.runNumber !== undefined) data.runNumber = patch.runNumber;
@@ -538,13 +539,21 @@ export class PrismaFactoryStore implements FactoryStore {
     if (patch.decidedAt !== undefined) data.decidedAt = patch.decidedAt ? new Date(patch.decidedAt) : null;
     if (patch.decisionNote !== undefined) data.decisionNote = patch.decisionNote;
     const row = await this.prisma.$transaction(async (tx) => {
-      const res = await tx.specification.updateMany({ where: { id, state: from }, data });
+      const res = await tx.specification.updateMany({
+        where: { id, state: from, ...(guard ? { runNumber: guard.runNumber } : {}) },
+        data,
+      });
       if (res.count !== 1) {
-        const cur = await tx.specification.findUnique({ where: { id }, select: { state: true, key: true } });
+        const cur = await tx.specification.findUnique({
+          where: { id },
+          select: { state: true, key: true, runNumber: true },
+        });
         if (!cur) throw new FactoryError('NOT_FOUND', `specification ${id}`);
         throw new FactoryError(
           'INVALID_TRANSITION',
-          `specification ${cur.key} is ${cur.state}, expected ${from}`,
+          cur.state !== from
+            ? `specification ${cur.key} is ${cur.state}, expected ${from}`
+            : `specification ${cur.key} is in run ${cur.runNumber}, not run ${guard?.runNumber}`,
         );
       }
       await tx.auditEvent.create({ data: auditData(audit) });

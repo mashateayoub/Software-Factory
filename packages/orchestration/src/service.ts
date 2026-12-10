@@ -211,7 +211,9 @@ export class FactoryService {
 
   /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
   async createTask(input: unknown, actor: string, trace?: TaskTrace): Promise<TaskRecord> {
-    const t = TaskCreateSchema.parse(input);
+    const parsed = TaskCreateSchema.parse(input);
+    // A dependency listed twice is one dependency (and would violate the dependency table's key).
+    const t = { ...parsed, dependsOn: [...new Set(parsed.dependsOn)] };
     const project = await this.getProject(t.projectId);
     const deps = await Promise.all(t.dependsOn.map((id) => this.store.getTask(id)));
     deps.forEach((d, i) => {
@@ -431,23 +433,8 @@ export class FactoryService {
     const traces = new Map(
       design.tasks.map((t) => [t.ref, { specificationId: spec.id, requirementIds: t.requirementIds }]),
     );
-    let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
-    try {
-      created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
-    } catch (e) {
-      const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(
-        (t) => t.specificationId === spec.id,
-      );
-      // Nothing was created: undo the approval so it can be retried. Otherwise keep it and say so.
-      if (!made.length)
-        await this.moveSpecification(
-          current,
-          'REVIEW_PENDING',
-          actor,
-          `task creation failed: ${(e as Error).message}`,
-        );
-      throw e;
-    }
+    // Decisions first: with auto-run, a created task can start at once and must already find them
+    // in its context.
     const decisionIds: string[] = [];
     for (const d of design.decisions) {
       const k = await this.store.createKnowledge({
@@ -473,6 +460,26 @@ export class FactoryService {
         createdBy: actor,
       });
       decisionIds.push(k.id);
+    }
+    let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
+    try {
+      created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
+    } catch (e) {
+      const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(
+        (t) => t.specificationId === spec.id,
+      );
+      // Nothing was created: undo the approval (and its decisions) so it can be retried.
+      // Otherwise keep it and say so.
+      if (!made.length) {
+        for (const k of decisionIds) await this.store.updateKnowledge(k, { status: 'archived' });
+        await this.moveSpecification(
+          current,
+          'REVIEW_PENDING',
+          actor,
+          `task creation failed: ${(e as Error).message}`,
+        );
+      }
+      throw e;
     }
     const e = makeEvent(
       'task_graph.created',

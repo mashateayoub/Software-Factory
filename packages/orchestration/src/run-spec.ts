@@ -21,7 +21,13 @@ import {
   type SpecificationStage,
   type SpecificationState,
 } from '@factory/contracts';
-import { assertSpecificationTransition, roleInstructions, validatePlan } from '@factory/domain';
+import {
+  assertSpecificationTransition,
+  roleInstructions,
+  unsafePathReason,
+  validatePlan,
+} from '@factory/domain';
+import { globToRegExp } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import type { WorkspaceManager } from '@factory/workspace-manager';
 import { assembleContext } from './context.js';
@@ -75,9 +81,31 @@ export function specificationOutputs(spec: SpecificationRecord): {
   };
 }
 
+/**
+ * Paths no reasonable scope should reach: an unrelated root file and a file deep under an unrelated
+ * top-level directory. A glob matching either is not anchored to any part of the repository.
+ */
+const SCOPE_PROBES = ['zz-factory-scope-probe.txt', 'zz-factory-scope-probe/deep/nested/file.ts'];
+
+/**
+ * Whether a glob reaches files anywhere in the repository, judged by the same matcher the policy
+ * engine enforces at run time (so equivalent spellings such as a doubled double star are caught).
+ */
+export function unanchoredScope(glob: string): boolean {
+  const re = globToRegExp(glob);
+  return SCOPE_PROBES.some((p) => re.test(p));
+}
+
 /** Deterministic validation of a plan, including that every task is acceptable to the task service. */
 export function validateSpecificationPlan(product: ProductSpec, design: ArchitectureDesign): PlanIssue[] {
   const issues = validatePlan(product, design);
+  for (const t of design.tasks)
+    for (const p of t.allowedPaths)
+      if (!unsafePathReason(p) && unanchoredScope(p))
+        issues.push({
+          code: 'unsafe-path',
+          message: `task ${t.ref} scope ${p}: matches files anywhere in the repository; scope it to specific directories or files`,
+        });
   for (const t of design.tasks) {
     const parsed = TaskCreateSchema.safeParse({
       projectId: 'validation',
@@ -152,6 +180,8 @@ export class SpecificationWorkflow {
 
 class SpecRun {
   private workspace: string | null = null;
+  /** The run this instance executes; every state change it makes is guarded by it. */
+  private readonly runNumber: number;
 
   constructor(
     private readonly deps: SpecificationWorkflowDeps,
@@ -162,7 +192,9 @@ class SpecRun {
       running: Map<string, { provider: ProviderId; executionId: string }>;
       cancelRequested: Set<string>;
     },
-  ) {}
+  ) {
+    this.runNumber = spec.runNumber;
+  }
 
   private get ids() {
     return { projectId: this.project.id, workflowId: this.spec.id, correlationId: this.correlationId };
@@ -190,16 +222,23 @@ class SpecRun {
       to,
       reason,
     });
-    this.spec = await this.deps.store.transitionSpecification(this.spec.id, this.spec.state, to, e, {
-      outcome: { ...this.spec.outcome, ...outcome, reason },
-    });
+    this.spec = await this.deps.store.transitionSpecification(
+      this.spec.id,
+      this.spec.state,
+      to,
+      e,
+      { outcome: { ...this.spec.outcome, ...outcome, reason } },
+      { runNumber: this.runNumber },
+    );
     this.deps.bus.publish(e);
   }
 
   /** End the run as FAILED (or CANCELLED if a cancel was requested), unless it already left DRAFTING. */
   private async stop(reason: string, outcome: Record<string, unknown> = {}): Promise<never> {
     const fresh = await this.deps.store.getSpecification(this.spec.id);
-    if (fresh) this.spec = fresh;
+    // A newer run was started (e.g. cancel, then rerun): this run's outcome must not end it.
+    if (!fresh || fresh.runNumber !== this.runNumber) throw new StopSpec(reason);
+    this.spec = fresh;
     if (this.spec.state === 'DRAFTING')
       await this.to(
         this.shared.cancelRequested.has(this.spec.id) ? 'CANCELLED' : 'FAILED',

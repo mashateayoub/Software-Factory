@@ -242,11 +242,17 @@ export class InMemoryFactoryStore implements FactoryStore {
     to: SpecificationState,
     audit: FactoryEvent,
     patch: Partial<SpecificationRecord> = {},
+    guard?: { runNumber: number },
   ) {
     const x = this.specifications.get(id);
     if (!x) throw new FactoryError('NOT_FOUND', `specification ${id}`);
     if (x.state !== from)
       throw new FactoryError('INVALID_TRANSITION', `specification ${x.key} is ${x.state}, expected ${from}`);
+    if (guard && x.runNumber !== guard.runNumber)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `specification ${x.key} is in run ${x.runNumber}, not run ${guard.runNumber}`,
+      );
     Object.assign(x, clone(patch), { state: to, updatedAt: iso() });
     this.audit.push(clone(audit));
     return clone(x);

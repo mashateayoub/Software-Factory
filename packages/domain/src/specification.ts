@@ -66,6 +66,12 @@ export function validatePlan(spec: ProductSpec, design: ArchitectureDesign): Pla
   }
   const covered = new Set<string>();
   for (const t of design.tasks) {
+    const repeated = t.dependsOn.filter((d, i) => t.dependsOn.indexOf(d) !== i);
+    if (repeated.length)
+      issues.push({
+        code: 'graph',
+        message: `task ${t.ref} lists ${[...new Set(repeated)].join(', ')} more than once in dependsOn`,
+      });
     for (const id of t.requirementIds) {
       if (!reqIds.has(id))
         issues.push({
