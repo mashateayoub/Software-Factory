@@ -16,6 +16,7 @@ import {
   type ContextItem,
   type PlanIssue,
   type ProductSpec,
+  type ProviderHealth,
   type ProviderId,
   type RequirementsAnalysis,
   type SpecificationStage,
@@ -123,6 +124,26 @@ export function validateSpecificationPlan(product: ProductSpec, design: Architec
       });
   }
   return issues;
+}
+
+/**
+ * The critic runs on a different healthy provider whenever one exists, even when the same provider
+ * was requested for both roles. The alternative comes from the preference order, which never
+ * contains the mock provider: an all-mock run (chosen to spend no quota) is never switched to a
+ * paid provider.
+ */
+export function independentCritic(
+  author: ProviderId,
+  critic: ProviderId,
+  health: ProviderHealth[],
+  preference: readonly ProviderId[],
+): { provider: ProviderId; reason: string | null } {
+  if (critic !== author || author === 'mock') return { provider: critic, reason: null };
+  const healthy = new Set(health.filter((h) => h.status === 'healthy').map((h) => h.provider));
+  const other = preference.find((p) => p !== author && healthy.has(p));
+  return other
+    ? { provider: other, reason: `critic must be independent of the author: ${other} instead of ${critic}` }
+    : { provider: critic, reason: 'no second healthy provider: the critic runs on the author provider' };
 }
 
 /** Blocking critique triggers the one bounded revision. */
@@ -363,10 +384,19 @@ class SpecRun {
     });
     if ('blocked' in decision)
       return this.stop('no healthy provider for specification work', { routing: decision.reasons });
+    const critic = independentCritic(
+      decision.implementer,
+      decision.reviewer,
+      health,
+      this.deps.config.providerPreference,
+    );
     return {
       author: decision.implementer,
-      critic: decision.reviewer,
-      reasons: decision.reasons.map((r) => r.replace('implementer', 'author').replace('reviewer', 'critic')),
+      critic: critic.provider,
+      reasons: [
+        ...decision.reasons.map((r) => r.replace('implementer', 'author').replace('reviewer', 'critic')),
+        ...(critic.reason ? [critic.reason] : []),
+      ],
     };
   }
 

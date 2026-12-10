@@ -5,6 +5,7 @@ import { mockSpecification } from '@factory/mock-provider';
 import {
   InMemoryFactoryStore,
   JobWorker,
+  independentCritic,
   makeEvent,
   unanchoredScope,
   validateSpecificationPlan,
@@ -502,5 +503,38 @@ describe('Codex review 1 of PR #4: regressions', () => {
     expect(issues).toEqual([
       expect.objectContaining({ code: 'unsafe-path', message: expect.stringContaining('**/**') }),
     ]);
+  });
+
+  it('P2: the critic runs on the other provider even when the same one was requested for both', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification(
+      { projectId: h.projectId, title: 'x', idea: 'y', authorProvider: 'codex', criticProvider: 'codex' },
+      'pm',
+    );
+    await runJob(h);
+    expect(h.reviewer.requests.map((r) => r.role)).toEqual(['business-analyst']); // claude-code
+    expect((await h.service.getSpecification(spec.id)).outcome.routing).toEqual(
+      expect.arrayContaining(['critic must be independent of the author: claude-code instead of codex']),
+    );
+  });
+
+  it('keeps a same-provider critic only without a second healthy provider, and never upgrades mock', () => {
+    const up = (provider: 'codex' | 'claude-code' | 'mock') => ({ provider, status: 'healthy' }) as never;
+    const down = (provider: 'codex' | 'claude-code') => ({ provider, status: 'unavailable' }) as never;
+    const pref = ['codex', 'claude-code'] as const;
+    expect(independentCritic('codex', 'codex', [up('codex'), up('claude-code')], pref).provider).toBe(
+      'claude-code',
+    );
+    expect(independentCritic('codex', 'codex', [up('codex'), down('claude-code')], pref)).toMatchObject({
+      provider: 'codex',
+      reason: expect.stringContaining('no second healthy provider'),
+    });
+    expect(
+      independentCritic('mock', 'mock', [up('mock'), up('codex'), up('claude-code')], pref).provider,
+    ).toBe('mock');
+    expect(independentCritic('codex', 'claude-code', [up('codex'), up('claude-code')], pref)).toEqual({
+      provider: 'claude-code',
+      reason: null,
+    });
   });
 });
