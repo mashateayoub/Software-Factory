@@ -389,10 +389,19 @@ export class FactoryService {
       actor,
       { specification: spec.key, from: spec.state, to, reason },
     );
+    // The reason shown with the state is the one that moved it there, never a stale earlier one.
+    const outcome = { ...(patch.outcome ?? spec.outcome), reason };
     // Guarded by the run the caller read: a decision about one run never applies to a newer run.
-    const next = await this.store.transitionSpecification(spec.id, spec.state, to, e, patch, {
-      runNumber: spec.runNumber,
-    });
+    const next = await this.store.transitionSpecification(
+      spec.id,
+      spec.state,
+      to,
+      e,
+      { ...patch, outcome },
+      {
+        runNumber: spec.runNumber,
+      },
+    );
     this.bus.publish(e);
     return next;
   }
@@ -490,8 +499,9 @@ export class FactoryService {
       }
       throw e;
     }
+    // createTaskGraph already published task_graph.created; this records what the approval produced.
     const e = makeEvent(
-      'task_graph.created',
+      'specification.tasks.created',
       { projectId: spec.projectId, workflowId: spec.id, correlationId: randomUUID() },
       actor,
       {
@@ -505,6 +515,7 @@ export class FactoryService {
       createdTaskIds: created.map((c) => c.task.id),
       outcome: {
         ...current.outcome,
+        reason: `approved: ${created.length} task${created.length === 1 ? '' : 's'} created, ${decisionIds.length} decision${decisionIds.length === 1 ? '' : 's'} activated`,
         decisionKnowledgeIds: decisionIds,
         taskRefs: Object.fromEntries(created.map((c) => [c.ref, c.task.id])),
       },

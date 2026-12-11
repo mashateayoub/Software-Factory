@@ -27,6 +27,10 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `${spec} ${String(p.from)} → ${String(p.to)}${p.reason ? ` · ${String(p.reason)}` : ''}`;
     case 'specification.stage.completed':
       return `${spec} ${String(p.stage)} done (${String(p.provider)})`;
+    case 'specification.tasks.created': {
+      const n = Array.isArray(p.tasks) ? p.tasks.length : 0;
+      return `${spec} approved: ${n} task${n === 1 ? '' : 's'} created, ${String(p.decisions)} decision${p.decisions === 1 ? '' : 's'} activated`;
+    }
     case 'specification.validated':
       return `${spec} plan ${p.passed ? 'passed' : 'failed'} validation`;
     case 'task.transitioned':

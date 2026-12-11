@@ -117,10 +117,10 @@ export function App() {
     if (e.workflowId && e.type.startsWith('specification.')) {
       void qc.invalidateQueries({ queryKey: ['specs', pid] });
       void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
-      if (e.type === 'specification.transitioned') void qc.invalidateQueries({ queryKey: ['knowledge'] });
+      // Decisions become active knowledge when the approval's tasks are created, after the transition.
+      if (e.type === 'specification.transitioned' || e.type === 'specification.tasks.created')
+        void qc.invalidateQueries({ queryKey: ['knowledge'] });
     }
-    if (e.type === 'task_graph.created' && e.workflowId)
-      void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
     if (e.taskId) {
       void qc.invalidateQueries({ queryKey: ['task', e.taskId] });
       void qc.invalidateQueries({ queryKey: ['diff', e.taskId] });
