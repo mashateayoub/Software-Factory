@@ -793,3 +793,33 @@ describe('Codex review 6 of PR #4: regressions', () => {
     expect(await h.service.listTasks({ projectId: h.projectId })).toEqual([]);
   });
 });
+
+describe('M8 live run: how a human decision is recorded', () => {
+  it('records approval once, and the status line names the decision rather than the earlier stage', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    expect((await h.service.getSpecification(spec.id)).outcome.reason).toBe(
+      'specification, analysis and plan ready for human approval',
+    );
+    const { specification } = await h.service.approveSpecification(spec.id, 'lead');
+    expect(specification.outcome.reason).toBe('approved: 2 tasks created, 1 decision activated');
+    const audit = await h.store.listAudit({ projectId: h.projectId, limit: 1000 });
+    const count = (type: string) => audit.filter((e) => e.type === type).length;
+    // One task graph, recorded once; the approval's own record is a specification event.
+    expect(count('task_graph.created')).toBe(1);
+    expect(count('specification.tasks.created')).toBe(1);
+    expect(audit.find((e) => e.type === 'specification.tasks.created')).toMatchObject({
+      workflowId: spec.id,
+      payload: { specification: 'SPEC-001', decisions: 1 },
+    });
+
+    const s2 = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    expect((await h.service.rejectSpecification(s2.id, 'lead', { note: 'too broad' })).outcome.reason).toBe(
+      'rejected: too broad',
+    );
+    const s3 = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    expect((await h.service.cancelSpecification(s3.id, 'lead')).outcome.reason).toBe('cancelled');
+  });
+});
