@@ -72,7 +72,10 @@ export function describeModelSettings(s: Partial<Record<ProviderId, ProviderMode
     ].join(', ');
   return (['claude-code', 'codex'] as const).map((p) => {
     const ps = s[p] ?? {};
-    const modes = Object.entries(ps.modes ?? {}).map(([mode, c]) => `; ${mode}: ${part(c)}`);
+    // A mode inherits what it does not override, exactly as `modelChoice` resolves it.
+    const modes = Object.entries(ps.modes ?? {}).map(
+      ([mode, c]) => `; ${mode}: ${part({ model: c.model ?? ps.model, effort: c.effort ?? ps.effort })}`,
+    );
     return `${p}: ${part(ps)}${modes.join('')}`;
   });
 }

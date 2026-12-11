@@ -28,7 +28,11 @@ describe('model and effort settings from the environment', () => {
       codex: { modes: { review: { effort: 'xhigh' }, implement: { model: 'gpt-fast' } } },
     });
     expect(describeModelSettings(s)[0]).toBe(
-      'claude-code: model claude-opus-5-5, effort medium; review: model provider default, effort max',
+      'claude-code: model claude-opus-5-5, effort medium; review: model claude-opus-5-5, effort max',
+    );
+    // Codex review 1 of PR #10: a mode that overrides one setting inherits the other, as executions do.
+    expect(describeModelSettings(s)[1]).toBe(
+      'codex: model provider default, effort provider default; implement: model gpt-fast, effort provider default; review: model provider default, effort xhigh',
     );
   });
 
