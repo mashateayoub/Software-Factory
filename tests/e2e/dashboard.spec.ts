@@ -195,8 +195,9 @@ test('specification: idea to approved plan, traced tasks and active decisions', 
   const panel = page.getByRole('article', { name: /SPEC-\d+ Expense tracker/ });
   await expect(panel.getByText('Awaiting approval')).toBeVisible();
   const pipeline = panel.getByRole('list', { name: 'Pipeline' });
-  await expect(pipeline).toContainText('Product manager(codex)');
-  await expect(pipeline).toContainText('Analyst review(claude-code)'); // critic on the other provider
+  // Default roles (ADR 0016): Claude Code authors, Codex critiques on the other provider.
+  await expect(pipeline).toContainText('Product manager(claude-code)');
+  await expect(pipeline).toContainText('Analyst review(codex)');
   await expect(panel.getByRole('cell', { name: 'FR-1' })).toBeVisible();
 
   // Cancelling the confirmation creates nothing.
