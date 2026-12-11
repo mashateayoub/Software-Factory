@@ -27,6 +27,7 @@ import type {
   NewTask,
   ProjectRecord,
   ReviewRecord,
+  SettingRecord,
   SpecificationRecord,
   SpecificationStageRecord,
   StepRecord,
@@ -125,6 +126,15 @@ function auditData(e: FactoryEvent): Prisma.AuditEventCreateInput {
     payload: json(e.payload),
   };
 }
+
+type SettingRow = Prisma.FactorySettingGetPayload<object>;
+const toSetting = (r: SettingRow): SettingRecord => ({
+  key: r.key,
+  value: r.value,
+  version: r.version,
+  updatedAt: r.updatedAt.toISOString(),
+  updatedBy: r.updatedBy,
+});
 
 type ExecRow = Prisma.AgentExecutionGetPayload<object>;
 const toExecution = (r: ExecRow): ExecutionRecord => ({
@@ -716,6 +726,54 @@ export class PrismaFactoryStore implements FactoryStore {
       for (const e of effects.events ?? []) await tx.auditEvent.create({ data: auditData(e) });
       return toApproval(await tx.approval.findUniqueOrThrow({ where: { id } }));
     });
+  }
+
+  async getSetting(key: string): Promise<SettingRecord | null> {
+    const r = await this.prisma.factorySetting.findUnique({ where: { key } });
+    return r ? toSetting(r) : null;
+  }
+  async saveSetting(
+    key: string,
+    value: unknown,
+    expectedVersion: number,
+    actor: string,
+    audit: FactoryEvent,
+  ) {
+    const conflict = (current: number) =>
+      new FactoryError(
+        'INVALID_TRANSITION',
+        `setting ${key} changed since it was read (version ${current}, expected ${expectedVersion})`,
+        {
+          current,
+          expected: expectedVersion,
+        },
+      );
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const data = { value: json(value), updatedAt: new Date(), updatedBy: actor };
+        if (expectedVersion === 0) {
+          // Unique key: a concurrent first save fails with P2002 below.
+          await tx.factorySetting.create({ data: { key, version: 1, ...data } });
+        } else {
+          const { count } = await tx.factorySetting.updateMany({
+            where: { key, version: expectedVersion },
+            data: { ...data, version: { increment: 1 } },
+          });
+          if (count === 0) {
+            const now = await tx.factorySetting.findUnique({ where: { key } });
+            throw conflict(now?.version ?? 0);
+          }
+        }
+        await tx.auditEvent.create({ data: auditData(audit) });
+        return toSetting((await tx.factorySetting.findUnique({ where: { key } }))!);
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        const now = await this.prisma.factorySetting.findUnique({ where: { key } });
+        throw conflict(now?.version ?? 0);
+      }
+      throw e;
+    }
   }
 
   async appendAudit(e: FactoryEvent) {

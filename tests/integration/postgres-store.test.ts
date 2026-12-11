@@ -396,4 +396,29 @@ describe.skipIf(!enabled)('M8 specifications on PostgreSQL', () => {
       prisma.job.create({ data: { id: randomUUID(), type: 'run_task', idempotencyKey: randomUUID() } }),
     ).rejects.toThrow(/Job_owner_check/);
   });
+
+  it('saves factory settings with compare-and-set and an audit event in the same transaction', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const key = `test-${randomUUID()}`;
+    const ev = (n: number) =>
+      makeEvent('settings.updated', { projectId: 'factory', correlationId: randomUUID() }, 'ops', { key, n });
+    expect(await store.getSetting(key)).toBeNull();
+    const first = await store.saveSetting(key, { codex: { effort: 'high' } }, 0, 'ops', ev(1));
+    expect(first).toMatchObject({ key, version: 1, updatedBy: 'ops', value: { codex: { effort: 'high' } } });
+    // A second first-save and a save based on an old version are both refused, and leave no audit.
+    await expect(store.saveSetting(key, {}, 0, 'other', ev(2))).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+      details: { current: 1, expected: 0 },
+    });
+    expect((await store.saveSetting(key, { codex: {} }, 1, 'ops', ev(3))).version).toBe(2);
+    await expect(store.saveSetting(key, {}, 1, 'other', ev(4))).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+    expect(await store.getSetting(key)).toMatchObject({ version: 2, value: { codex: {} } });
+    const audit = (await store.listAudit({ projectId: 'factory', limit: 1000 })).filter(
+      (e) => e.payload.key === key,
+    );
+    expect(audit.map((e) => e.payload.n)).toEqual([1, 3]);
+    await prisma.factorySetting.delete({ where: { key } });
+  });
 });

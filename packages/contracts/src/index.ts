@@ -8,3 +8,4 @@ export * from './gates.js';
 export * from './events.js';
 export * from './knowledge.js';
 export * from './specification.js';
+export * from './settings.js';

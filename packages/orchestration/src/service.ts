@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
+import { z } from 'zod';
 import {
+  EFFORT_LEVELS,
+  EXECUTION_MODES,
   ExecutionModeSchema,
+  FACTORY_SCOPE,
   FactoryError,
   KnowledgeCreateSchema,
   KnowledgeKindSchema,
   KnowledgeStatusSchema,
   KnowledgeUpdateSchema,
+  ModelSettingsSchema,
   ProjectCreateSchema,
   ProjectUpdateSchema,
   SpecificationCreateSchema,
@@ -15,6 +20,8 @@ import {
   SpecificationStateSchema,
   TaskCreateSchema,
   TaskGraphCreateSchema,
+  overlayModelSettings,
+  type ModelSettingsView,
   type ProviderCapabilities,
   type ProviderHealth,
   type TaskState,
@@ -29,7 +36,7 @@ import {
 import { git } from '@factory/workspace-manager';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
-import type { Orchestrator } from './run-task.js';
+import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
 import {
@@ -147,6 +154,53 @@ export class FactoryService {
       for (const t of await this.store.listTasks({ projectId: id, state: 'READY' }))
         await enqueueTaskRun(this.store, this.bus, t, 'scheduler', 'auto-run enabled');
     return project;
+  }
+
+  /**
+   * Model and effort settings: what was saved in the factory, what the environment sets, and what
+   * executions use (saved overlaid on environment; anything unset is the provider CLI's default).
+   */
+  async getModelSettings(): Promise<ModelSettingsView & { version: number }> {
+    const saved = await this.store.getSetting(MODEL_SETTINGS_KEY);
+    const environment = this.orchestrator.config.modelSettings ?? {};
+    const parsed = ModelSettingsSchema.safeParse(saved?.value ?? {});
+    const savedSettings = parsed.success ? parsed.data : {};
+    return {
+      saved: savedSettings,
+      environment,
+      effective: overlayModelSettings(environment, savedSettings),
+      effortLevels: EFFORT_LEVELS,
+      modes: EXECUTION_MODES,
+      version: saved?.version ?? 0,
+      updatedAt: saved?.updatedAt ?? null,
+      updatedBy: saved?.updatedBy ?? null,
+    };
+  }
+
+  /**
+   * Replace the saved model settings. `version` is the one the caller read: if someone saved in the
+   * meantime the update is refused (409) rather than silently overwriting their change. Applies to the
+   * next execution; running executions keep what they started with.
+   */
+  async updateModelSettings(input: unknown, actor: string) {
+    const { settings, version } = z
+      .object({ settings: ModelSettingsSchema, version: z.number().int().min(0) })
+      .strict()
+      .parse(input);
+    const before = await this.getModelSettings();
+    const e = makeEvent(
+      'settings.updated',
+      { projectId: FACTORY_SCOPE, correlationId: randomUUID() },
+      actor,
+      {
+        key: MODEL_SETTINGS_KEY,
+        before: before.saved,
+        after: settings,
+      },
+    );
+    await this.store.saveSetting(MODEL_SETTINGS_KEY, settings, version, actor, e);
+    this.bus.publish(e);
+    return this.getModelSettings();
   }
 
   /** Reported provider usage of a project against its budget. */

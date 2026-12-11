@@ -680,6 +680,38 @@ spec.command('cancel <id>').action(async (id: string) => {
   out(s, () => console.log(`${s.key}: ${s.state}`));
 });
 
+const settings = program.command('settings').description('Factory-wide settings');
+settings
+  .command('models')
+  .description(
+    'Model and effort per provider and mode, and where each value comes from (edit in the dashboard)',
+  )
+  .action(async () => {
+    const v = await client().get<Json>('/settings/models');
+    const source = (provider: string, mode: string | null, field: 'model' | 'effort') => {
+      const at = (s: Json) => (mode ? s[provider]?.modes?.[mode]?.[field] : s[provider]?.[field]);
+      return at(v.saved) ? 'saved' : at(v.environment) ? 'env' : null;
+    };
+    const rows: Json[] = [];
+    for (const provider of ['claude-code', 'codex']) {
+      const p = v.effective[provider] ?? {};
+      for (const mode of [null, ...(v.modes as string[])]) {
+        const own = mode ? p.modes?.[mode] : p;
+        if (mode && !own) continue; // a mode without overrides uses the provider row
+        const cell = (field: 'model' | 'effort') => {
+          const value = own?.[field] ?? (mode ? p[field] : undefined);
+          const from = source(provider, mode, field) ?? (mode && p[field] ? 'inherited' : null);
+          return value ? `${value} (${from})` : 'provider default';
+        };
+        rows.push({ provider, mode: mode ?? 'all modes', model: cell('model'), effort: cell('effort') });
+      }
+    }
+    out(v, () => {
+      table(rows);
+      if (v.updatedBy) console.log(`saved by ${v.updatedBy} at ${v.updatedAt} (version ${v.version})`);
+    });
+  });
+
 program
   .command('roles')
   .description('The agent organization: each role, what it may do and what it returns')

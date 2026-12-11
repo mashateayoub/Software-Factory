@@ -59,7 +59,7 @@ npm run web:dev                    # development: Vite on :5173, proxying the AP
 npm run test:e2e                   # Playwright end-to-end tests (uses the installed Chrome)
 ```
 
-The dashboard (shadcn/ui, light and dark) shows a **board** of tasks by stage, a **dependency view**, live **activity**, each task's overview, diff, executions and review, and an **approvals** panel where merges are approved through a confirmation dialog. Project settings (auto-run, budgets) and task-graph import live in the ⋯ menu.
+The dashboard (shadcn/ui, light and dark) shows a **board** of tasks by stage, a **dependency view**, live **activity**, each task's overview, diff, executions and review, and an **approvals** panel where merges are approved through a confirmation dialog. Project settings (auto-run, budgets), **models and effort** (per provider and per mode, factory-wide; applies to the next execution, no restart) and task-graph import live in the ⋯ menu. `factory settings models` shows the same settings and where each value comes from.
 
 ### From an idea to tasks (specification agents)
 

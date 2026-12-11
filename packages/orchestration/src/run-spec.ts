@@ -35,7 +35,7 @@ import { assembleContext } from './context.js';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
-import { modelChoice, type OrchestratorConfig } from './run-task.js';
+import { effectiveModelSettings, modelChoice, type OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
 
 export interface SpecificationWorkflowDeps {
@@ -524,6 +524,12 @@ class SpecRun {
     );
     await mkdir(dir, { recursive: true });
     const eventsArtifact = join(dir, `${stage}-${provider}-${executionId}.events.jsonl`);
+    // Read now, not at startup: a setting saved in the dashboard applies to the next execution.
+    const choice = modelChoice(
+      await effectiveModelSettings(this.deps.store, this.deps.config),
+      provider,
+      'specify',
+    );
     await this.deps.store.createExecution({
       id: executionId,
       projectId: this.project.id,
@@ -539,7 +545,11 @@ class SpecRun {
       eventsArtifact,
       contextManifest: assembled.manifest,
     });
-    await this.emit('agent.execution.started', { provider, mode: 'specify', stage, role }, executionId);
+    await this.emit(
+      'agent.execution.started',
+      { provider, mode: 'specify', stage, role, ...choice },
+      executionId,
+    );
     const caps2 = [this.deps.config.maxBudgetUsdPerExecution, remainingBudgetUsd].filter(
       (v): v is number => typeof v === 'number',
     );
@@ -551,7 +561,7 @@ class SpecRun {
       correlationId: this.correlationId,
       mode: 'specify',
       role,
-      ...modelChoice(this.deps.config, provider, 'specify'),
+      ...choice,
       systemInstructions: `${SPEC_SYSTEM_INSTRUCTIONS}\n\n${roleInstructions(role)}`,
       taskSpecification: text,
       acceptanceCriteria: criteria,

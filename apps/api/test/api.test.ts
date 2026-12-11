@@ -222,4 +222,46 @@ describe('dashboard support', () => {
     const doc = await call('GET', '/openapi.json');
     expect(Object.keys(doc.body.paths)).toContain('/specifications/{id}/approve');
   });
+
+  it('reads and saves model settings: validated, versioned, audited, and listed in OpenAPI', async () => {
+    const view = await call('GET', '/settings/models');
+    expect(view.body).toMatchObject({
+      saved: {},
+      environment: {},
+      effective: {},
+      version: 0,
+      updatedBy: null,
+    });
+    expect(view.body.effortLevels.codex).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
+
+    const settings = {
+      codex: { modes: { review: { effort: 'xhigh' } } },
+      'claude-code': { effort: 'medium' },
+    };
+    const saved = await call('PUT', '/settings/models', { settings, version: 0 });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body).toMatchObject({
+      saved: settings,
+      effective: settings,
+      version: 1,
+      updatedBy: 'alice',
+    });
+    // Someone else's edit based on the old version is refused, not silently overwritten.
+    expect((await call('PUT', '/settings/models', { settings: {}, version: 0 })).status).toBe(409);
+    // Invalid values are rejected: an effort Codex does not accept, an unknown key.
+    expect(
+      (await call('PUT', '/settings/models', { settings: { codex: { effort: 'max' } }, version: 1 })).status,
+    ).toBe(400);
+    expect((await call('PUT', '/settings/models', { settings: { gpt: {} }, version: 1 })).status).toBe(400);
+    const audit = await call('GET', '/audit?projectId=factory');
+    expect(
+      audit.body.some(
+        (e: { type: string; actor: string }) => e.type === 'settings.updated' && e.actor === 'alice',
+      ),
+    ).toBe(true);
+    // Back to empty for the other tests.
+    expect((await call('PUT', '/settings/models', { settings: {}, version: 1 })).body.version).toBe(2);
+    const doc = await call('GET', '/openapi.json');
+    expect(Object.keys(doc.body.paths)).toContain('/settings/models');
+  });
 });

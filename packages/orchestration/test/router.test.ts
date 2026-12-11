@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderHealth, ProviderId } from '@factory/contracts';
-import { DEFAULT_ORCHESTRATOR_CONFIG, modelChoice, reviewerOrder, routeTask } from '../src/index.js';
+import { modelChoice, reviewerOrder, routeTask } from '../src/index.js';
+import { overlayModelSettings, type ModelSettings } from '@factory/contracts';
 
 const h = (provider: ProviderId, status: ProviderHealth['status'] = 'healthy'): ProviderHealth => ({
   provider,
@@ -111,18 +112,25 @@ describe('routeTask with a separate reviewer order', () => {
 });
 
 describe('modelChoice', () => {
-  const config = {
-    ...DEFAULT_ORCHESTRATOR_CONFIG,
-    modelSettings: {
-      codex: { model: 'gpt-a', effort: 'medium', modes: { review: { effort: 'xhigh' } } },
-      'claude-code': { modes: { implement: { model: 'claude-b' } } },
-    },
+  const settings: ModelSettings = {
+    codex: { model: 'gpt-a', effort: 'medium', modes: { review: { effort: 'xhigh' } } },
+    'claude-code': { modes: { implement: { model: 'claude-b' } } },
   };
   it('takes the mode setting, else the provider setting, else nothing; model and effort independently', () => {
-    expect(modelChoice(config, 'codex', 'implement')).toEqual({ model: 'gpt-a', effort: 'medium' });
-    expect(modelChoice(config, 'codex', 'review')).toEqual({ model: 'gpt-a', effort: 'xhigh' });
-    expect(modelChoice(config, 'claude-code', 'implement')).toEqual({ model: 'claude-b' });
-    expect(modelChoice(config, 'claude-code', 'review')).toEqual({});
-    expect(modelChoice(DEFAULT_ORCHESTRATOR_CONFIG, 'mock', 'specify')).toEqual({});
+    expect(modelChoice(settings, 'codex', 'implement')).toEqual({ model: 'gpt-a', effort: 'medium' });
+    expect(modelChoice(settings, 'codex', 'review')).toEqual({ model: 'gpt-a', effort: 'xhigh' });
+    expect(modelChoice(settings, 'claude-code', 'implement')).toEqual({ model: 'claude-b' });
+    expect(modelChoice(settings, 'claude-code', 'review')).toEqual({});
+    expect(modelChoice(settings, 'mock', 'specify')).toEqual({});
+  });
+  it('overlays saved settings on the environment field by field', () => {
+    const environment: ModelSettings = {
+      codex: { model: 'gpt-env', effort: 'low', modes: { review: { model: 'gpt-r' } } },
+    };
+    const saved: ModelSettings = { codex: { effort: 'high', modes: { review: { effort: 'xhigh' } } } };
+    expect(overlayModelSettings(environment, saved)).toEqual({
+      codex: { model: 'gpt-env', effort: 'high', modes: { review: { model: 'gpt-r', effort: 'xhigh' } } },
+    });
+    expect(overlayModelSettings(environment, {})).toEqual(environment);
   });
 });
