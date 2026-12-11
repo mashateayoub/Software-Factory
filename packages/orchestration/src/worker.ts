@@ -4,7 +4,7 @@ import { FactoryError, type ErrorCode } from '@factory/contracts';
 import { ACTIVE_STATES, canTransition } from '@factory/domain';
 import { makeEvent } from './events.js';
 import type { Orchestrator } from './run-task.js';
-import type { SpecificationWorkflow } from './run-spec.js';
+import { specificationJobRun, type SpecificationWorkflow } from './run-spec.js';
 import type { FactoryStore, JobRecord } from './store.js';
 
 export interface JobWorkerOptions {
@@ -110,7 +110,11 @@ export class JobWorker {
       if (job.type === 'run_specification') {
         if (!this.opts.specifications || !job.specificationId)
           throw new FactoryError('VALIDATION_FAILED', 'this worker does not run specification jobs');
-        const spec = await this.opts.specifications.run(job.specificationId, { correlationId: job.id });
+        const runNumber = specificationJobRun(job.idempotencyKey) ?? undefined;
+        const spec = await this.opts.specifications.run(job.specificationId, {
+          correlationId: job.id,
+          ...(runNumber !== undefined ? { runNumber } : {}),
+        });
         cancelled = spec.state === 'CANCELLED';
       } else {
         if (!job.taskId) throw new FactoryError('VALIDATION_FAILED', `${job.type} job without a task`);
@@ -188,6 +192,9 @@ export class JobWorker {
     await this.store.appendAudit(
       makeEvent('job.failed', ids, 'job-worker', { jobId: job.id, attempts: job.attempts, error: message }),
     );
+    // Only the run this job was enqueued for may be failed: never a newer run started since.
+    const run = specificationJobRun(job.idempotencyKey);
+    if (run === null || run !== spec.runNumber) return;
     if (this.opts.specifications?.isActive(id) || spec.state !== 'DRAFTING') return;
     await this.store
       .transitionSpecification(
@@ -201,6 +208,7 @@ export class JobWorker {
           reason: `job dead-lettered: ${message}`,
         }),
         { outcome: { ...spec.outcome, reason: `job dead-lettered: ${message}` } },
+        { runNumber: run },
       )
       .catch((e: unknown) => {
         if (!(e instanceof FactoryError && e.code === 'INVALID_TRANSITION')) throw e;

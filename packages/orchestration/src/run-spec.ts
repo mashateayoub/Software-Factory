@@ -146,6 +146,15 @@ export function independentCritic(
     : { provider: critic, reason: 'no second healthy provider: the critic runs on the author provider' };
 }
 
+/** One job per run of a specification; the run is part of the job's identity. */
+export const specificationJobKey = (id: string, runNumber: number) => `spec:${id}:run${runNumber}`;
+
+/** The run a specification job was enqueued for (null if the key is not a specification job key). */
+export function specificationJobRun(idempotencyKey: string): number | null {
+  const m = /^spec:[^:]+:run(\d+)$/.exec(idempotencyKey);
+  return m ? Number(m[1]) : null;
+}
+
 /** Blocking critique triggers the one bounded revision. */
 const needsRevision = (a: RequirementsAnalysis) =>
   a.verdict === 'needs_revision' && a.findings.some((f) => f.severity === 'blocking');
@@ -174,10 +183,15 @@ export class SpecificationWorkflow {
     if (r) await this.deps.providers.get(r.provider).cancel(r.executionId);
   }
 
-  async run(id: string, opts: { correlationId?: string } = {}): Promise<SpecificationRecord> {
+  /** Run the specification's current run; with `runNumber`, only that run (a job never runs a newer one). */
+  async run(
+    id: string,
+    opts: { correlationId?: string; runNumber?: number } = {},
+  ): Promise<SpecificationRecord> {
     const initial = await this.deps.store.getSpecification(id);
     if (!initial) throw new FactoryError('NOT_FOUND', `specification ${id} not found`);
     if (initial.state !== 'DRAFTING') return initial;
+    if (opts.runNumber !== undefined && opts.runNumber !== initial.runNumber) return initial;
     const project = await this.deps.store.getProject(initial.projectId);
     if (!project) throw new FactoryError('NOT_FOUND', `project ${initial.projectId} not found`);
     // Check and claim with no await in between: two jobs for the same specification never both run.
@@ -244,14 +258,20 @@ class SpecRun {
       to,
       reason,
     });
-    this.spec = await this.deps.store.transitionSpecification(
-      this.spec.id,
-      this.spec.state,
-      to,
-      e,
-      { outcome: { ...this.spec.outcome, ...outcome, reason } },
-      { runNumber: this.runNumber },
-    );
+    try {
+      this.spec = await this.deps.store.transitionSpecification(
+        this.spec.id,
+        this.spec.state,
+        to,
+        e,
+        { outcome: { ...this.spec.outcome, ...outcome, reason } },
+        { runNumber: this.runNumber },
+      );
+    } catch (err) {
+      // Superseded (cancelled, or a newer run started): this run ends quietly, it is not a job failure.
+      if (err instanceof FactoryError && err.code === 'INVALID_TRANSITION') throw new StopSpec(reason);
+      throw err;
+    }
     this.deps.bus.publish(e);
   }
 

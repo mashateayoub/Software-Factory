@@ -11,7 +11,7 @@ import {
   validateSpecificationPlan,
   type FactoryStore,
 } from '@factory/orchestration';
-import type { AgentExecutionRequest } from '@factory/contracts';
+import { FactoryError, type AgentExecutionRequest } from '@factory/contracts';
 import { approve, createHarness, implReport, type Harness } from '../support/harness.js';
 
 const noop = () => ({ structuredOutput: implReport() });
@@ -582,5 +582,79 @@ describe('Codex review 3 of PR #4: regressions', () => {
     expect(rejected[0]!.reason).toMatchObject({ code: 'WORKSPACE_LOCKED', details: { deferred: true } });
     expect(h.implementer.requests.filter((r) => r.role === 'product-manager')).toHaveLength(1);
     expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+  });
+});
+
+describe('Codex review 4 of PR #4: regressions', () => {
+  it('P2: a run superseded just before its final transition ends quietly and never fails the newer run', async () => {
+    class Hook extends InMemoryFactoryStore {
+      onValidated: (() => Promise<void>) | null = null;
+      override async appendAudit(e: Parameters<InMemoryFactoryStore['appendAudit']>[0]) {
+        await super.appendAudit(e);
+        if (e.type === 'specification.validated' && e.payload.passed && this.onValidated) {
+          const hook = this.onValidated;
+          this.onValidated = null;
+          await hook(); // cancel and rerun from another API process, while this audit is being persisted
+        }
+      }
+    }
+    const store = new Hook();
+    const h = await createHarness({ store, implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    store.onValidated = async () => {
+      await store.transitionSpecification(
+        spec.id,
+        'DRAFTING',
+        'CANCELLED',
+        makeEvent('specification.transitioned', { projectId: h.projectId, correlationId: 'c' }, 'other-api'),
+      );
+      await h.service.rerunSpecification(spec.id, 'lead');
+    };
+    const first = await runJob(h);
+    expect(first?.status).toBe('succeeded'); // ended quietly: not retried, not dead-lettered
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({ state: 'DRAFTING', runNumber: 2 });
+    await runJob(h);
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
+  });
+
+  it('P2: dead-lettering a job never fails a newer run of its specification', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const store = h.store as InMemoryFactoryStore;
+    const job = (await store.claimJob('w1', 60_000))!;
+    await h.service.cancelSpecification(spec.id, 'lead');
+    await h.service.rerunSpecification(spec.id, 'lead'); // run 2, with its own job
+    // Run 1's job fails permanently (e.g. a deterministic refusal) and is dead-lettered.
+    const failing = {
+      run: async () => Promise.reject(new FactoryError('VALIDATION_FAILED', 'boom')),
+      isActive: () => false,
+    };
+    await new JobWorker(store, h.orchestrator, { owner: 'w1', specifications: failing as never }).process(
+      job,
+    );
+    expect(await store.getJob(job.id)).toMatchObject({ status: 'dead' });
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({ state: 'DRAFTING', runNumber: 2 });
+  });
+
+  it('a job runs only the run it was enqueued for, never a newer one', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const store = h.store as InMemoryFactoryStore;
+    const run1Job = (await store.claimJob('w1', 60_000))!;
+    await h.service.cancelSpecification(spec.id, 'lead');
+    await h.service.rerunSpecification(spec.id, 'lead');
+    await new JobWorker(store, h.orchestrator, { owner: 'w1', specifications: h.specifications }).process(
+      run1Job,
+    );
+    expect(h.implementer.requests).toHaveLength(0); // run 1's job did not execute run 2
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({ state: 'DRAFTING', runNumber: 2 });
+    await runJob(h);
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
   });
 });

@@ -32,7 +32,12 @@ import type { ProviderRegistry } from './providers.js';
 import type { Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
-import { specificationOutputs, validateSpecificationPlan, type SpecificationWorkflow } from './run-spec.js';
+import {
+  specificationJobKey,
+  specificationOutputs,
+  validateSpecificationPlan,
+  type SpecificationWorkflow,
+} from './run-spec.js';
 import type {
   ApprovalRecord,
   FactoryStore,
@@ -331,7 +336,7 @@ export class FactoryService {
     const job = await this.store.enqueueJob({
       type: 'run_specification',
       specificationId: spec.id,
-      idempotencyKey: `spec:${spec.id}:run${spec.runNumber}`,
+      idempotencyKey: specificationJobKey(spec.id, spec.runNumber),
     });
     await this.publishAudit(
       makeEvent(
