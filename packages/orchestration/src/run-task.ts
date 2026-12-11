@@ -615,8 +615,14 @@ class TaskRun {
     } finally {
       this.running.delete(this.task.id);
     }
+    // A user's cancel wins over whatever ended the execution, including an interruption: the error
+    // is replaced too, so nothing downstream mistakes a cancelled execution for a retryable one.
     if (this.cancelRequested.has(this.task.id) && result.status !== 'succeeded')
-      result = { ...result, status: 'cancelled' };
+      result = {
+        ...result,
+        status: 'cancelled',
+        error: { code: 'EXECUTION_CANCELLED', message: 'cancelled by user', retryable: false },
+      };
     // Agent output (summaries, structured output, commands, errors) may echo credentials: redact every
     // string before the result is stored, returned by the API or used downstream.
     result = redactDeep(result);
@@ -666,7 +672,7 @@ class TaskRun {
     // Interrupted from outside (e.g. the host shut down mid-execution): the work did not fail. Leave
     // the task where it is and let the job retry; the next attempt resumes from the last checkpoint.
     // Job attempts stay bounded, so a task that is interrupted every time is still failed eventually.
-    if (result.error?.code === 'EXECUTION_INTERRUPTED')
+    if (result.status === 'failed' && result.error?.code === 'EXECUTION_INTERRUPTED')
       throw new FactoryError(
         'EXECUTION_INTERRUPTED',
         `${what} execution interrupted: ${result.error.message}`,

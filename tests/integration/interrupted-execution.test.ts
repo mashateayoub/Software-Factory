@@ -55,6 +55,23 @@ describe('an execution interrupted from outside', () => {
     expect(h.reviewer.requests.filter((r) => r.mode === 'review')).toHaveLength(2);
   });
 
+  it('Codex review 1 of PR #8: a cancel that arrives with an interrupted result cancels, never retries', async () => {
+    let taskId = '';
+    const h: Harness = await createHarness({
+      implement: () => writesCorrect,
+      review: () => {
+        // The user cancels while the provider is being stopped from outside.
+        void h.orchestrator.cancel(taskId, 'user');
+        return interrupted;
+      },
+    });
+    taskId = (await h.service.createTask(multiplyTask(h.projectId), 'test')).id;
+    await h.service.enqueueRun(taskId, 'test');
+    expect((await processNext(h))?.status).not.toBe('queued'); // not requeued
+    expect((await h.service.getTask(taskId)).state).toBe('CANCELLED');
+    expect(await h.store.claimJob('w1', 60_000)).toBeNull();
+  });
+
   it('stays bounded: a task interrupted on every attempt is failed once the job runs out of attempts', async () => {
     const h = await createHarness({ implement: () => writesCorrect, review: () => interrupted });
     const task = await h.service.createTask(multiplyTask(h.projectId), 'test');

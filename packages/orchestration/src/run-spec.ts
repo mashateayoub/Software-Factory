@@ -593,8 +593,13 @@ class SpecRun {
     } finally {
       this.shared.running.delete(this.spec.id);
     }
+    // A cancel wins over an interruption: the error is replaced so the run is not retried.
     if (this.shared.cancelRequested.has(this.spec.id) && result.status !== 'succeeded')
-      result = { ...result, status: 'cancelled' };
+      result = {
+        ...result,
+        status: 'cancelled',
+        error: { code: 'EXECUTION_CANCELLED', message: 'cancelled', retryable: false },
+      };
     result = redactDeep(result);
     await this.deps.store.finishExecution(executionId, result);
     this.deps.providers.recordOutcome(
@@ -618,7 +623,7 @@ class SpecRun {
     );
     // Interrupted from outside: the specification stays DRAFTING and the job retries from the last
     // checkpoint (bounded by job attempts), instead of failing work that did not fail.
-    if (result.error?.code === 'EXECUTION_INTERRUPTED')
+    if (result.status === 'failed' && result.error?.code === 'EXECUTION_INTERRUPTED')
       throw new FactoryError(
         'EXECUTION_INTERRUPTED',
         `${role} execution interrupted: ${result.error.message}`,
