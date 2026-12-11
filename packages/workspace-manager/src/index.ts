@@ -69,6 +69,13 @@ const SAFE_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/;
  * The repository's own working tree is never written to, with one exception: an approved
  * merge fast-forwards a checked-out target branch, and only when that checkout is clean.
  */
+export interface Snapshot {
+  path: string;
+  sha: string;
+  repoPath: string;
+  lockPath: string;
+}
+
 export class WorkspaceManager {
   readonly root: string;
   constructor(root: string) {
@@ -255,23 +262,49 @@ export class WorkspaceManager {
 
   /**
    * A detached, throwaway checkout of `ref` for read-only agent work (e.g. specification): agents see
-   * committed content only, never the user's uncommitted files. Recreated fresh on every call.
+   * committed content only, never the user's uncommitted files. Recreated fresh on every call, under
+   * the same cross-process writer lock as task worktrees: while another live process holds it, this
+   * throws WORKSPACE_LOCKED with `deferred: true` (the job waits instead of failing).
    */
   async snapshot(opts: {
     projectSlug: string;
     repoPath: string;
     ref: string;
     name: string;
-  }): Promise<{ path: string; sha: string }> {
-    if (!/^[A-Za-z0-9._-]{1,80}$/.test(opts.name))
+    owner: string;
+  }): Promise<Snapshot> {
+    if (!SAFE_SEGMENT.test(opts.projectSlug) || !/^[A-Za-z0-9._-]{1,80}$/.test(opts.name))
       throw new FactoryError('VALIDATION_FAILED', `invalid snapshot name ${opts.name}`);
-    const path = join(this.root, opts.projectSlug, 'snapshots', opts.name);
-    await this.removeWorktree(opts.repoPath, path);
-    await git(opts.repoPath, ['worktree', 'prune']);
-    await mkdir(join(this.root, opts.projectSlug, 'snapshots'), { recursive: true });
-    const sha = (await git(opts.repoPath, ['rev-parse', '--verify', `${opts.ref}^{commit}`])).stdout.trim();
-    await git(opts.repoPath, ['worktree', 'add', '--detach', path, sha]);
-    return { path, sha };
+    const base = join(this.root, opts.projectSlug);
+    const path = join(base, 'snapshots', opts.name);
+    const lockPath = join(base, 'locks', `snapshot-${opts.name}.lock`);
+    await mkdir(join(base, 'locks'), { recursive: true });
+    try {
+      await this.lock(lockPath, opts.owner);
+    } catch (e) {
+      if (e instanceof FactoryError && e.code === 'WORKSPACE_LOCKED')
+        throw new FactoryError('WORKSPACE_LOCKED', e.message, { ...e.details, deferred: true });
+      throw e;
+    }
+    try {
+      await this.removeWorktree(opts.repoPath, path);
+      await git(opts.repoPath, ['worktree', 'prune']);
+      await mkdir(join(base, 'snapshots'), { recursive: true });
+      const sha = (await git(opts.repoPath, ['rev-parse', '--verify', `${opts.ref}^{commit}`])).stdout.trim();
+      await git(opts.repoPath, ['worktree', 'add', '--detach', path, sha]);
+      return { path, sha, repoPath: opts.repoPath, lockPath };
+    } catch (e) {
+      await this.release({ lockPath });
+      throw e;
+    }
+  }
+
+  /** Remove a snapshot and release its lock (only if this process holds the lock). */
+  async releaseSnapshot(s: Snapshot): Promise<void> {
+    const holder = JSON.parse(await readFile(s.lockPath, 'utf8').catch(() => '{}')) as LockHolder;
+    if (holder.pid !== process.pid || holder.host !== hostname()) return;
+    await this.removeWorktree(s.repoPath, s.path).catch(() => false);
+    await this.release(s);
   }
 
   /** Rename a branch out of the way (keeping its history) so the task can restart from the target. */

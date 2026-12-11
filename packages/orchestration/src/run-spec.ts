@@ -30,7 +30,7 @@ import {
 } from '@factory/domain';
 import { globToRegExp } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
-import type { WorkspaceManager } from '@factory/workspace-manager';
+import type { Snapshot, WorkspaceManager } from '@factory/workspace-manager';
 import { assembleContext } from './context.js';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
@@ -215,7 +215,7 @@ export class SpecificationWorkflow {
 }
 
 class SpecRun {
-  private workspace: string | null = null;
+  private snapshot: Snapshot | null = null;
   /** The run this instance executes; every state change it makes is guarded by it. */
   private readonly runNumber: number;
 
@@ -296,19 +296,19 @@ class SpecRun {
   async execute(): Promise<SpecificationRecord> {
     try {
       const route = await this.route();
-      const snap = await this.deps.workspaces.snapshot({
+      this.snapshot = await this.deps.workspaces.snapshot({
         projectSlug: this.fsNamespace,
         repoPath: this.project.repositoryPath,
         ref: this.project.defaultBranch,
-        name: `${this.spec.key}-run${this.spec.runNumber}`,
+        name: `${this.spec.key}-run${this.runNumber}`,
+        owner: `${this.spec.id}:run${this.runNumber}`,
       });
-      this.workspace = snap.path;
 
       let product = await this.stage('product', 'product-manager', route.author, ProductSpecSchema, []);
       let analysis = await this.stage(
         'analysis',
         'business-analyst',
-        route.critic,
+        this.criticOf('product', route),
         RequirementsAnalysisSchema,
         [this.item('Product specification under review', product, 'product-manager')],
       );
@@ -324,7 +324,7 @@ class SpecRun {
         analysis = await this.stage(
           're-analysis',
           'business-analyst',
-          route.critic,
+          this.criticOf('revision', route),
           RequirementsAnalysisSchema,
           [this.item('Revised product specification under review', product, 'product-manager')],
         );
@@ -382,10 +382,7 @@ class SpecRun {
       if (e instanceof StopSpec) return this.spec;
       throw e; // infrastructure failure: the job retries and resumes from the checkpoints
     } finally {
-      if (this.workspace)
-        await this.deps.workspaces
-          .removeWorktree(this.project.repositoryPath, this.workspace)
-          .catch(() => undefined);
+      if (this.snapshot) await this.deps.workspaces.releaseSnapshot(this.snapshot).catch(() => undefined);
     }
   }
 
@@ -412,6 +409,7 @@ class SpecRun {
       this.deps.config.providerPreference,
     );
     return {
+      health,
       author: decision.implementer,
       critic: critic.provider,
       reasons: [
@@ -419,6 +417,20 @@ class SpecRun {
         ...(critic.reason ? [critic.reason] : []),
       ],
     };
+  }
+
+  /**
+   * The critic of a checkpointed document is chosen against the provider that actually wrote it: on
+   * resume, routing may have changed since (e.g. the author provider recovered), but the checkpoint
+   * keeps its original author.
+   */
+  private criticOf(
+    reviewed: 'product' | 'revision',
+    route: { health: ProviderHealth[]; author: ProviderId; critic: ProviderId },
+  ): ProviderId {
+    const author = this.spec.stages[reviewed]?.provider ?? route.author;
+    return independentCritic(author, route.critic, route.health, this.deps.config.providerPreference)
+      .provider;
   }
 
   private item(title: string, value: unknown, role: AgentRole): ContextItem {
@@ -537,7 +549,7 @@ class SpecRun {
       taskSpecification: text,
       acceptanceCriteria: criteria,
       context: [...assembled.items, ...context],
-      workspacePath: this.workspace!,
+      workspacePath: this.snapshot!.path,
       allowedTools: [],
       deniedTools: [],
       policy: { sandbox: 'read-only', networkAccess: false, autonomyLevel: this.deps.config.autonomyLevel },

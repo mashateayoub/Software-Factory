@@ -2,8 +2,14 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mockSpecification } from '@factory/mock-provider';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { WorkspaceManager } from '@factory/workspace-manager';
 import {
+  DEFAULT_ORCHESTRATOR_CONFIG,
   InMemoryFactoryStore,
+  ProviderRegistry,
+  SpecificationWorkflow,
   JobWorker,
   independentCritic,
   makeEvent,
@@ -656,5 +662,54 @@ describe('Codex review 4 of PR #4: regressions', () => {
       state: 'REVIEW_PENDING',
       runNumber: 2,
     });
+  });
+});
+
+describe('Codex review 5 of PR #4: regressions', () => {
+  it('P2: a second worker process cannot take over a live run’s snapshot', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: (req) => ({ ...specScript({})(req), delayMs: req.role === 'product-manager' ? 400 : 0 }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    // A second process: its own workflow (own in-memory ownership), same database and same disk.
+    const other = new SpecificationWorkflow({
+      store: h.store,
+      providers: new ProviderRegistry([h.implementer, h.reviewer]),
+      workspaces: new WorkspaceManager(h.workspaceRoot),
+      bus: h.bus,
+      artifactRoot: h.artifactRoot,
+      config: {
+        ...DEFAULT_ORCHESTRATOR_CONFIG,
+        providerPreference: ['codex', 'claude-code'],
+        executionTimeoutMs: 10_000,
+      },
+    });
+    const first = h.specifications.run(spec.id);
+    await new Promise((r) => setTimeout(r, 150));
+    await expect(other.run(spec.id)).rejects.toMatchObject({
+      code: 'WORKSPACE_LOCKED',
+      details: { deferred: true },
+    });
+    expect((await first).state).toBe('REVIEW_PENDING');
+    expect(h.implementer.requests.filter((r) => r.role === 'product-manager')).toHaveLength(1);
+    expect(readdirSync(join(h.workspaceRoot, readdirSync(h.workspaceRoot)[0]!, 'locks'))).toEqual([]); // released
+  });
+
+  it('P2: a resumed critique runs against the provider that actually wrote the checkpoint', async () => {
+    const h = await createHarness({ implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    // An earlier attempt checkpointed a product specification written by claude-code (codex was down then).
+    await h.store.saveSpecificationStage(spec.id, 1, 'product', {
+      executionId: 'earlier',
+      provider: 'claude-code',
+      output: product(),
+      completedAt: new Date().toISOString(),
+    });
+    await runJob(h); // codex is healthy again: routing now says author codex, critic claude-code
+    expect(h.reviewer.requests.map((r) => r.role)).toEqual([]); // claude-code never critiques its own work
+    expect(h.implementer.requests.map((r) => r.role)).toEqual(['business-analyst', 'solution-architect']);
+    expect((await h.service.getSpecification(spec.id)).stages.analysis?.provider).toBe('codex');
   });
 });

@@ -160,3 +160,45 @@ describe('WorkspaceManager', () => {
     ).rejects.toThrow(/simple path segments/);
   });
 });
+
+describe('WorkspaceManager snapshots', () => {
+  it('locks a snapshot across processes: live holders defer, crashed holders are taken over', async () => {
+    const repo = await makeRepo();
+    writeFileSync(join(repo, '.env'), 'SECRET=uncommitted\n');
+    const root = mkdtempSync(join(tmpdir(), 'ws-root-'));
+    const wm = new WorkspaceManager(root);
+    const opts = {
+      projectSlug: 'p1',
+      repoPath: repo,
+      ref: 'main',
+      name: 'SPEC-001-run1',
+      owner: 'spec:run1',
+    };
+    const snap = await wm.snapshot(opts);
+    expect(readFileSync(join(snap.path, 'a.txt'), 'utf8')).toBe('hello\n');
+    expect(existsSync(join(snap.path, '.env'))).toBe(false); // committed content only
+
+    // Another process (simulated by a live pid that is not ours) holds it: deferred, never removed.
+    writeFileSync(
+      snap.lockPath,
+      JSON.stringify({ owner: 'spec:run1', pid: process.ppid, host: hostname(), at: '' }),
+    );
+    await expect(wm.snapshot(opts)).rejects.toMatchObject({
+      code: 'WORKSPACE_LOCKED',
+      details: { deferred: true },
+    });
+    expect(existsSync(snap.path)).toBe(true);
+    await wm.releaseSnapshot(snap); // not ours: neither the checkout nor the lock is touched
+    expect(existsSync(snap.path)).toBe(true);
+
+    // The holder crashed (same run, same host, dead pid): taken over and recreated.
+    writeFileSync(
+      snap.lockPath,
+      JSON.stringify({ owner: 'spec:run1', pid: 2 ** 22 + 1, host: hostname(), at: '' }),
+    );
+    const again = await wm.snapshot(opts);
+    await wm.releaseSnapshot(again);
+    expect(existsSync(again.path)).toBe(false);
+    expect(existsSync(again.lockPath)).toBe(false);
+  });
+});
