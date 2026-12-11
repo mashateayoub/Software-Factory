@@ -16,6 +16,8 @@ import type {
   ProviderId,
   ReviewResult,
   RiskLevel,
+  SpecificationStage,
+  SpecificationState,
   TaskKind,
   TaskState,
 } from '@factory/contracts';
@@ -65,6 +67,38 @@ export interface TaskRecord {
   /** Set in pull-request integration mode once the factory has opened a PR. */
   pullRequestUrl: string | null;
   pullRequestNumber: number | null;
+  /** Traceability: the approved specification this task came from, and the requirements it implements. */
+  specificationId: string | null;
+  requirementIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One checkpointed stage of a specification run. */
+export interface SpecificationStageRecord {
+  executionId: string;
+  provider: ProviderId;
+  output: unknown;
+  completedAt: string;
+}
+
+export interface SpecificationRecord {
+  id: string;
+  projectId: string;
+  key: string;
+  title: string;
+  idea: string;
+  state: SpecificationState;
+  runNumber: number;
+  authorProvider: ProviderId | null;
+  criticProvider: ProviderId | null;
+  stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
+  outcome: Record<string, unknown>;
+  createdTaskIds: string[];
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdBy: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -74,7 +108,9 @@ export type ExecutionRecordStatus = 'running' | AgentExecutionResult['status'];
 export interface ExecutionRecord {
   id: string;
   projectId: string;
-  taskId: string;
+  /** Exactly one of taskId and specificationId is set. */
+  taskId: string | null;
+  specificationId: string | null;
   provider: ProviderId;
   providerVersion: string | null;
   mode: ExecutionMode;
@@ -167,14 +203,16 @@ export interface ApprovalEffects {
   events?: FactoryEvent[];
 }
 
-export type JobType = 'run_task' | 'merge_task';
+export type JobType = 'run_task' | 'merge_task' | 'run_specification';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
 
 export interface JobRecord {
   id: string;
   type: JobType;
-  taskId: string;
+  /** Exactly one of taskId and specificationId is set. */
+  taskId: string | null;
+  specificationId: string | null;
   status: JobStatus;
   attempts: number;
   maxAttempts: number;
@@ -200,6 +238,14 @@ export type NewTask = Omit<
   | 'pullRequestNumber'
   | 'createdAt'
   | 'updatedAt'
+  | 'specificationId'
+  | 'requirementIds'
+> &
+  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds'>>;
+
+export type NewSpecification = Pick<
+  SpecificationRecord,
+  'id' | 'projectId' | 'key' | 'title' | 'idea' | 'authorProvider' | 'criticProvider' | 'createdBy'
 >;
 
 /**
@@ -238,6 +284,42 @@ export interface FactoryStore {
   finishExecution(id: string, result: AgentExecutionResult): Promise<ExecutionRecord>;
   getExecution(id: string): Promise<ExecutionRecord | null>;
   listExecutions(taskId: string): Promise<ExecutionRecord[]>;
+  listSpecificationExecutions(specificationId: string): Promise<ExecutionRecord[]>;
+
+  createSpecification(s: NewSpecification, audit: FactoryEvent): Promise<SpecificationRecord>;
+  getSpecification(id: string): Promise<SpecificationRecord | null>;
+  listSpecifications(filter?: {
+    projectId?: string;
+    state?: SpecificationState;
+  }): Promise<SpecificationRecord[]>;
+  nextSpecificationKey(projectId: string): Promise<string>;
+  /**
+   * Compare-and-set the state (and, with `guard`, the run number) and append the audit event
+   * atomically. Throws INVALID_TRANSITION if either is stale: a finished run can never move a newer one.
+   */
+  transitionSpecification(
+    id: string,
+    from: SpecificationState,
+    to: SpecificationState,
+    audit: FactoryEvent,
+    patch?: Partial<
+      Pick<
+        SpecificationRecord,
+        'runNumber' | 'stages' | 'outcome' | 'createdTaskIds' | 'decidedBy' | 'decidedAt' | 'decisionNote'
+      >
+    >,
+    guard?: { runNumber: number },
+  ): Promise<SpecificationRecord>;
+  /**
+   * Checkpoint one stage, only while the specification is DRAFTING in run `runNumber` (a cancelled
+   * or restarted run cannot write into the new one). Returns null when that no longer holds.
+   */
+  saveSpecificationStage(
+    id: string,
+    runNumber: number,
+    stage: SpecificationStage,
+    record: SpecificationStageRecord,
+  ): Promise<SpecificationRecord | null>;
 
   saveGateResults(
     taskId: string,
@@ -285,12 +367,11 @@ export interface FactoryStore {
   listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;
 
   /** Idempotent: returns the existing job when the key was already enqueued. */
-  enqueueJob(j: {
-    type: JobType;
-    taskId: string;
-    idempotencyKey: string;
-    maxAttempts?: number;
-  }): Promise<JobRecord>;
+  enqueueJob(
+    j: { type: JobType; idempotencyKey: string; maxAttempts?: number } & (
+      { taskId: string; specificationId?: undefined } | { specificationId: string; taskId?: undefined }
+    ),
+  ): Promise<JobRecord>;
   /** Claim one due job (queued, or running with an expired lease). */
   claimJob(owner: string, leaseMs: number): Promise<JobRecord | null>;
   heartbeatJob(id: string, owner: string, leaseMs: number): Promise<boolean>;
@@ -299,6 +380,12 @@ export interface FactoryStore {
   /** Put a claimed job back in the queue after `delayMs` without counting the attempt (deferral). */
   releaseJob(id: string, owner: string, delayMs: number, note: string): Promise<JobRecord>;
   getJob(id: string): Promise<JobRecord | null>;
+}
+
+/** The next SPEC-n key (never a reused one). */
+export function nextSpecKeyAfter(keys: readonly string[]): string {
+  const max = Math.max(0, ...keys.map((k) => Number(/^SPEC-(\d+)$/.exec(k)?.[1] ?? 0)));
+  return `SPEC-${String(max + 1).padStart(3, '0')}`;
 }
 
 /** The next TASK-n key: one above the highest existing number (explicit keys included), never a reused one. */

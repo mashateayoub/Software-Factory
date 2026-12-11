@@ -7,6 +7,9 @@ An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claud
 ## What works today
 
 ```
+idea → specification (M8): product manager → independent analyst (other provider, ≤1 revision)
+  → solution architect: decisions + task graph → deterministic plan validation (≤1 repair)
+  → human approval → traced tasks (requirement ids) + decisions as active knowledge ↓
 project → task (risk-classified, Gate A) → provider routing (explainable)
   → isolated git worktree (factory/<kind>/TASK-nnn)
   → (scheduling: dependency graphs, file ownership, auto-run, project budgets)
@@ -58,6 +61,20 @@ npm run test:e2e                   # Playwright end-to-end tests (uses the insta
 
 The dashboard (shadcn/ui, light and dark) shows a **board** of tasks by stage, a **dependency view**, live **activity**, each task's overview, diff, executions and review, and an **approvals** panel where merges are approved through a confirmation dialog. Project settings (auto-run, budgets) and task-graph import live in the ⋯ menu.
 
+### From an idea to tasks (specification agents)
+
+```bash
+F=./apps/cli/bin/factory.mjs
+$F spec create --project $P --title "Expense tracker" \
+   --idea "Households want to track shared expenses and settle up monthly" --wait
+$F spec show <spec-id>            # requirements, analysis findings, decisions, planned tasks, validation
+$F spec approve <spec-id>         # creates the traced tasks and activates the decisions
+$F spec rerun <spec-id> --note "Leave out multi-currency"   # after a rejection or failure, with feedback
+$F roles                          # the agent organization: charters, modes, sandbox, outputs
+```
+
+A product manager agent writes the requirements, an analyst on the other provider critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
+
 ### Drive a task with the CLI
 
 ```bash
@@ -89,22 +106,22 @@ Without `--implementer`/`--reviewer`, routing prefers Codex to implement and Cla
 
 ## Layout
 
-| Path                                                          | Purpose                                                                             |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `packages/contracts`                                          | Zod contracts (execution request/events/result, review, task state, events, errors) |
-| `packages/domain`                                             | Task state machine, risk classifier (pure)                                          |
-| `packages/provider-sdk`                                       | `AgentProvider` interface, shell-free subprocess runner, redaction, prompt builder  |
-| `packages/codex-provider`, `claude-provider`, `mock-provider` | Provider adapters                                                                   |
-| `packages/policy-engine`                                      | Forbidden provider flags, gate command policy, file scope, autonomy levels          |
-| `packages/workspace-manager`                                  | Git worktrees, writer locks, diffs, factory commits                                 |
-| `packages/quality-gates`                                      | Deterministic gates C/D with stored evidence                                        |
-| `packages/orchestration`                                      | `runTask` workflow, router, job worker, `FactoryService`, store port                |
-| `packages/db`                                                 | Prisma client + `PrismaFactoryStore`                                                |
-| `apps/api`                                                    | NestJS REST + SSE + OpenAPI (`/openapi.json`)                                       |
-| `apps/cli`                                                    | `factory` CLI (thin HTTP client)                                                    |
-| `prisma/`                                                     | Schema and migrations                                                               |
-| `.factory/`                                                   | Constitution, policies, project state for cross-session continuity                  |
-| `docs/`                                                       | Architecture, ADRs                                                                  |
+| Path                                                          | Purpose                                                                                 |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `packages/contracts`                                          | Zod contracts (execution request/events/result, review, task state, events, errors)     |
+| `packages/domain`                                             | Task and specification state machines, risk classifier, agent roles, plan validation    |
+| `packages/provider-sdk`                                       | `AgentProvider` interface, shell-free subprocess runner, redaction, prompt builder      |
+| `packages/codex-provider`, `claude-provider`, `mock-provider` | Provider adapters                                                                       |
+| `packages/policy-engine`                                      | Forbidden provider flags, gate command policy, file scope, autonomy levels              |
+| `packages/workspace-manager`                                  | Git worktrees, writer locks, diffs, factory commits                                     |
+| `packages/quality-gates`                                      | Deterministic gates C/D with stored evidence                                            |
+| `packages/orchestration`                                      | `runTask` and specification workflows, router, job worker, `FactoryService`, store port |
+| `packages/db`                                                 | Prisma client + `PrismaFactoryStore`                                                    |
+| `apps/api`                                                    | NestJS REST + SSE + OpenAPI (`/openapi.json`)                                           |
+| `apps/cli`                                                    | `factory` CLI (thin HTTP client)                                                        |
+| `prisma/`                                                     | Schema and migrations                                                                   |
+| `.factory/`                                                   | Constitution, policies, project state for cross-session continuity                      |
+| `docs/`                                                       | Architecture, ADRs                                                                      |
 
 ## Tests
 

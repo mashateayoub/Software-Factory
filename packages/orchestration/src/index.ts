@@ -4,6 +4,7 @@ export * from './events.js';
 export * from './router.js';
 export * from './providers.js';
 export * from './run-task.js';
+export * from './run-spec.js';
 export * from './merge-task.js';
 export * from './scheduling.js';
 export * from './context.js';

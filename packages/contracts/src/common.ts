@@ -5,6 +5,9 @@ export const ProviderIdSchema = z.enum(['codex', 'claude-code', 'mock']);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export const AgentRoleSchema = z.enum([
+  'product-manager',
+  'business-analyst',
+  'solution-architect',
   'technical-lead',
   'backend-engineer',
   'frontend-engineer',

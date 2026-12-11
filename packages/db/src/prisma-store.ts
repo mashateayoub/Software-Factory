@@ -9,9 +9,11 @@ import {
   type AgentExecutionResult,
   type FactoryEvent,
   type GateResult,
+  type SpecificationStage,
+  type SpecificationState,
   type TaskState,
 } from '@factory/contracts';
-import { nextKeyAfter } from '@factory/orchestration';
+import { nextKeyAfter, nextSpecKeyAfter } from '@factory/orchestration';
 import type {
   ApprovalEffects,
   ApprovalRecord,
@@ -21,9 +23,12 @@ import type {
   JobRecord,
   KnowledgeRecord,
   JobType,
+  NewSpecification,
   NewTask,
   ProjectRecord,
   ReviewRecord,
+  SpecificationRecord,
+  SpecificationStageRecord,
   StepRecord,
   TaskRecord,
 } from '@factory/orchestration';
@@ -58,10 +63,34 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     worktreePath: r.worktreePath,
     pullRequestUrl: r.pullRequestUrl,
     pullRequestNumber: r.pullRequestNumber,
+    specificationId: r.specificationId,
+    requirementIds: r.requirementIds as string[],
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
 }
+
+type SpecRow = Prisma.SpecificationGetPayload<object>;
+const toSpecification = (r: SpecRow): SpecificationRecord => ({
+  id: r.id,
+  projectId: r.projectId,
+  key: r.key,
+  title: r.title,
+  idea: r.idea,
+  state: r.state as SpecificationState,
+  runNumber: r.runNumber,
+  authorProvider: r.authorProvider as SpecificationRecord['authorProvider'],
+  criticProvider: r.criticProvider as SpecificationRecord['criticProvider'],
+  stages: r.stages as SpecificationRecord['stages'],
+  outcome: r.outcome as Record<string, unknown>,
+  createdTaskIds: r.createdTaskIds as string[],
+  decidedBy: r.decidedBy,
+  decidedAt: iso(r.decidedAt),
+  decisionNote: r.decisionNote,
+  createdBy: r.createdBy,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
 
 const TASK_INCLUDE = { dependsOn: { select: { dependsOnId: true } } } as const;
 
@@ -102,6 +131,7 @@ const toExecution = (r: ExecRow): ExecutionRecord => ({
   id: r.id,
   projectId: r.projectId,
   taskId: r.taskId,
+  specificationId: r.specificationId,
   provider: r.provider as ExecutionRecord['provider'],
   providerVersion: r.providerVersion,
   mode: r.mode as ExecutionRecord['mode'],
@@ -161,6 +191,7 @@ const toJob = (r: JobRow): JobRecord => ({
   id: r.id,
   type: r.type as JobType,
   taskId: r.taskId,
+  specificationId: r.specificationId,
   status: r.status,
   attempts: r.attempts,
   maxAttempts: r.maxAttempts,
@@ -280,6 +311,8 @@ export class PrismaFactoryStore implements FactoryStore {
           implementerProvider: t.implementerProvider,
           reviewerProvider: t.reviewerProvider,
           planning: t.planning,
+          specificationId: t.specificationId ?? null,
+          requirementIds: json(t.requirementIds ?? []),
           dependsOn: { create: t.dependsOn.map((d) => ({ dependsOnId: d })) },
         },
         include: TASK_INCLUDE,
@@ -453,6 +486,100 @@ export class PrismaFactoryStore implements FactoryStore {
       await this.prisma.agentExecution.findMany({ where: { taskId }, orderBy: { startedAt: 'asc' } })
     ).map(toExecution);
   }
+  async listSpecificationExecutions(specificationId: string) {
+    return (
+      await this.prisma.agentExecution.findMany({
+        where: { specificationId },
+        orderBy: { startedAt: 'asc' },
+      })
+    ).map(toExecution);
+  }
+
+  async createSpecification(s: NewSpecification, audit: FactoryEvent) {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.specification.create({ data: { ...s } });
+      await tx.auditEvent.create({ data: auditData(audit) });
+      return created;
+    });
+    return toSpecification(row);
+  }
+  async getSpecification(id: string) {
+    const r = await this.prisma.specification.findUnique({ where: { id } });
+    return r ? toSpecification(r) : null;
+  }
+  async listSpecifications(filter: { projectId?: string; state?: SpecificationState } = {}) {
+    return (
+      await this.prisma.specification.findMany({
+        where: {
+          ...(filter.projectId ? { projectId: filter.projectId } : {}),
+          ...(filter.state ? { state: filter.state } : {}),
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map(toSpecification);
+  }
+  async nextSpecificationKey(projectId: string) {
+    const rows = await this.prisma.specification.findMany({ where: { projectId }, select: { key: true } });
+    return nextSpecKeyAfter(rows.map((r) => r.key));
+  }
+  async transitionSpecification(
+    id: string,
+    from: SpecificationState,
+    to: SpecificationState,
+    audit: FactoryEvent,
+    patch: Partial<SpecificationRecord> = {},
+    guard?: { runNumber: number },
+  ) {
+    const data: Prisma.SpecificationUpdateManyMutationInput = { state: to };
+    if (patch.runNumber !== undefined) data.runNumber = patch.runNumber;
+    if (patch.stages !== undefined) data.stages = json(patch.stages);
+    if (patch.outcome !== undefined) data.outcome = json(patch.outcome);
+    if (patch.createdTaskIds !== undefined) data.createdTaskIds = json(patch.createdTaskIds);
+    if (patch.decidedBy !== undefined) data.decidedBy = patch.decidedBy;
+    if (patch.decidedAt !== undefined) data.decidedAt = patch.decidedAt ? new Date(patch.decidedAt) : null;
+    if (patch.decisionNote !== undefined) data.decisionNote = patch.decisionNote;
+    const row = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.specification.updateMany({
+        where: { id, state: from, ...(guard ? { runNumber: guard.runNumber } : {}) },
+        data,
+      });
+      if (res.count !== 1) {
+        const cur = await tx.specification.findUnique({
+          where: { id },
+          select: { state: true, key: true, runNumber: true },
+        });
+        if (!cur) throw new FactoryError('NOT_FOUND', `specification ${id}`);
+        throw new FactoryError(
+          'INVALID_TRANSITION',
+          cur.state !== from
+            ? `specification ${cur.key} is ${cur.state}, expected ${from}`
+            : `specification ${cur.key} is in run ${cur.runNumber}, not run ${guard?.runNumber}`,
+        );
+      }
+      await tx.auditEvent.create({ data: auditData(audit) });
+      return tx.specification.findUniqueOrThrow({ where: { id } });
+    });
+    return toSpecification(row);
+  }
+  async saveSpecificationStage(
+    id: string,
+    runNumber: number,
+    stage: SpecificationStage,
+    record: SpecificationStageRecord,
+  ) {
+    // jsonb_set under a compare-and-set on state and run: a stale run cannot write into a new one.
+    // The row is read back in the same transaction, under the UPDATE's row lock: a concurrent cancel or
+    // rerun waits for the commit, so the record returned is exactly the one checkpointed.
+    const row = await this.prisma.$transaction(async (tx) => {
+      const n = await tx.$executeRaw`
+        UPDATE "Specification"
+           SET stages = jsonb_set(stages, ARRAY[${stage}]::text[], ${JSON.stringify(record)}::jsonb, true),
+               "updatedAt" = now()
+         WHERE id = ${id}::uuid AND state = 'DRAFTING' AND "runNumber" = ${runNumber}`;
+      return n === 1 ? tx.specification.findUniqueOrThrow({ where: { id } }) : null;
+    });
+    return row ? toSpecification(row) : null;
+  }
 
   async saveGateResults(taskId: string, runNumber: number, cycle: number, results: GateResult[]) {
     const recs: GateRecord[] = results.map((result) => ({
@@ -606,13 +733,22 @@ export class PrismaFactoryStore implements FactoryStore {
     return rows.reverse().map(toAudit);
   }
 
-  async enqueueJob(j: { type: JobType; taskId: string; idempotencyKey: string; maxAttempts?: number }) {
+  async enqueueJob(j: {
+    type: JobType;
+    taskId?: string;
+    specificationId?: string;
+    idempotencyKey: string;
+    maxAttempts?: number;
+  }) {
+    if ((j.taskId === undefined) === (j.specificationId === undefined))
+      throw new FactoryError('VALIDATION_FAILED', 'a job belongs to exactly one task or specification');
     const r = await this.prisma.job.upsert({
       where: { idempotencyKey: j.idempotencyKey },
       create: {
         id: randomUUID(),
         type: j.type,
-        taskId: j.taskId,
+        taskId: j.taskId ?? null,
+        specificationId: j.specificationId ?? null,
         idempotencyKey: j.idempotencyKey,
         maxAttempts: j.maxAttempts ?? 3,
       },

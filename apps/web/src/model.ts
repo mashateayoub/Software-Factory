@@ -124,6 +124,8 @@ export interface FactoryEvent {
   at: string;
   projectId: string;
   taskId: string | null;
+  /** The specification an event belongs to (specification events). */
+  workflowId?: string | null;
   executionId: string | null;
   actor: string;
   payload: Record<string, unknown>;
@@ -192,4 +194,103 @@ export interface ContextPreview {
     reason: string;
     chars: number;
   }>;
+}
+
+export type SpecificationState =
+  'DRAFTING' | 'REVIEW_PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED' | 'CANCELLED';
+
+export type SpecificationStage =
+  'product' | 'analysis' | 'revision' | 're-analysis' | 'architecture' | 'architecture-repair';
+
+export interface Specification {
+  id: string;
+  projectId: string;
+  key: string;
+  title: string;
+  idea: string;
+  state: SpecificationState;
+  runNumber: number;
+  stages: Partial<Record<SpecificationStage, { executionId: string; provider: string; completedAt: string }>>;
+  outcome: {
+    reason?: string;
+    feedback?: string;
+    issues?: PlanIssue[];
+    unresolvedBlockingFindings?: string[];
+    /** Plan ref → created task id, once approved. */
+    taskRefs?: Record<string, string>;
+  };
+  createdTaskIds: string[];
+  decidedBy: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Requirement {
+  id: string;
+  kind: 'functional' | 'non-functional';
+  statement: string;
+  priority: 'must' | 'should' | 'could';
+  acceptanceCriteria: string[];
+  rationale: string;
+}
+
+export interface PlanIssue {
+  code: string;
+  message: string;
+}
+
+export interface SpecificationDetail {
+  specification: Specification;
+  product: {
+    title: string;
+    problem: string;
+    vision: string;
+    targetUsers: string[];
+    requirements: Requirement[];
+    successMetrics: string[];
+    assumptions: string[];
+    outOfScope: string[];
+    openQuestions: string[];
+  } | null;
+  analysis: {
+    verdict: 'sound' | 'needs_revision';
+    summary: string;
+    findings: Array<{
+      id: string;
+      kind: string;
+      severity: 'blocking' | 'major' | 'minor';
+      requirementIds: string[];
+      description: string;
+      suggestion: string;
+    }>;
+    edgeCases: string[];
+  } | null;
+  design: {
+    summary: string;
+    components: Array<{ name: string; responsibility: string }>;
+    decisions: Array<{
+      id: string;
+      title: string;
+      context: string;
+      decision: string;
+      consequences: string;
+      alternatives: string[];
+    }>;
+    risks: string[];
+    tasks: Array<{
+      ref: string;
+      title: string;
+      kind: string;
+      role: string;
+      objective: string;
+      acceptanceCriteria: string[];
+      allowedPaths: string[];
+      dependsOn: string[];
+      requirementIds: string[];
+    }>;
+  } | null;
+  issues: PlanIssue[];
+  executions: Array<Execution & { mode: string }>;
+  tasks: Task[];
 }

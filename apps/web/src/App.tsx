@@ -32,11 +32,14 @@ const DependencyGraph = lazy(() =>
   import('./features/DependencyGraph').then((m) => ({ default: m.DependencyGraph })),
 );
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
+const Specifications = lazy(() =>
+  import('./features/Specifications').then((m) => ({ default: m.Specifications })),
+);
 const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ default: m.TaskSheet })));
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'knowledge';
+type View = 'board' | 'graph' | 'specs' | 'knowledge';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -59,7 +62,7 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+    (['board', 'graph', 'specs', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
@@ -111,6 +114,13 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['tasks', pid] });
     void qc.invalidateQueries({ queryKey: ['approvals'] });
     void qc.invalidateQueries({ queryKey: ['usage', pid] });
+    if (e.workflowId && e.type.startsWith('specification.')) {
+      void qc.invalidateQueries({ queryKey: ['specs', pid] });
+      void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
+      if (e.type === 'specification.transitioned') void qc.invalidateQueries({ queryKey: ['knowledge'] });
+    }
+    if (e.type === 'task_graph.created' && e.workflowId)
+      void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
     if (e.taskId) {
       void qc.invalidateQueries({ queryKey: ['task', e.taskId] });
       void qc.invalidateQueries({ queryKey: ['diff', e.taskId] });
@@ -151,6 +161,7 @@ export function App() {
           <TabsList>
             <TabsTrigger value="board">Board</TabsTrigger>
             <TabsTrigger value="graph">Dependencies</TabsTrigger>
+            <TabsTrigger value="specs">Specifications</TabsTrigger>
             <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -191,6 +202,10 @@ export function App() {
           ) : view === 'graph' ? (
             <Suspense fallback={null}>
               <DependencyGraph tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
+            </Suspense>
+          ) : view === 'specs' ? (
+            <Suspense fallback={null}>
+              <Specifications projectId={project.id} onOpenTask={openTask} />
             </Suspense>
           ) : (
             <Suspense fallback={null}>

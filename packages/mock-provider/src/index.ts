@@ -52,29 +52,86 @@ export const mockConfirmAll = (req: AgentExecutionRequest) => {
   };
 };
 
+/** Schema-valid specification outputs, clearly labelled as mock work, keyed by the specifying role. */
+export function mockSpecification(req: AgentExecutionRequest): unknown {
+  if (req.role === 'business-analyst')
+    return { verdict: 'sound', summary: 'mock analysis: not checked', findings: [], edgeCases: [] };
+  if (req.role === 'solution-architect')
+    return {
+      summary: 'MOCK design: not real architecture work',
+      components: [{ name: 'mock-component', responsibility: 'placeholder' }],
+      decisions: [
+        {
+          id: 'ADR-1',
+          title: 'MOCK decision',
+          context: 'mock provider',
+          decision: 'placeholder',
+          consequences: 'none',
+          alternatives: [],
+        },
+      ],
+      risks: [],
+      tasks: [
+        {
+          ref: 'mock-1',
+          title: 'MOCK task',
+          kind: 'feature',
+          role: 'backend-engineer',
+          objective: 'Placeholder task produced by the mock provider',
+          acceptanceCriteria: ['placeholder'],
+          allowedPaths: ['src/**'],
+          dependsOn: [],
+          requirementIds: ['FR-1'],
+        },
+      ],
+    };
+  return {
+    title: 'MOCK specification',
+    problem: 'mock provider: not real product work',
+    vision: 'placeholder',
+    targetUsers: ['placeholder user'],
+    requirements: [
+      {
+        id: 'FR-1',
+        kind: 'functional',
+        statement: 'placeholder requirement',
+        priority: 'must',
+        acceptanceCriteria: ['placeholder'],
+        rationale: 'mock',
+      },
+    ],
+    successMetrics: [],
+    assumptions: [],
+    outOfScope: [],
+    openQuestions: [],
+  };
+}
+
 export const DEFAULT_MOCK_SCRIPT: MockScript = (req) =>
-  req.mode === 'verify'
-    ? { structuredOutput: mockConfirmAll(req), summary: 'mock verification' }
-    : req.mode === 'plan'
-      ? { structuredOutput: mockPlan(), summary: 'mock plan' }
-      : req.mode === 'review'
-        ? {
-            structuredOutput: {
-              verdict: 'approved',
-              findings: [],
-              requirementsValidated: req.acceptanceCriteria,
-              remainingRisks: [],
-            },
-            summary: 'mock review: approved',
-          }
-        : {
-            structuredOutput: {
-              summary: 'mock implementation: no changes',
-              testsAddedOrUpdated: [],
-              remainingIssues: [],
-            },
-            summary: 'mock implementation',
-          };
+  req.mode === 'specify'
+    ? { structuredOutput: mockSpecification(req), summary: `mock ${req.role}` }
+    : req.mode === 'verify'
+      ? { structuredOutput: mockConfirmAll(req), summary: 'mock verification' }
+      : req.mode === 'plan'
+        ? { structuredOutput: mockPlan(), summary: 'mock plan' }
+        : req.mode === 'review'
+          ? {
+              structuredOutput: {
+                verdict: 'approved',
+                findings: [],
+                requirementsValidated: req.acceptanceCriteria,
+                remainingRisks: [],
+              },
+              summary: 'mock review: approved',
+            }
+          : {
+              structuredOutput: {
+                summary: 'mock implementation: no changes',
+                testsAddedOrUpdated: [],
+                remainingIssues: [],
+              },
+              summary: 'mock implementation',
+            };
 
 /**
  * Deterministic provider for integration tests. It really writes files into the workspace
@@ -105,7 +162,7 @@ export class MockAgentProvider implements AgentProvider {
       budgetLimit: true,
       toolAllowlist: true,
       mcp: false,
-      supportsModes: ['implement', 'review', 'plan', 'verify'],
+      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify'],
     };
   }
 
@@ -249,16 +306,17 @@ export function demoTargetPath(allowedGlob: string, taskId: string): string {
  * the `mock` provider; it is never a routing fallback.
  */
 export const DEMO_MOCK_SCRIPT: MockScript = (req) => {
-  if (req.mode === 'review' || req.mode === 'verify') return DEFAULT_MOCK_SCRIPT(req, 0);
+  if (req.mode === 'review' || req.mode === 'verify' || req.mode === 'specify')
+    return DEFAULT_MOCK_SCRIPT(req, 0);
   const glob =
     /Allowed file scope: ([^\n]+)/.exec(req.taskSpecification)?.[1]?.split(', ')[0] ?? 'factory-mock.txt';
-  const path = demoTargetPath(glob, req.taskId);
+  const path = demoTargetPath(glob, req.taskId ?? req.executionId);
   if (req.mode === 'plan') return { structuredOutput: mockPlan([path]), summary: 'mock plan (placeholder)' };
   return {
     edits: [
       {
         path,
-        content: `MOCK PROVIDER OUTPUT — not real implementation work.\ntask: ${req.taskId}\nexecution: ${req.executionId}\n`,
+        content: `MOCK PROVIDER OUTPUT — not real implementation work.\ntask: ${req.taskId ?? '-'}\nexecution: ${req.executionId}\n`,
       },
     ],
     structuredOutput: {

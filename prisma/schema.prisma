@@ -70,10 +70,45 @@ model Project {
   sandbox        Json     @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
   createdAt      DateTime @default(now())
 
-  tasks      Task[]
-  approvals  Approval[]
-  knowledge  KnowledgeEntry[]
+  tasks          Task[]
+  approvals      Approval[]
+  knowledge      KnowledgeEntry[]
+  executions     AgentExecution[]
+  specifications Specification[]
+}
+
+/// An idea turned into requirements, decisions and a task graph by specification agents (ADR 0015).
+/// Each stage's output is checkpointed in `stages` so an interrupted run resumes where it stopped.
+model Specification {
+  id             String    @id @db.Uuid
+  projectId      String    @db.Uuid
+  key            String
+  title          String
+  idea           String
+  /// DRAFTING | REVIEW_PENDING | APPROVED | REJECTED | FAILED | CANCELLED
+  state          String    @default("DRAFTING")
+  runNumber      Int       @default(1)
+  authorProvider String?
+  criticProvider String?
+  /// { [stage]: { executionId, provider, output } } for the current run
+  stages         Json      @default("{}")
+  /// Validation issues, failure reason and other evidence of the current run
+  outcome        Json      @default("{}")
+  createdTaskIds Json      @default("[]")
+  decidedBy      String?
+  decidedAt      DateTime?
+  decisionNote   String?
+  createdBy      String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project    Project          @relation(fields: [projectId], references: [id], onDelete: Restrict)
   executions AgentExecution[]
+  jobs       Job[]
+  tasks      Task[]
+
+  @@unique([projectId, key])
+  @@index([projectId, state])
 }
 
 model Task {
@@ -102,18 +137,22 @@ model Task {
   worktreePath        String?
   pullRequestUrl      String?
   pullRequestNumber   Int?
+  /// Traceability: the approved specification and requirement ids this task implements
+  specificationId     String?   @db.Uuid
+  requirementIds      Json      @default("[]")
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  project      Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  dependsOn    TaskDependency[]   @relation("dependent")
-  dependents   TaskDependency[]   @relation("prerequisite")
-  steps        WorkflowStep[]
-  executions   AgentExecution[]
-  gateResults  QualityGateResult[]
-  reviews      Review[]
-  approvals    Approval[]
-  jobs         Job[]
+  project       Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  specification Specification?      @relation(fields: [specificationId], references: [id], onDelete: SetNull)
+  dependsOn     TaskDependency[]    @relation("dependent")
+  dependents    TaskDependency[]    @relation("prerequisite")
+  steps         WorkflowStep[]
+  executions    AgentExecution[]
+  gateResults   QualityGateResult[]
+  reviews       Review[]
+  approvals     Approval[]
+  jobs          Job[]
 
   @@unique([projectId, key])
   @@index([projectId, state])
@@ -145,10 +184,12 @@ model WorkflowStep {
   @@id([taskId, runNumber, name, cycle])
 }
 
+/// Exactly one of taskId and specificationId is set (database check constraint).
 model AgentExecution {
   id              String    @id @db.Uuid
   projectId       String    @db.Uuid
-  taskId          String    @db.Uuid
+  taskId          String?   @db.Uuid
+  specificationId String?   @db.Uuid
   provider        String
   providerVersion String?
   mode            String
@@ -168,11 +209,13 @@ model AgentExecution {
   outputTokens    Int?
   usageSource     String?
 
-  project Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  task    Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  reviews Review[]
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  task          Task?          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  specification Specification? @relation(fields: [specificationId], references: [id], onDelete: Cascade)
+  reviews       Review[]
 
   @@index([taskId, startedAt])
+  @@index([specificationId, startedAt])
   @@index([provider, status])
 }
 
@@ -194,17 +237,17 @@ model QualityGateResult {
 }
 
 model Review {
-  id          String   @id @db.Uuid
-  taskId      String   @db.Uuid
-  executionId String   @db.Uuid
-  provider    String
-  runNumber   Int
-  cycle       Int
-  verdict     String
-  review      Json
+  id           String   @id @db.Uuid
+  taskId       String   @db.Uuid
+  executionId  String   @db.Uuid
+  provider     String
+  runNumber    Int
+  cycle        Int
+  verdict      String
+  review       Json
   /// FindingVerification[] — independent verification of blocking findings, when it ran
   verification Json?
-  createdAt   DateTime @default(now())
+  createdAt    DateTime @default(now())
 
   task      Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
   execution AgentExecution  @relation(fields: [executionId], references: [id], onDelete: Restrict)
@@ -214,8 +257,8 @@ model Review {
 }
 
 model ReviewFinding {
-  id             String @id @db.Uuid
-  reviewId       String @db.Uuid
+  id             String  @id @db.Uuid
+  reviewId       String  @db.Uuid
   findingId      String
   severity       String
   category       String
@@ -280,22 +323,25 @@ model AuditEvent {
 }
 
 /// Durable job queue with leases (claimed via SELECT ... FOR UPDATE SKIP LOCKED).
+/// Exactly one of taskId and specificationId is set (database check constraint).
 model Job {
-  id             String    @id @db.Uuid
-  type           String
-  taskId         String    @db.Uuid
-  status         JobStatus @default(queued)
-  attempts       Int       @default(0)
-  maxAttempts    Int       @default(3)
-  runAfter       DateTime  @default(now())
-  leaseOwner     String?
-  leaseExpiresAt DateTime?
-  idempotencyKey String    @unique
-  lastError      String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id              String    @id @db.Uuid
+  type            String
+  taskId          String?   @db.Uuid
+  specificationId String?   @db.Uuid
+  status          JobStatus @default(queued)
+  attempts        Int       @default(0)
+  maxAttempts     Int       @default(3)
+  runAfter        DateTime  @default(now())
+  leaseOwner      String?
+  leaseExpiresAt  DateTime?
+  idempotencyKey  String    @unique
+  lastError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task          Task?          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  specification Specification? @relation(fields: [specificationId], references: [id], onDelete: Cascade)
 
   @@index([status, runAfter])
 }

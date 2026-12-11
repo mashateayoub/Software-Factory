@@ -1,7 +1,13 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MockAgentProvider, mockConfirmAll, mockPlan, type MockScript } from '@factory/mock-provider';
+import {
+  MockAgentProvider,
+  mockConfirmAll,
+  mockPlan,
+  mockSpecification,
+  type MockScript,
+} from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
   EventBus,
@@ -9,6 +15,7 @@ import {
   InMemoryFactoryStore,
   Orchestrator,
   ProviderRegistry,
+  SpecificationWorkflow,
   type FactoryStore,
   type OrchestratorConfig,
 } from '@factory/orchestration';
@@ -96,6 +103,8 @@ export interface Harness {
   bus: EventBus;
   artifactRoot: string;
   projectId: string;
+  specifications: SpecificationWorkflow;
+  workspaceRoot: string;
 }
 
 export async function createHarness(opts: {
@@ -107,6 +116,11 @@ export async function createHarness(opts: {
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
   sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
   gates?: Array<{ gate: 'C' | 'D' | 'E'; name: string; argv: string[]; timeoutMs: number }>;
+  /** Script for specification executions on either provider (default: schema-valid mock output). */
+  specify?: (
+    ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
+  ) => ReturnType<MockScript>;
+  budget?: { usd?: number; tokens?: number };
   /** Script for verification executions (default: confirm every finding). */
   verify?: (
     ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
@@ -133,28 +147,41 @@ export async function createHarness(opts: {
         ? (opts.plan?.(req, i, provider) ?? { structuredOutput: mockPlan(['src/math.js']) })
         : req.mode === 'verify'
           ? (opts.verify?.(req, i, provider) ?? { structuredOutput: mockConfirmAll(req) })
-          : script(req, i);
+          : req.mode === 'specify'
+            ? (opts.specify?.(req, i, provider) ?? { structuredOutput: mockSpecification(req) })
+            : script(req, i);
   const implementer = new MockAgentProvider(withPlan(opts.implement, 'codex'), { id: 'codex' });
   const reviewer = new MockAgentProvider(withPlan(opts.review, 'claude-code'), { id: 'claude-code' });
   const store = opts.store ?? new InMemoryFactoryStore();
   const bus = new EventBus();
   const providers = new ProviderRegistry([implementer, reviewer]);
   const artifactRoot = mkdtempSync(join(tmpdir(), 'artifacts-'));
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'workspaces-'));
+  const workspaces = new WorkspaceManager(workspaceRoot);
+  const config: OrchestratorConfig = {
+    ...DEFAULT_ORCHESTRATOR_CONFIG,
+    providerPreference: ['codex', 'claude-code'],
+    executionTimeoutMs: 10_000,
+    ...opts.config,
+  };
   const orchestrator = new Orchestrator({
     store,
     providers,
-    workspaces: new WorkspaceManager(mkdtempSync(join(tmpdir(), 'workspaces-'))),
+    workspaces,
     bus,
     artifactRoot,
     ...(opts.pullRequests ? { pullRequests: opts.pullRequests } : {}),
-    config: {
-      ...DEFAULT_ORCHESTRATOR_CONFIG,
-      providerPreference: ['codex', 'claude-code'],
-      executionTimeoutMs: 10_000,
-      ...opts.config,
-    },
+    config,
   });
-  const service = new FactoryService(store, orchestrator, providers, bus);
+  const specifications = new SpecificationWorkflow({
+    store,
+    providers,
+    workspaces,
+    bus,
+    artifactRoot,
+    config,
+  });
+  const service = new FactoryService(store, orchestrator, providers, bus, specifications);
   const project = await service.createProject(
     {
       name: 'Tiny Repo',
@@ -162,6 +189,7 @@ export async function createHarness(opts: {
       defaultBranch: 'main',
       gates: opts.gates ?? [{ gate: 'D', name: 'node-test', argv: ['node', '--test'], timeoutMs: 60_000 }],
       ...(opts.integration ? { integration: opts.integration } : {}),
+      ...(opts.budget ? { budget: opts.budget } : {}),
       // Gates run on the host unless a test asks for the container sandbox (Docker may be absent in CI).
       sandbox: opts.sandbox ?? { mode: 'host' },
     },
@@ -178,6 +206,8 @@ export async function createHarness(opts: {
     bus,
     artifactRoot,
     projectId: project.id,
+    specifications,
+    workspaceRoot,
   };
 }
 

@@ -11,6 +11,11 @@ import {
   ProviderCapabilitiesSchema,
   ProviderHealthSchema,
   ReviewResultSchema,
+  ArchitectureDesignSchema,
+  ProductSpecSchema,
+  RequirementsAnalysisSchema,
+  SpecificationCreateSchema,
+  SpecificationStateSchema,
   TaskCreateSchema,
   TaskStateSchema,
 } from '@factory/contracts';
@@ -172,6 +177,51 @@ export function openApiDocument() {
     request: { params: id, body: json(Note) },
     responses: ok,
   });
+  const SpecCreate = SpecificationCreateSchema.meta({ id: 'SpecificationCreate' });
+  const SpecDetail = z
+    .object({
+      specification: z.object({ id: z.string(), key: z.string(), state: SpecificationStateSchema }).loose(),
+      product: ProductSpecSchema.meta({ id: 'ProductSpec' }).nullable(),
+      analysis: RequirementsAnalysisSchema.meta({ id: 'RequirementsAnalysis' }).nullable(),
+      design: ArchitectureDesignSchema.meta({ id: 'ArchitectureDesign' }).nullable(),
+      issues: z.array(z.object({ code: z.string(), message: z.string() })),
+    })
+    .meta({ id: 'SpecificationDetail' });
+  r.registerPath({
+    method: 'post',
+    path: '/specifications',
+    description: 'Start specification work for an idea; agents run as a durable job',
+    request: { body: json(SpecCreate) },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/specifications',
+    request: {
+      query: z.object({ projectId: z.string().optional(), state: SpecificationStateSchema.optional() }),
+    },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/specifications/{id}',
+    request: { params: id },
+    responses: returns(SpecDetail),
+  });
+  for (const [verb, description] of [
+    ['approve', 'Human approval: creates the traced tasks and activates the decisions'],
+    ['reject', 'Reject the specification'],
+    ['rerun', 'Run again; the note is passed to the agents as feedback'],
+    ['cancel', 'Cancel a drafting or pending specification'],
+  ] as const)
+    r.registerPath({
+      method: 'post',
+      path: `/specifications/{id}/${verb}`,
+      description,
+      request: { params: id, body: json(Note) },
+      responses: ok,
+    });
+  r.registerPath({ method: 'get', path: '/roles', description: 'The agent organization', responses: ok });
   r.registerPath({
     method: 'get',
     path: '/audit',

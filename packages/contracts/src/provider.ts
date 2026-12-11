@@ -12,7 +12,7 @@ export const ProviderCapabilitiesSchema = z.object({
   budgetLimit: z.boolean(),
   toolAllowlist: z.boolean(),
   mcp: z.boolean(),
-  supportsModes: z.array(z.enum(['implement', 'review', 'plan', 'verify'])),
+  supportsModes: z.array(z.enum(['implement', 'review', 'plan', 'verify', 'specify'])),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
