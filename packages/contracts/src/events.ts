@@ -44,6 +44,7 @@ export const FACTORY_EVENT_TYPES = [
   'specification.transitioned',
   'specification.stage.completed',
   'specification.validated',
+  'specification.tasks.created',
   'budget.exhausted',
   'workflow.completed',
 ] as const;
