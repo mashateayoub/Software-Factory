@@ -52,3 +52,33 @@ describe('routeTask', () => {
   it('blocks when nothing is healthy', () =>
     expect(routeTask({ ...base, health: [h('codex', 'unavailable')] })).toMatchObject({ blocked: true }));
 });
+
+describe('routeTask with a separate reviewer order', () => {
+  const roles = {
+    ...base,
+    preference: ['claude-code', 'codex'] as ProviderId[],
+    reviewerPreference: ['codex', 'claude-code'] as ProviderId[],
+  };
+  const both = [h('codex'), h('claude-code')];
+  it('implements with the first implementer and reviews with the first reviewer', () => {
+    const r = routeTask({ ...roles, health: both });
+    expect(r).toMatchObject({ implementer: 'claude-code', reviewer: 'codex', crossProvider: true });
+    expect('reasons' in r && r.reasons.join(' ')).toMatch(/reviewer by preference order.*codex/);
+  });
+  it('never reviews on the implementer when the reviewer order starts with it', () => {
+    const r = routeTask({ ...roles, requestedImplementer: 'codex', health: both });
+    expect(r).toMatchObject({ implementer: 'codex', reviewer: 'claude-code', crossProvider: true });
+  });
+  it('falls back to the implementer order when no reviewer order is given', () => {
+    const { reviewerPreference: _omit, ...implOnly } = roles;
+    void _omit;
+    expect(routeTask({ ...implOnly, health: both })).toMatchObject({
+      implementer: 'claude-code',
+      reviewer: 'codex',
+    });
+  });
+  it('keeps high-risk independence: an unhealthy preferred reviewer is replaced, never doubled up', () => {
+    const r = routeTask({ ...roles, risk: 'high', health: [h('codex', 'unavailable'), h('claude-code')] });
+    expect(r).toMatchObject({ blocked: true });
+  });
+});

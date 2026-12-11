@@ -48,10 +48,11 @@ beforeAll(async () => {
             ],
             structuredOutput: implReport(),
           }),
-          { id: 'codex' },
+          // Default roles (ADR 0016): Claude Code implements, Codex reviews.
+          { id: 'claude-code' },
         ),
         new MockAgentProvider((req) => ({ structuredOutput: approve(req.acceptanceCriteria) }), {
-          id: 'claude-code',
+          id: 'codex',
         }),
       ],
     },
@@ -100,6 +101,8 @@ describe('Factory API', () => {
     expect(task.body.state, JSON.stringify(task.body)).toBe('READY');
     const run = await call('POST', `/tasks/${task.body.id}/run`, { wait: true });
     expect(run.body.task?.state, JSON.stringify(run.body)).toBe('APPROVAL_PENDING');
+    // Routed by the container's default roles (ADR 0016).
+    expect(run.body.task).toMatchObject({ implementerProvider: 'claude-code', reviewerProvider: 'codex' });
     const approvals = await call('GET', '/approvals?status=pending');
     expect(approvals.body).toHaveLength(1);
     const decided = await call('POST', `/approvals/${approvals.body[0].id}/approve`, { note: 'ship it' });

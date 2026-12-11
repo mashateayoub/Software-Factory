@@ -399,6 +399,9 @@ class SpecRun {
       risk: 'medium',
       health,
       preference: this.deps.config.providerPreference,
+      ...(this.deps.config.reviewerPreference
+        ? { reviewerPreference: this.deps.config.reviewerPreference }
+        : {}),
     });
     if ('blocked' in decision)
       return this.stop('no healthy provider for specification work', { routing: decision.reasons });
@@ -406,7 +409,7 @@ class SpecRun {
       decision.implementer,
       decision.reviewer,
       health,
-      this.deps.config.providerPreference,
+      this.deps.config.reviewerPreference ?? this.deps.config.providerPreference,
     );
     return {
       health,
@@ -429,8 +432,12 @@ class SpecRun {
     route: { health: ProviderHealth[]; author: ProviderId; critic: ProviderId },
   ): ProviderId {
     const author = this.spec.stages[reviewed]?.provider ?? route.author;
-    return independentCritic(author, route.critic, route.health, this.deps.config.providerPreference)
-      .provider;
+    return independentCritic(
+      author,
+      route.critic,
+      route.health,
+      this.deps.config.reviewerPreference ?? this.deps.config.providerPreference,
+    ).provider;
   }
 
   private item(title: string, value: unknown, role: AgentRole): ContextItem {
