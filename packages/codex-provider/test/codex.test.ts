@@ -139,6 +139,14 @@ describe('CodexProvider (fake binary)', () => {
     );
   });
 
+  it('reports an interruption from outside (handled SIGTERM, or killed by it) as retryable, not a failure', async () => {
+    for (const env of [{ FAKE_EXIT: '143' }, { FAKE_SELF_SIGNAL: 'SIGTERM' }] as Record<string, string>[]) {
+      const r = await runToCompletion(provider(env), makeRequest({ workspacePath: tmpdir() }));
+      expect(r.status).toBe('failed');
+      expect(r.error).toMatchObject({ code: 'EXECUTION_INTERRUPTED', retryable: true });
+    }
+  });
+
   it('classifies usage-limit failures as rate limiting', async () => {
     const r = await runToCompletion(
       provider({ FAKE_FIXTURE: fixture('jsonl/codex-failed.jsonl'), FAKE_EXIT: '1' }),

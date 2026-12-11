@@ -12,6 +12,7 @@ import {
   buildPrompt,
   classifyCliFailure,
   extractJson,
+  interruptedBySignal,
   minimalEnv,
   now,
   parseJsonLine,
@@ -310,6 +311,17 @@ export class ClaudeCodeProvider implements AgentProvider {
         error: {
           code: 'PROVIDER_UNAVAILABLE',
           message: 'claude binary could not be started',
+          retryable: true,
+        },
+      };
+    // Stopped from outside before it reported a result (e.g. the host shutting down): retry, not a failure.
+    if (!state.final && interruptedBySignal(o))
+      return {
+        ...common,
+        status: 'failed',
+        error: {
+          code: 'EXECUTION_INTERRUPTED',
+          message: `claude was interrupted (${o.signal ?? `exit ${o.exitCode}`}) before it finished`,
           retryable: true,
         },
       };
