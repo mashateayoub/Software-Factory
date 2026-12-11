@@ -5,7 +5,7 @@
 3. ~~Findings verification.~~ Done (ADR 0012).
 4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.
 5. ~~Gate E.~~ Secret scan done (ADR 0012). Follow-up: dependency (OSV) and Semgrep scans as configurable gate E commands with severity thresholds.
-6. ~~M5 dashboard~~, ~~M6 knowledge and context~~ and ~~M8 specification agents~~ done (ADR 0010/0011/0013/0015). M8 follow-ups: independent architecture review on a second provider, editing a specification before approval, a requirement → task → commit traceability view, and a live run of the specification pipeline (`spec create` without `mock`, quota required).
+6. ~~M5 dashboard~~, ~~M6 knowledge and context~~ and ~~M8 specification agents~~ done (ADR 0010/0011/0013/0015). M8 follow-ups: independent architecture review on a second provider, editing a specification before approval, a requirement → task → commit traceability view. The live run of the specification pipeline is done (2026-12-11, see PROJECT_STATE).
 7. **Workspace and artifact retention policy** plus an approval-expiry sweeper.
 8. **Bundle the CLI** (esbuild) so `factory` installs without tsx.
 
