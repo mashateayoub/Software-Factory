@@ -46,7 +46,7 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     modes: ['specify'],
     sandbox: 'read-only',
     output: 'ProductSpecSchema',
-    preferredProviders: CODEX_FIRST,
+    preferredProviders: CLAUDE_FIRST,
     escalation: 'Ambiguities that change scope become open questions for the human approver.',
     evaluation: [
       'every requirement has acceptance criteria',
@@ -70,7 +70,7 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     modes: ['specify'],
     sandbox: 'read-only',
     output: 'RequirementsAnalysisSchema',
-    preferredProviders: CLAUDE_FIRST,
+    preferredProviders: CODEX_FIRST,
     escalation: 'Blocking findings trigger one bounded revision; what remains is shown to the approver.',
     evaluation: ['findings reference real requirement ids', 'blocking is reserved for real defects'],
   },
@@ -92,7 +92,7 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     modes: ['specify'],
     sandbox: 'read-only',
     output: 'ArchitectureDesignSchema',
-    preferredProviders: CODEX_FIRST,
+    preferredProviders: CLAUDE_FIRST,
     escalation:
       'A plan that fails deterministic validation gets one repair; then the specification fails with the issues.',
     evaluation: [
@@ -110,7 +110,7 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     modes: ['plan'],
     sandbox: 'read-only',
     output: 'ImplementationPlanSchema',
-    preferredProviders: CODEX_FIRST,
+    preferredProviders: CLAUDE_FIRST,
     escalation: 'Open questions are passed to the implementer as untrusted context.',
     evaluation: ['proposed files stay inside the task scope'],
   },
@@ -132,7 +132,7 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     modes: ['review'],
     sandbox: 'read-only',
     output: 'ReviewResultSchema',
-    preferredProviders: CLAUDE_FIRST,
+    preferredProviders: CODEX_FIRST,
     escalation: 'Blocking findings are verified, then repaired for at most three cycles.',
     evaluation: ['findings are confirmed by independent verification'],
   },
@@ -155,7 +155,7 @@ function engineer(id: AgentRole, title: string, focus: string): RoleDefinition {
     modes: ['implement'],
     sandbox: 'workspace-write',
     output: 'ImplementationReportSchema',
-    preferredProviders: CODEX_FIRST,
+    preferredProviders: CLAUDE_FIRST,
     escalation: 'Scope violations stop the run; failing gates go to repair.',
     evaluation: ['quality gates pass', 'independent review approves'],
   };

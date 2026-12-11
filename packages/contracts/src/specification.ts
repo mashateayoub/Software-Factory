@@ -125,9 +125,9 @@ export const SpecificationCreateSchema = z.object({
   projectId: IdSchema,
   title: z.string().min(1).max(200),
   idea: z.string().min(1).max(20_000).describe('The business idea or problem, in plain words'),
-  /** Writes the specification and the design (default: routing preference, Codex first). */
+  /** Writes the specification and the design (default: the implementer preference, Claude Code first). */
   authorProvider: ProviderIdSchema.optional(),
-  /** Critiques it independently (default: a healthy provider different from the author). */
+  /** Critiques it independently (default: the reviewer preference, Codex first, never the author when another is healthy). */
   criticProvider: ProviderIdSchema.optional(),
 });
 export type SpecificationCreate = z.infer<typeof SpecificationCreateSchema>;

@@ -73,7 +73,7 @@ $F spec rerun <spec-id> --note "Leave out multi-currency"   # after a rejection 
 $F roles                          # the agent organization: charters, modes, sandbox, outputs
 ```
 
-A product manager agent writes the requirements, an analyst on the other provider critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
+A product manager agent (Claude Code by default) writes the requirements, an analyst on the other provider (Codex) critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
 
 ### Drive a task with the CLI
 
@@ -102,7 +102,7 @@ The merge updates the project's default branch. If that branch is checked out in
 
 For a repository on GitHub, create the project with `--integration pull-request` (optionally `--remote <name>` and `--no-draft`). Approving and merging then pushes exactly the approved commit and opens a pull request with `gh`, using your existing `gh auth` login. The task stays `MERGING` until the PR is merged (then `COMPLETED`) or closed (then `FAILED`). The API checks open PRs every `FACTORY_PR_SYNC_MS` (default 2 minutes); `factory prs sync` checks immediately.
 
-Without `--implementer`/`--reviewer`, routing prefers Codex to implement and Claude Code to review. The **mock** provider runs only when a task explicitly asks for it (`--implementer mock --reviewer mock`); it writes a clearly labelled placeholder file and is never used as a fallback.
+Without `--implementer`/`--reviewer`, routing has Claude Code implement and Codex review (ADR 0016); change it with `FACTORY_IMPLEMENTER_PREFERENCE` and `FACTORY_REVIEWER_PREFERENCE`. The reviewer is never the implementer's provider while another one is healthy. The **mock** provider runs only when a task explicitly asks for it (`--implementer mock --reviewer mock`); it writes a clearly labelled placeholder file and is never used as a fallback.
 
 ## Layout
 
@@ -137,6 +137,8 @@ Without `--implementer`/`--reviewer`, routing prefers Codex to implement and Cla
 | `FACTORY_API_TOKEN`                                | unset                    | If set, a bearer token is required (except `/health`)    |
 | `FACTORY_PROVIDERS`                                | `codex,claude-code,mock` | Adapters to register                                     |
 | `FACTORY_AUTONOMY_LEVEL`                           | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)  |
+| `FACTORY_IMPLEMENTER_PREFERENCE`                   | `claude-code,codex`      | Who implements tasks and authors specifications          |
+| `FACTORY_REVIEWER_PREFERENCE`                      | `codex,claude-code`      | Who reviews tasks and critiques specifications           |
 | `FACTORY_MAX_PARALLEL_EXECUTIONS`                  | 2                        | Worker concurrency                                       |
 | `FACTORY_EXECUTION_TIMEOUT_MS`                     | 1200000                  | Per-execution timeout                                    |
 | `FACTORY_MAX_BUDGET_USD`                           | unset                    | Per-execution budget passed to providers that support it |

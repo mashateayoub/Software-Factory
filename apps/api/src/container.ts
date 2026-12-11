@@ -31,6 +31,28 @@ export interface Container {
 
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d);
 
+/** Default roles: Claude Code implements (and authors specifications), Codex reviews (and critiques them). */
+export const DEFAULT_IMPLEMENTER_PREFERENCE: ProviderId[] = ['claude-code', 'codex'];
+export const DEFAULT_REVIEWER_PREFERENCE: ProviderId[] = ['codex', 'claude-code'];
+
+/**
+ * A routing preference from the environment, e.g. `codex,claude-code`. An invalid value stops startup
+ * instead of being ignored. The mock provider is never a routing choice: it runs only when a task
+ * requests it explicitly.
+ */
+export function preferenceFromEnv(
+  name: string,
+  value: string | undefined,
+  fallback: ProviderId[],
+): ProviderId[] {
+  if (value === undefined || value.trim() === '') return fallback;
+  const order = value.split(',').map((s) => s.trim());
+  const bad = order.filter((p) => p !== 'codex' && p !== 'claude-code');
+  if (bad.length || new Set(order).size !== order.length)
+    throw new Error(`${name} must list codex and/or claude-code once each, comma-separated (got "${value}")`);
+  return order as ProviderId[];
+}
+
 /** Composition root: the only place that knows concrete adapters and the database. */
 export function createContainer(
   env: NodeJS.ProcessEnv = process.env,
@@ -59,7 +81,16 @@ export function createContainer(
     ...DEFAULT_ORCHESTRATOR_CONFIG,
     autonomyLevel: (autonomy >= 0 && autonomy <= 4 ? autonomy : 2) as 0 | 1 | 2 | 3 | 4,
     // The mock provider is never a routing fallback: it runs only when a task requests it explicitly.
-    providerPreference: ['codex', 'claude-code'],
+    providerPreference: preferenceFromEnv(
+      'FACTORY_IMPLEMENTER_PREFERENCE',
+      env.FACTORY_IMPLEMENTER_PREFERENCE,
+      DEFAULT_IMPLEMENTER_PREFERENCE,
+    ),
+    reviewerPreference: preferenceFromEnv(
+      'FACTORY_REVIEWER_PREFERENCE',
+      env.FACTORY_REVIEWER_PREFERENCE,
+      DEFAULT_REVIEWER_PREFERENCE,
+    ),
     executionTimeoutMs: num(env.FACTORY_EXECUTION_TIMEOUT_MS, DEFAULT_ORCHESTRATOR_CONFIG.executionTimeoutMs),
     ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
     models: {

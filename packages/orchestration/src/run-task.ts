@@ -41,7 +41,10 @@ export interface OrchestratorConfig {
   executionTimeoutMs: number;
   maxBudgetUsdPerExecution?: number;
   autonomyLevel: AutonomyLevel;
+  /** Implementer (and specification author) preference order. */
   providerPreference: ProviderId[];
+  /** Reviewer (and specification critic) preference order; defaults to `providerPreference`. */
+  reviewerPreference?: ProviderId[];
   approvalTtlMs: number;
   /** Optional model overrides per provider. */
   models?: Partial<Record<ProviderId, string>>;
@@ -399,6 +402,9 @@ class TaskRun {
         risk: this.task.risk,
         health,
         preference: this.deps.config.providerPreference,
+        ...(this.deps.config.reviewerPreference
+          ? { reviewerPreference: this.deps.config.reviewerPreference }
+          : {}),
       });
       if ('blocked' in decision) {
         await this.to('BLOCKED', 'no eligible provider', { reasons: decision.reasons });

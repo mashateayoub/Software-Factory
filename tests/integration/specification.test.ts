@@ -794,6 +794,23 @@ describe('Codex review 6 of PR #4: regressions', () => {
   });
 });
 
+describe('Codex review 1 of PR #7: regressions', () => {
+  it('P2: a partial reviewer list never makes the author critique its own specification', async () => {
+    // The reviewer list names only Codex, which is also the author: Claude Code (healthy, in the
+    // implementer list) critiques instead of Codex critiquing itself.
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({}),
+      config: { providerPreference: ['codex', 'claude-code'], reviewerPreference: ['codex'] },
+    });
+    await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    expect((await runJob(h))?.status).toBe('succeeded');
+    expect(h.implementer.requests.map((r) => r.role)).toEqual(['product-manager', 'solution-architect']);
+    expect(h.reviewer.requests.map((r) => r.role)).toEqual(['business-analyst']);
+  });
+});
+
 describe('M8 live run: how a human decision is recorded', () => {
   it('records approval once, and the status line names the decision rather than the earlier stage', async () => {
     const h = await createHarness({ implement: noop, review, specify: specScript({}) });
