@@ -5,6 +5,7 @@ import {
   FactoryEventSchema,
   ProjectCreateSchema,
   ProjectUpdateSchema,
+  ModelSettingsSchema,
   KnowledgeCreateSchema,
   KnowledgeUpdateSchema,
   TaskGraphCreateSchema,
@@ -57,6 +58,26 @@ export function openApiDocument() {
     method: 'post',
     path: '/projects',
     request: { body: json(ProjectCreate) },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/settings/models',
+    description: 'Model and effort per provider and mode: saved, from the environment, and in effect',
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'put',
+    path: '/settings/models',
+    description:
+      'Replace the saved model settings; `version` is the one last read (409 if someone saved since). Applies to the next execution.',
+    request: {
+      body: json(
+        z
+          .object({ settings: ModelSettingsSchema, version: z.number().int().min(0) })
+          .meta({ id: 'ModelSettingsUpdate' }),
+      ),
+    },
     responses: ok,
   });
   r.registerPath({ method: 'get', path: '/projects', responses: ok });

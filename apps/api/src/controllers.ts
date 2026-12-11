@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Sse,
   type MessageEvent,
@@ -65,6 +66,21 @@ export class ProvidersController {
   @Get('status')
   status(@Query('refresh') refresh?: string) {
     return this.svc.providerStatus(refresh === '1' || refresh === 'true');
+  }
+}
+
+@Controller('settings')
+export class SettingsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  /** Model and effort: saved, from the environment, and in effect. */
+  @Get('models')
+  models() {
+    return this.svc.getModelSettings();
+  }
+  /** Replace the saved model settings (`version` from the last read; 409 if it changed since). */
+  @Put('models')
+  updateModels(@Body() body: unknown, @Headers() h: H) {
+    return this.svc.updateModelSettings(body, actorOf(h));
   }
 }
 
@@ -303,6 +319,7 @@ export class EventsController {
 export const CONTROLLERS = [
   SystemController,
   ProvidersController,
+  SettingsController,
   ProjectsController,
   TasksController,
   ExecutionsController,

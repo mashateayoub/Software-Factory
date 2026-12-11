@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { createContainer } from './container.js';
+import { describeModelSettings } from './model-settings.js';
 
 try {
   process.loadEnvFile('.env');
@@ -31,6 +32,9 @@ const prSync =
   process.env.FACTORY_WORKER !== '0' && prSyncMs > 0
     ? setInterval(() => void container.service.syncPullRequests().catch(() => undefined), prSyncMs)
     : null;
+// Which model and effort each provider runs with, so it never has to be inferred from logs.
+for (const line of describeModelSettings(container.config.modelSettings ?? {}))
+  console.log(`models: ${line}`);
 console.log(
   `factory api listening on http://${host}:${port} (worker ${process.env.FACTORY_WORKER === '0' ? 'disabled' : container.worker.owner})`,
 );

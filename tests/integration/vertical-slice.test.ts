@@ -257,6 +257,48 @@ describe('vertical slice: project → task → implement → gates → independe
     expect((await h.service.listApprovals({ taskId: task.id }))[0]?.requiredRole).toBe('tech-lead');
   });
 
+  it('sends each execution the model and effort configured for its provider and mode', async () => {
+    const h = await createHarness({
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      config: {
+        modelSettings: {
+          codex: { model: 'gpt-impl', effort: 'low', modes: { review: { effort: 'xhigh' } } },
+          'claude-code': { effort: 'medium', modes: { review: { model: 'claude-review', effort: 'max' } } },
+        },
+      },
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    expect((await h.orchestrator.runTask(task.id)).state).toBe('APPROVAL_PENDING');
+    const impl = h.implementer.requests.find((r) => r.mode === 'implement')!;
+    const rev = h.reviewer.requests.find((r) => r.mode === 'review')!;
+    expect([h.implementer.id, impl.model, impl.effort]).toEqual(['codex', 'gpt-impl', 'low']);
+    expect([h.reviewer.id, rev.model, rev.effort]).toEqual(['claude-code', 'claude-review', 'max']);
+  });
+
+  it('settings saved in the factory override the environment from the next execution, without a restart', async () => {
+    const h = await createHarness({
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      config: { modelSettings: { codex: { model: 'gpt-env', effort: 'low' } } },
+    });
+    const view = await h.service.getModelSettings();
+    expect(view.effective).toEqual({ codex: { model: 'gpt-env', effort: 'low' } });
+    await h.service.updateModelSettings(
+      { settings: { codex: { modes: { implement: { effort: 'high' } } } }, version: view.version },
+      'ops',
+    );
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    expect((await h.orchestrator.runTask(task.id)).state).toBe('APPROVAL_PENDING');
+    const impl = h.implementer.requests.find((r) => r.mode === 'implement')!;
+    // The saved effort wins for implement; the environment's model still applies.
+    expect([impl.model, impl.effort]).toEqual(['gpt-env', 'high']);
+    const started = (await h.store.listAudit({ taskId: task.id })).find(
+      (e) => e.type === 'agent.execution.started' && e.payload.mode === 'implement',
+    );
+    expect(started?.payload).toMatchObject({ model: 'gpt-env', effort: 'high' }); // recorded with the execution
+  });
+
   it('durable job queue: idempotent enqueue and worker processing', async () => {
     const h = await createHarness({
       implement: () => writesCorrect,

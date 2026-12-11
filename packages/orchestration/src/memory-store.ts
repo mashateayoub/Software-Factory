@@ -21,6 +21,7 @@ import type {
   SpecificationRecord,
   SpecificationStageRecord,
   ReviewRecord,
+  SettingRecord,
   StepRecord,
   TaskRecord,
 } from './store.js';
@@ -40,6 +41,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   reviews: ReviewRecord[] = [];
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
+  private readonly settings = new Map<string, SettingRecord>();
   jobs = new Map<string, JobRecord>();
   specifications = new Map<string, SpecificationRecord>();
 
@@ -350,6 +352,36 @@ export class InMemoryFactoryStore implements FactoryStore {
     }
     for (const e of effects.events ?? []) this.audit.push(clone(e));
     return clone(a);
+  }
+
+  async getSetting(key: string) {
+    const s = this.settings.get(key);
+    return s ? clone(s) : null;
+  }
+  async saveSetting(
+    key: string,
+    value: unknown,
+    expectedVersion: number,
+    actor: string,
+    audit: FactoryEvent,
+  ) {
+    const current = this.settings.get(key)?.version ?? 0;
+    if (current !== expectedVersion)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `setting ${key} changed since it was read (version ${current}, expected ${expectedVersion})`,
+        { current, expected: expectedVersion },
+      );
+    const record: SettingRecord = {
+      key,
+      value: clone(value),
+      version: current + 1,
+      updatedAt: iso(),
+      updatedBy: actor,
+    };
+    this.settings.set(key, record);
+    this.audit.push(clone(audit));
+    return clone(record);
   }
 
   async appendAudit(e: FactoryEvent) {

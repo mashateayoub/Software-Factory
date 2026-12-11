@@ -23,6 +23,15 @@ import type {
 } from '@factory/contracts';
 import type { GateCommand } from '@factory/quality-gates';
 
+export interface SettingRecord {
+  key: string;
+  value: unknown;
+  /** Increments on every save; starts at 1. */
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface ProjectRecord {
   id: string;
   slug: string;
@@ -362,6 +371,21 @@ export interface FactoryStore {
       Omit<KnowledgeRecord, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy'>
     >,
   ): Promise<KnowledgeRecord>;
+
+  /** A factory-wide setting (e.g. model settings), or null when it was never saved. */
+  getSetting(key: string): Promise<SettingRecord | null>;
+  /**
+   * Save a setting and its audit event atomically. Compare-and-set on `expectedVersion` (0 when it was
+   * never saved): an edit based on an older version fails with INVALID_TRANSITION instead of
+   * overwriting someone else's change.
+   */
+  saveSetting(
+    key: string,
+    value: unknown,
+    expectedVersion: number,
+    actor: string,
+    audit: FactoryEvent,
+  ): Promise<SettingRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
   listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;

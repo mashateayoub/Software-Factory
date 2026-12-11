@@ -155,6 +155,86 @@ test('project settings: budget and auto-run', async ({ page }) => {
   await expect(card(page, 'Approval', 'Auto started')).toBeVisible();
 });
 
+test('models and effort: set a review effort, see it saved and inherited values explained', async ({
+  page,
+}) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Models and effort' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Models and effort' });
+  await expect(dialog.getByText('Not saved yet')).toBeVisible();
+
+  // Codex reviews think harder; Claude Code's implementation uses a named model. Per-mode values sit
+  // behind each provider's disclosure.
+  const codex = dialog.getByRole('region', { name: 'Codex' });
+  const claude = dialog.getByRole('region', { name: 'Claude Code' });
+  await codex.getByRole('button', { name: /Per-mode overrides/ }).click();
+  await codex.getByRole('combobox', { name: 'Codex review effort' }).click();
+  await page.getByRole('option', { name: 'Effort: xhigh', exact: true }).click();
+  await claude.getByRole('button', { name: /Per-mode overrides/ }).click();
+  await dialog.getByLabel('Claude Code implement model').fill('claude-opus-5-5');
+  // An unsafe model name is refused before anything is sent.
+  await dialog.getByLabel('Codex all modes model').fill('gpt --dangerously');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByLabel('Codex all modes model').fill('');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+
+  const saved = (await (await page.request.get('/settings/models')).json()) as {
+    saved: unknown;
+    version: number;
+  };
+  expect(saved.saved).toEqual({
+    'claude-code': { modes: { implement: { model: 'claude-opus-5-5' } } },
+    codex: { modes: { review: { effort: 'xhigh' } } },
+  });
+
+  // Reopened, the dialog shows what is saved and who saved it: providers with overrides open by
+  // themselves, and a mode without a value says what it inherits.
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Models and effort' }).click();
+  await expect(codex.getByRole('button', { name: 'Per-mode overrides (1 set)' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(dialog.getByRole('combobox', { name: 'Codex review effort' })).toContainText('xhigh');
+  await expect(dialog.getByRole('combobox', { name: 'Codex implement effort' })).toContainText(
+    'Inherit: provider default',
+  );
+  await expect(dialog.getByText(/Last saved by .* ago/)).toBeVisible();
+  // Leave nothing behind for other tests.
+  await page.request.put('/settings/models', { data: { settings: {}, version: saved.version } });
+});
+
+test('models and effort: another operator saving never wipes unsaved edits', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Models and effort' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Models and effort' });
+  const model = dialog.getByLabel('Codex all modes model');
+  await model.fill('gpt-mine');
+
+  // Meanwhile someone else saves.
+  const before = (await (await page.request.get('/settings/models')).json()) as { version: number };
+  const theirs = await page.request.put('/settings/models', {
+    headers: { 'x-factory-actor': 'bob' },
+    data: { settings: { codex: { model: 'gpt-theirs' } }, version: before.version },
+  });
+  expect(theirs.ok()).toBe(true);
+
+  // Saving is refused (409); the refresh that follows keeps this operator's edit and explains why.
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const notice = dialog.getByRole('status');
+  await expect(notice).toContainText('bob saved these settings while you were editing');
+  await expect(model).toHaveValue('gpt-mine');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // Reloading shows their version and allows saving again.
+  await notice.getByRole('button', { name: 'Reload their version' }).click();
+  await expect(model).toHaveValue('gpt-theirs');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+  const after = (await (await page.request.get('/settings/models')).json()) as { version: number };
+  await page.request.put('/settings/models', { data: { settings: {}, version: after.version } });
+});
+
 test('knowledge: add an entry, see it in a task context, archive it', async ({ page }) => {
   await page.getByRole('tab', { name: 'Knowledge' }).click();
   await page.getByRole('button', { name: 'Add knowledge' }).click();

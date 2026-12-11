@@ -322,6 +322,16 @@ model AuditEvent {
   @@index([type])
 }
 
+/// Factory-wide settings (e.g. model and effort per provider), edited from the dashboard or API.
+/// `version` is a compare-and-set counter: an edit based on an older version is refused.
+model FactorySetting {
+  key       String   @id
+  value     Json
+  version   Int
+  updatedAt DateTime
+  updatedBy String
+}
+
 /// Durable job queue with leases (claimed via SELECT ... FOR UPDATE SKIP LOCKED).
 /// Exactly one of taskId and specificationId is set (database check constraint).
 model Job {

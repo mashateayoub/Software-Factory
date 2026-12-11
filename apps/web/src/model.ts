@@ -294,3 +294,23 @@ export interface SpecificationDetail {
   executions: Array<Execution & { mode: string }>;
   tasks: Task[];
 }
+
+export type ConfigurableProvider = 'claude-code' | 'codex';
+export interface ModelChoice {
+  model?: string;
+  effort?: string;
+}
+export interface ProviderModelSettings extends ModelChoice {
+  modes?: Partial<Record<string, ModelChoice>>;
+}
+export type ModelSettings = Partial<Record<ConfigurableProvider, ProviderModelSettings>>;
+export interface ModelSettingsView {
+  saved: ModelSettings;
+  environment: ModelSettings;
+  effective: ModelSettings;
+  effortLevels: Record<ConfigurableProvider, string[]>;
+  modes: string[];
+  version: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}

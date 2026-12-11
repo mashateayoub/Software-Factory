@@ -5,10 +5,12 @@ import {
   FactoryError,
   ImplementationPlanSchema,
   ImplementationReportSchema,
+  ModelSettingsSchema,
   ReviewResultSchema,
   VerificationResultSchema,
   actionableFindings,
   blockingFindings,
+  overlayModelSettings,
   type AgentExecutionEvent,
   type AgentExecutionRequest,
   type AgentExecutionResult,
@@ -18,6 +20,8 @@ import {
   type FindingVerification,
   type GateResult,
   type ImplementationPlan,
+  type ModelChoice,
+  type ModelSettings,
   type ProviderId,
   type ReviewResult,
   type TaskState,
@@ -46,10 +50,51 @@ export interface OrchestratorConfig {
   /** Reviewer (and specification critic) preference order; defaults to `providerPreference`. */
   reviewerPreference?: ProviderId[];
   approvalTtlMs: number;
-  /** Optional model overrides per provider. */
-  models?: Partial<Record<ProviderId, string>>;
+  /**
+   * Model and reasoning effort from the environment, per provider and optionally per mode. Settings
+   * saved in the factory (dashboard or API) are overlaid on these at every execution.
+   */
+  modelSettings?: ModelSettings;
   /** Independently verify blocking review findings before a repair (default true). */
   verifyFindings?: boolean;
+}
+
+/** Settings key of the factory-wide model settings saved from the dashboard or API. */
+export const MODEL_SETTINGS_KEY = 'models';
+
+/**
+ * The model settings in force now: the environment's, with the saved factory settings overlaid
+ * field by field. Read at every execution, so a change applies without a restart.
+ */
+export async function effectiveModelSettings(
+  store: FactoryStore,
+  config: OrchestratorConfig,
+): Promise<ModelSettings> {
+  const saved = await store.getSetting(MODEL_SETTINGS_KEY);
+  const parsed = saved ? ModelSettingsSchema.safeParse(saved.value) : null;
+  // A stored value that no longer validates (e.g. an effort level a CLI dropped) is refused loudly.
+  if (parsed && !parsed.success)
+    throw new FactoryError(
+      'VALIDATION_FAILED',
+      'saved model settings are invalid; fix them in the settings panel',
+      {
+        issues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`),
+      },
+    );
+  return overlayModelSettings(config.modelSettings ?? {}, parsed?.data ?? {});
+}
+
+/**
+ * The model and effort for one execution: the mode's setting, else the provider's, else nothing (the
+ * provider CLI's own default). Model and effort are resolved independently.
+ */
+export function modelChoice(settings: ModelSettings, provider: ProviderId, mode: ExecutionMode): ModelChoice {
+  if (provider !== 'codex' && provider !== 'claude-code') return {};
+  const p = settings[provider];
+  const m = p?.modes?.[mode];
+  const model = m?.model ?? p?.model;
+  const effort = m?.effort ?? p?.effort;
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -105,6 +150,11 @@ export class Orchestrator {
   private readonly activeRuns = new Set<string>();
 
   constructor(private readonly deps: OrchestratorDeps) {}
+
+  /** The configuration this orchestrator runs with (read-only). */
+  get config(): Readonly<OrchestratorConfig> {
+    return this.deps.config;
+  }
 
   /** Request cancellation of a task. Running executions are aborted; idle tasks move to CANCELLED. */
   async cancel(taskId: string, actor: string, reason = 'cancelled by user'): Promise<TaskRecord> {
@@ -498,6 +548,7 @@ class TaskRun {
     provider: ProviderId,
     executionId: string,
     context: ContextItem[],
+    choice: ModelChoice,
     remainingBudgetUsd?: number,
   ): AgentExecutionRequest {
     const caps = [this.deps.config.maxBudgetUsdPerExecution, remainingBudgetUsd].filter(
@@ -519,7 +570,7 @@ class TaskRun {
       correlationId: this.correlationId,
       mode,
       role: this.roleFor(mode),
-      ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
+      ...choice,
       systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
         '{{ALLOWED}}',
         this.task.allowedPaths.join(', '),
@@ -549,6 +600,12 @@ class TaskRun {
     context: ContextItem[],
   ): Promise<{ executionId: string; result: AgentExecutionResult }> {
     const remainingBudgetUsd = await this.enforceBudget(mode);
+    // Read now, not at startup: a setting saved in the dashboard applies to the next execution.
+    const choice = modelChoice(
+      await effectiveModelSettings(this.deps.store, this.deps.config),
+      provider,
+      mode,
+    );
     // Project knowledge and related history come first; task-specific context (diff, findings, plans) follows.
     const assembled = await assembleContext(
       this.deps.store,
@@ -580,7 +637,7 @@ class TaskRun {
     });
     await this.emit(
       'agent.execution.started',
-      { provider, mode, cycle, providerVersion: caps.version },
+      { provider, mode, cycle, providerVersion: caps.version, ...choice },
       executionId,
     );
     this.running.set(this.task.id, { provider, executionId });
@@ -590,7 +647,7 @@ class TaskRun {
         throw new FactoryError('EXECUTION_CANCELLED', 'cancelled before start');
       result = await runToCompletion(
         this.deps.providers.get(provider),
-        this.baseRequest(mode, provider, executionId, context, remainingBudgetUsd),
+        this.baseRequest(mode, provider, executionId, context, choice, remainingBudgetUsd),
         async (ev: AgentExecutionEvent) => {
           await appendFile(eventsArtifact, JSON.stringify(redactDeep(ev)) + '\n'); // redact values, then serialise
           if (ev.type !== 'completed') await this.emit('agent.event', { event: ev }, executionId, false);

@@ -1,5 +1,6 @@
 import { relative, isAbsolute } from 'node:path';
 import {
+  FactoryError,
   UNKNOWN_USAGE,
   type AgentExecutionEvent,
   type AgentExecutionRequest,
@@ -90,6 +91,8 @@ export class ClaudeCodeProvider implements AgentProvider {
   private capabilities?: ProviderCapabilities;
   /** Whether the installed CLI supports `--tools` (restricts which tool definitions are sent). */
   private supportsToolsFlag = false;
+  /** Whether the installed CLI supports `--effort`. */
+  private supportsEffortFlag = false;
   private shellSandbox = false;
 
   constructor(private readonly opts: ClaudeCodeProviderOptions = {}) {
@@ -109,6 +112,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       : '';
     const has = (flag: string) => help.includes(flag);
     this.supportsToolsFlag = /^\s*--tools\b/m.test(help);
+    this.supportsEffortFlag = /^\s*--effort\b/m.test(help);
     this.shellSandbox = this.opts.shellSandbox ?? (await detectShellSandbox());
     this.capabilities = {
       provider: 'claude-code',
@@ -214,6 +218,15 @@ export class ClaudeCodeProvider implements AgentProvider {
       argv.push('--tools', [...new Set(allowed.map((t) => t.split('(')[0]!))].join(','));
     if (sandboxedShell) argv.push('--settings', CLAUDE_SANDBOX_SETTINGS);
     if (req.model) argv.push('--model', req.model);
+    if (req.effort) {
+      // A configured effort is never silently dropped: an older CLI without --effort refuses the run.
+      if (!this.supportsEffortFlag)
+        throw new FactoryError(
+          'VALIDATION_FAILED',
+          `effort "${req.effort}" is configured, but this claude CLI has no --effort option; upgrade it or unset the effort`,
+        );
+      argv.push('--effort', req.effort);
+    }
     if (req.maxBudgetUsd) argv.push('--max-budget-usd', String(req.maxBudgetUsd));
     if (req.maxIterations) argv.push('--max-turns', String(req.maxIterations));
     if (req.outputSchema) argv.push('--json-schema', JSON.stringify(req.outputSchema));
@@ -285,6 +298,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       providerMetadata: {
         sessionId: state.sessionId,
         model: state.model,
+        effort: req.effort ?? 'cli default',
         numTurns: state.final?.numTurns,
         resultSubtype: state.final?.subtype,
         exitCode: o.exitCode,
