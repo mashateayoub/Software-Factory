@@ -91,11 +91,27 @@ export function ModelSettingsDialog(props: { open: boolean; onOpenChange: (open:
     enabled: props.open,
   });
   const v = view.data;
+  // The form edits a snapshot taken when the dialog opened: background refreshes (the dashboard polls)
+  // never replace unsaved edits. Saving sends the snapshot's version, so a stale edit gets a 409.
+  const [snap, setSnap] = useState<{ version: number; saved: ModelSettings } | null>(null);
   const [form, setForm] = useState<Form | null>(null);
-  // Re-sync the form with what is saved each time the dialog opens (or the saved version changes).
+  const load = (from: ModelSettingsView) => {
+    setSnap({ version: from.version, saved: from.saved });
+    setForm(toForm(from.saved, from.modes));
+  };
+  const dirty =
+    form !== null && snap !== null && v !== undefined
+      ? JSON.stringify(fromForm(form, v.modes)) !==
+        JSON.stringify(fromForm(toForm(snap.saved, v.modes), v.modes))
+      : false;
   useEffect(() => {
-    if (props.open && v) setForm(toForm(v.saved, v.modes));
-  }, [props.open, v?.version]); // v.saved/v.modes are read for that version on purpose
+    if (!props.open) {
+      setSnap(null);
+      setForm(null);
+    } else if (v && (snap === null || (v.version !== snap.version && !dirty))) load(v); // nothing to lose
+  }, [props.open, v?.version]); // snap/dirty are read at that moment on purpose
+  // Someone else saved while this form has unsaved edits: say so, and let the operator choose.
+  const stale = v !== undefined && snap !== null && v.version !== snap.version;
 
   const set = (p: ConfigurableProvider, row: string, field: 'model' | 'effort', value: string) =>
     setForm((f) => (f ? { ...f, [p]: { ...f[p], [row]: { ...f[p][row]!, [field]: value } } } : f));
@@ -106,17 +122,17 @@ export function ModelSettingsDialog(props: { open: boolean; onOpenChange: (open:
     );
 
   const save = useMutation<ModelSettingsView, ApiError, ModelSettings>({
-    mutationFn: (settings) => api.put('/settings/models', { settings, version: v!.version }),
+    mutationFn: (settings) => api.put('/settings/models', { settings, version: snap!.version }),
     onSuccess: (next) => {
       qc.setQueryData(['settings', 'models'], next);
+      load(next);
       toast.success('Model settings saved. They apply to the next execution.');
       props.onOpenChange(false);
     },
     onError: (e) => {
-      if (e.status === 409) {
-        toast.error('Someone saved these settings since you opened them. Their version is shown now.');
-        void view.refetch();
-      } else toast.error(e.message);
+      // Keep the edits; the notice offers to reload the other operator's version.
+      if (e.status === 409) void view.refetch();
+      else toast.error(e.message);
     },
   });
 
@@ -147,6 +163,20 @@ export function ModelSettingsDialog(props: { open: boolean; onOpenChange: (open:
               ))}
             </div>
           )}
+          {stale && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+            >
+              <span>
+                {v?.updatedBy ?? 'Someone'} saved these settings while you were editing. Saving now would
+                overwrite their change, so it is refused.
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => v && load(v)}>
+                Reload their version
+              </Button>
+            </div>
+          )}
           {invalid && (
             <p className="text-sm text-destructive">
               A model name may contain letters, digits and . _ : / @ - only, and must start with a letter or
@@ -168,7 +198,7 @@ export function ModelSettingsDialog(props: { open: boolean; onOpenChange: (open:
               >
                 Clear all
               </Button>
-              <Button type="submit" disabled={!form || invalid || save.isPending}>
+              <Button type="submit" disabled={!form || invalid || stale || save.isPending}>
                 Save
               </Button>
             </div>

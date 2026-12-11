@@ -205,6 +205,36 @@ test('models and effort: set a review effort, see it saved and inherited values 
   await page.request.put('/settings/models', { data: { settings: {}, version: saved.version } });
 });
 
+test('models and effort: another operator saving never wipes unsaved edits', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Models and effort' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Models and effort' });
+  const model = dialog.getByLabel('Codex all modes model');
+  await model.fill('gpt-mine');
+
+  // Meanwhile someone else saves.
+  const before = (await (await page.request.get('/settings/models')).json()) as { version: number };
+  const theirs = await page.request.put('/settings/models', {
+    headers: { 'x-factory-actor': 'bob' },
+    data: { settings: { codex: { model: 'gpt-theirs' } }, version: before.version },
+  });
+  expect(theirs.ok()).toBe(true);
+
+  // Saving is refused (409); the refresh that follows keeps this operator's edit and explains why.
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const notice = dialog.getByRole('status');
+  await expect(notice).toContainText('bob saved these settings while you were editing');
+  await expect(model).toHaveValue('gpt-mine');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // Reloading shows their version and allows saving again.
+  await notice.getByRole('button', { name: 'Reload their version' }).click();
+  await expect(model).toHaveValue('gpt-theirs');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+  const after = (await (await page.request.get('/settings/models')).json()) as { version: number };
+  await page.request.put('/settings/models', { data: { settings: {}, version: after.version } });
+});
+
 test('knowledge: add an entry, see it in a task context, archive it', async ({ page }) => {
   await page.getByRole('tab', { name: 'Knowledge' }).click();
   await page.getByRole('button', { name: 'Add knowledge' }).click();
