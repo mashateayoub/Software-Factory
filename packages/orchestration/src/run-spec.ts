@@ -178,12 +178,13 @@ export class SpecificationWorkflow {
     const initial = await this.deps.store.getSpecification(id);
     if (!initial) throw new FactoryError('NOT_FOUND', `specification ${id} not found`);
     if (initial.state !== 'DRAFTING') return initial;
+    const project = await this.deps.store.getProject(initial.projectId);
+    if (!project) throw new FactoryError('NOT_FOUND', `project ${initial.projectId} not found`);
+    // Check and claim with no await in between: two jobs for the same specification never both run.
     if (this.active.has(id))
       throw new FactoryError('WORKSPACE_LOCKED', `specification ${initial.key} is already running`, {
         deferred: true,
       });
-    const project = await this.deps.store.getProject(initial.projectId);
-    if (!project) throw new FactoryError('NOT_FOUND', `project ${initial.projectId} not found`);
     this.active.add(id);
     this.cancelRequested.delete(id);
     const run = new SpecRun(this.deps, project, initial, opts.correlationId ?? randomUUID(), {

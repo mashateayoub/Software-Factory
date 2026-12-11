@@ -538,3 +538,49 @@ describe('Codex review 1 of PR #4: regressions', () => {
     });
   });
 });
+
+describe('Codex review 3 of PR #4: regressions', () => {
+  it('P2: a failure while activating decisions undoes the approval and withdraws the decisions already made', async () => {
+    class FailSecondDecision extends InMemoryFactoryStore {
+      calls = 0;
+      override async createKnowledge(...a: Parameters<InMemoryFactoryStore['createKnowledge']>) {
+        if (a[0].kind === 'decision' && ++this.calls === 2) throw new Error('database unavailable');
+        return super.createKnowledge(...a);
+      }
+    }
+    const twoDecisions = () => {
+      const d = design();
+      return { ...d, decisions: [d.decisions[0]!, { ...d.decisions[0]!, id: 'ADR-2', title: 'Second' }] };
+    };
+    const h = await createHarness({
+      store: new FailSecondDecision(),
+      implement: noop,
+      review,
+      specify: specScript({ 'solution-architect': () => twoDecisions() }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    await expect(h.service.approveSpecification(spec.id, 'lead')).rejects.toThrow('database unavailable');
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    expect(await h.service.listKnowledge(h.projectId, { status: 'active' })).toEqual([]);
+    expect(await h.service.listTasks({ projectId: h.projectId })).toEqual([]);
+    // The approval can be retried and then succeeds.
+    const { tasks } = await h.service.approveSpecification(spec.id, 'lead');
+    expect(tasks).toHaveLength(2);
+  });
+
+  it('P2: two jobs for the same specification never run it concurrently', async () => {
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: (req) => ({ ...specScript({})(req), delayMs: 100 }),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const [a, b] = await Promise.allSettled([h.specifications.run(spec.id), h.specifications.run(spec.id)]);
+    const rejected = [a, b].filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toMatchObject({ code: 'WORKSPACE_LOCKED', details: { deferred: true } });
+    expect(h.implementer.requests.filter((r) => r.role === 'product-manager')).toHaveLength(1);
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+  });
+});

@@ -433,36 +433,37 @@ export class FactoryService {
     const traces = new Map(
       design.tasks.map((t) => [t.ref, { specificationId: spec.id, requirementIds: t.requirementIds }]),
     );
-    // Decisions first: with auto-run, a created task can start at once and must already find them
-    // in its context.
-    const decisionIds: string[] = [];
-    for (const d of design.decisions) {
-      const k = await this.store.createKnowledge({
-        projectId: spec.projectId,
-        kind: 'decision',
-        title: `${spec.key} ${d.id}: ${d.title}`.slice(0, 200),
-        body: [
-          `Context: ${d.context}`,
-          `Decision: ${d.decision}`,
-          `Consequences: ${d.consequences}`,
-          d.alternatives.length ? `Alternatives considered: ${d.alternatives.join('; ')}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-          .slice(0, 4000),
-        appliesTo: [],
-        roles: [],
-        taskKinds: [],
-        tags: ['specification', spec.key.toLowerCase()],
-        status: 'active', // the human approved the specification and its decisions together
-        source: 'factory',
-        provenance: { specificationId: spec.id, decisionId: d.id, approvedBy: actor },
-        createdBy: actor,
-      });
-      decisionIds.push(k.id);
-    }
     let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
+    const decisionIds: string[] = [];
+    // Everything the approval produces is inside one rollback boundary.
     try {
+      // Decisions first: with auto-run, a created task can start at once and must already find them
+      // in its context.
+      for (const d of design.decisions) {
+        const k = await this.store.createKnowledge({
+          projectId: spec.projectId,
+          kind: 'decision',
+          title: `${spec.key} ${d.id}: ${d.title}`.slice(0, 200),
+          body: [
+            `Context: ${d.context}`,
+            `Decision: ${d.decision}`,
+            `Consequences: ${d.consequences}`,
+            d.alternatives.length ? `Alternatives considered: ${d.alternatives.join('; ')}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 4000),
+          appliesTo: [],
+          roles: [],
+          taskKinds: [],
+          tags: ['specification', spec.key.toLowerCase()],
+          status: 'active', // the human approved the specification and its decisions together
+          source: 'factory',
+          provenance: { specificationId: spec.id, decisionId: d.id, approvedBy: actor },
+          createdBy: actor,
+        });
+        decisionIds.push(k.id);
+      }
       created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
     } catch (e) {
       const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(

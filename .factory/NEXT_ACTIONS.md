@@ -12,6 +12,6 @@
 ## How to resume
 
 ```bash
-docker compose up -d db && npx prisma migrate deploy && npm test   # expect 239 passed, 2 skipped; npm run test:e2e   # 6 passed
+docker compose up -d db && npx prisma migrate deploy && npm test   # expect 241 passed, 2 skipped; npm run test:e2e   # 6 passed
 npm run api & ./apps/cli/bin/factory.mjs doctor
 ```
