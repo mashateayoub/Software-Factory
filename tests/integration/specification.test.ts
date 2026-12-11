@@ -793,3 +793,20 @@ describe('Codex review 6 of PR #4: regressions', () => {
     expect(await h.service.listTasks({ projectId: h.projectId })).toEqual([]);
   });
 });
+
+describe('Codex review 1 of PR #7: regressions', () => {
+  it('P2: a partial reviewer list never makes the author critique its own specification', async () => {
+    // The reviewer list names only Codex, which is also the author: Claude Code (healthy, in the
+    // implementer list) critiques instead of Codex critiquing itself.
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: specScript({}),
+      config: { providerPreference: ['codex', 'claude-code'], reviewerPreference: ['codex'] },
+    });
+    await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    expect((await runJob(h))?.status).toBe('succeeded');
+    expect(h.implementer.requests.map((r) => r.role)).toEqual(['product-manager', 'solution-architect']);
+    expect(h.reviewer.requests.map((r) => r.role)).toEqual(['business-analyst']);
+  });
+});

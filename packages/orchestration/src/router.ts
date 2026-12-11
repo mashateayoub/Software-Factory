@@ -20,6 +20,15 @@ export interface RoutingInput {
 }
 
 /**
+ * Review candidates: the reviewer order first, then every other provider from the implementer
+ * order. A reviewer list names who is preferred, never who is excluded: a provider left out of it
+ * is still used before a review on the implementer's own provider, or a block.
+ */
+export function reviewerOrder(preference: readonly ProviderId[], reviewerPreference?: readonly ProviderId[]) {
+  return [...new Set([...(reviewerPreference ?? []), ...preference])];
+}
+
+/**
  * Explainable provider routing. Fixed choices are honoured only when healthy; otherwise the
  * first healthy provider in preference order is used. The reviewer is the first healthy provider in
  * the reviewer order that differs from the implementer, and must differ when possible (required for
@@ -29,7 +38,7 @@ export function routeTask(input: RoutingInput): RoutingDecision | { blocked: tru
   const healthy = new Set(input.health.filter((h) => h.status === 'healthy').map((h) => h.provider));
   const reasons: string[] = [`healthy providers: ${[...healthy].join(', ') || 'none'}`];
   const order = input.preference.filter((p) => healthy.has(p));
-  const reviewOrder = (input.reviewerPreference ?? input.preference).filter((p) => healthy.has(p));
+  const reviewOrder = reviewerOrder(input.preference, input.reviewerPreference).filter((p) => healthy.has(p));
   let policy: RoutingDecision['policy'] = 'capability';
 
   let implementer: ProviderId | undefined;

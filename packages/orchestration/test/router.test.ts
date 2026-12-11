@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderHealth, ProviderId } from '@factory/contracts';
-import { routeTask } from '../src/index.js';
+import { reviewerOrder, routeTask } from '../src/index.js';
 
 const h = (provider: ProviderId, status: ProviderHealth['status'] = 'healthy'): ProviderHealth => ({
   provider,
@@ -76,6 +76,33 @@ describe('routeTask with a separate reviewer order', () => {
       implementer: 'claude-code',
       reviewer: 'codex',
     });
+  });
+  it('Codex review 1 of PR #7: a provider left out of a partial reviewer list still reviews before self-review', () => {
+    const only = (reviewerPreference: ProviderId[], extra = {}) =>
+      routeTask({ ...roles, reviewerPreference, health: both, ...extra });
+    // The reviewer list names only the implementer: the other healthy provider reviews.
+    expect(only(['claude-code'])).toMatchObject({
+      implementer: 'claude-code',
+      reviewer: 'codex',
+      crossProvider: true,
+    });
+    expect(only(['claude-code'], { risk: 'high' })).toMatchObject({
+      implementer: 'claude-code',
+      reviewer: 'codex',
+    });
+    expect(only(['codex'], { requestedImplementer: 'codex' })).toMatchObject({
+      implementer: 'codex',
+      reviewer: 'claude-code',
+      crossProvider: true,
+    });
+    expect(only(['codex'], { requestedImplementer: 'codex', risk: 'critical' })).toMatchObject({
+      reviewer: 'claude-code',
+    });
+  });
+  it('orders review candidates: reviewer list first, then the rest of the implementer list, once each', () => {
+    expect(reviewerOrder(['claude-code', 'codex'], ['codex'])).toEqual(['codex', 'claude-code']);
+    expect(reviewerOrder(['claude-code', 'codex'])).toEqual(['claude-code', 'codex']);
+    expect(reviewerOrder(['codex'], ['codex', 'claude-code'])).toEqual(['codex', 'claude-code']);
   });
   it('keeps high-risk independence: an unhealthy preferred reviewer is replaced, never doubled up', () => {
     const r = routeTask({ ...roles, risk: 'high', health: [h('codex', 'unavailable'), h('claude-code')] });

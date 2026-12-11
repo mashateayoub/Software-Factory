@@ -34,7 +34,7 @@ import type { Snapshot, WorkspaceManager } from '@factory/workspace-manager';
 import { assembleContext } from './context.js';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
-import { routeTask } from './router.js';
+import { reviewerOrder, routeTask } from './router.js';
 import type { OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
 
@@ -409,7 +409,7 @@ class SpecRun {
       decision.implementer,
       decision.reviewer,
       health,
-      this.deps.config.reviewerPreference ?? this.deps.config.providerPreference,
+      reviewerOrder(this.deps.config.providerPreference, this.deps.config.reviewerPreference),
     );
     return {
       health,
@@ -436,7 +436,7 @@ class SpecRun {
       author,
       route.critic,
       route.health,
-      this.deps.config.reviewerPreference ?? this.deps.config.providerPreference,
+      reviewerOrder(this.deps.config.providerPreference, this.deps.config.reviewerPreference),
     ).provider;
   }
 
