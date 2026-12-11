@@ -840,3 +840,40 @@ describe('M8 live run: how a human decision is recorded', () => {
     expect((await h.service.cancelSpecification(s3.id, 'lead')).outcome.reason).toBe('cancelled');
   });
 });
+
+describe('a specification execution interrupted from outside', () => {
+  it('keeps the specification DRAFTING, retries the job and resumes after the completed stages', async () => {
+    const script = specScript({});
+    let analyses = 0;
+    const h = await createHarness({
+      implement: noop,
+      review,
+      specify: (req) =>
+        req.role === 'business-analyst' && analyses++ === 0
+          ? {
+              status: 'failed',
+              error: {
+                code: 'EXECUTION_INTERRUPTED',
+                message: 'codex was interrupted (exit 143)',
+                retryable: true,
+              },
+            }
+          : script(req),
+    });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    const job = await h.store.claimJob('w1', 60_000);
+    await new JobWorker(h.store, h.orchestrator, {
+      owner: 'w1',
+      retryBaseMs: 0,
+      specifications: h.specifications,
+    }).process(job!);
+    expect(await h.store.getJob(job!.id)).toMatchObject({ status: 'queued', attempts: 1 });
+    expect((await h.service.getSpecification(spec.id)).state).toBe('DRAFTING'); // never FAILED
+
+    expect((await runJob(h))?.status).toBe('succeeded');
+    expect((await h.service.getSpecification(spec.id)).state).toBe('REVIEW_PENDING');
+    // The product stage was checkpointed: only the interrupted analysis ran again.
+    expect(requests(h).filter((r) => r.role === 'product-manager')).toHaveLength(1);
+    expect(requests(h).filter((r) => r.role === 'business-analyst')).toHaveLength(2);
+  });
+});

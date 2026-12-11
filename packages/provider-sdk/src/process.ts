@@ -198,3 +198,20 @@ export function classifyCliFailure(
   if (/budget/i.test(text)) return 'BUDGET_EXHAUSTED';
   return 'PROVIDER_PROCESS_FAILED';
 }
+
+/** Signals (and the matching 128+n exit codes a CLI uses when it handles one) that stop a process from outside. */
+const TERMINATION_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGKILL']);
+const TERMINATION_EXIT_CODES: ReadonlySet<number> = new Set([129, 130, 137, 143]);
+
+/**
+ * True when the process was stopped by a termination signal the factory did not send: not our
+ * cancellation, not our timeout. Typically the host (or a supervisor) shutting the factory down;
+ * the work itself did not fail, so it is retryable.
+ */
+export function interruptedBySignal(o: ProcessOutcome): boolean {
+  if (o.cancelled || o.timedOut || o.spawnFailed) return false;
+  return (
+    (o.signal !== null && TERMINATION_SIGNALS.has(o.signal)) ||
+    (o.exitCode !== null && TERMINATION_EXIT_CODES.has(o.exitCode))
+  );
+}

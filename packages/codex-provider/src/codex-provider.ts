@@ -14,6 +14,7 @@ import {
   buildPrompt,
   classifyCliFailure,
   extractJson,
+  interruptedBySignal,
   minimalEnv,
   now,
   runProcess,
@@ -320,6 +321,17 @@ export class CodexProvider implements AgentProvider {
         error: {
           code: 'PROVIDER_UNAVAILABLE',
           message: 'codex binary could not be started',
+          retryable: true,
+        },
+      };
+    // Stopped from outside (e.g. the host shutting down): retry, not a failure.
+    if (interruptedBySignal(o))
+      return {
+        ...common,
+        status: 'failed',
+        error: {
+          code: 'EXECUTION_INTERRUPTED',
+          message: `codex was interrupted (${o.signal ?? `exit ${o.exitCode}`}) before it finished`,
           retryable: true,
         },
       };

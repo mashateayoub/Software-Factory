@@ -599,7 +599,9 @@ class SpecRun {
     await this.deps.store.finishExecution(executionId, result);
     this.deps.providers.recordOutcome(
       provider,
-      result.status === 'succeeded' || result.status === 'cancelled',
+      result.status === 'succeeded' ||
+        result.status === 'cancelled' ||
+        result.error?.code === 'EXECUTION_INTERRUPTED',
     );
     await this.emit(
       result.status === 'succeeded' ? 'agent.execution.completed' : 'agent.execution.failed',
@@ -614,6 +616,17 @@ class SpecRun {
       },
       executionId,
     );
+    // Interrupted from outside: the specification stays DRAFTING and the job retries from the last
+    // checkpoint (bounded by job attempts), instead of failing work that did not fail.
+    if (result.error?.code === 'EXECUTION_INTERRUPTED')
+      throw new FactoryError(
+        'EXECUTION_INTERRUPTED',
+        `${role} execution interrupted: ${result.error.message}`,
+        {
+          stage,
+          executionId,
+        },
+      );
     if (result.status !== 'succeeded')
       await this.stop(
         `${role} execution ${result.status}${result.error ? `: ${result.error.message}` : ''}`,

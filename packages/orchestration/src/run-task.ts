@@ -621,9 +621,12 @@ class TaskRun {
     // string before the result is stored, returned by the API or used downstream.
     result = redactDeep(result);
     await this.deps.store.finishExecution(executionId, result);
+    // An interruption says nothing about the provider's health.
     this.deps.providers.recordOutcome(
       provider,
-      result.status === 'succeeded' || result.status === 'cancelled',
+      result.status === 'succeeded' ||
+        result.status === 'cancelled' ||
+        result.error?.code === 'EXECUTION_INTERRUPTED',
     );
     await this.emit(
       result.status === 'succeeded' ? 'agent.execution.completed' : 'agent.execution.failed',
@@ -660,6 +663,17 @@ class TaskRun {
 
   private async stopOnFailure(result: AgentExecutionResult, what: string, executionId: string) {
     if (result.status === 'succeeded') return;
+    // Interrupted from outside (e.g. the host shut down mid-execution): the work did not fail. Leave
+    // the task where it is and let the job retry; the next attempt resumes from the last checkpoint.
+    // Job attempts stay bounded, so a task that is interrupted every time is still failed eventually.
+    if (result.error?.code === 'EXECUTION_INTERRUPTED')
+      throw new FactoryError(
+        'EXECUTION_INTERRUPTED',
+        `${what} execution interrupted: ${result.error.message}`,
+        {
+          executionId,
+        },
+      );
     const state = RESULT_STATE[result.status];
     await this.to(state, `${what} execution ${result.status}: ${result.error?.message ?? 'no detail'}`, {
       executionId,

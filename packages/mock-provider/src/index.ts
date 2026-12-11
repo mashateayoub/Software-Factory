@@ -18,6 +18,8 @@ export interface MockStep {
   structuredOutput?: unknown;
   summary?: string;
   status?: ExecutionStatus;
+  /** Error to report with a non-success status (default: a generic one for that status). */
+  error?: NonNullable<AgentExecutionResult['error']>;
   /** Simulated work duration (honours timeout and cancellation). */
   delayMs?: number;
   messages?: string[];
@@ -269,6 +271,7 @@ export class MockAgentProvider implements AgentProvider {
       ...(status === 'failed'
         ? { error: { code: 'PROVIDER_PROCESS_FAILED', message: 'mock failure', retryable: true } }
         : {}),
+      ...(status !== 'succeeded' && step.error ? { error: step.error } : {}),
     };
   }
 

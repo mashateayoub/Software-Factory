@@ -6,6 +6,8 @@ export const ERROR_CODES = [
   'PROVIDER_PROCESS_FAILED',
   'EXECUTION_TIMEOUT',
   'EXECUTION_CANCELLED',
+  /** The provider process was stopped by a signal the factory did not send (e.g. a host shutdown). */
+  'EXECUTION_INTERRUPTED',
   'BUDGET_EXHAUSTED',
   'POLICY_VIOLATION',
   'INVALID_TRANSITION',
@@ -24,6 +26,7 @@ const RETRYABLE: ReadonlySet<ErrorCode> = new Set([
   'PROVIDER_RATE_LIMITED',
   'PROVIDER_PROCESS_FAILED',
   'EXECUTION_TIMEOUT',
+  'EXECUTION_INTERRUPTED',
 ]);
 
 export class FactoryError extends Error {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { CancellationRegistry, runProcess, minimalEnv } from '../src/index.js';
+import {
+  CancellationRegistry,
+  interruptedBySignal,
+  runProcess,
+  minimalEnv,
+  type ProcessOutcome,
+} from '../src/index.js';
 
 const bin = fileURLToPath(new URL('../../../tests/fixtures/bin/lines-then-sleep.mjs', import.meta.url));
 
@@ -52,5 +58,37 @@ describe('CancellationRegistry', () => {
     expect((c.signal.reason as { code?: string }).code).toBe('EXECUTION_CANCELLED');
     r.release('e1');
     expect(r.register('e1').signal.aborted).toBe(false); // released: no stale cancellation
+  });
+});
+
+describe('interruptedBySignal', () => {
+  const o = (p: Partial<ProcessOutcome>): ProcessOutcome => ({
+    argv: [],
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    cancelled: false,
+    spawnFailed: false,
+    durationMs: 0,
+    stdout: '',
+    stderr: '',
+    ...p,
+  });
+  it('recognises a termination signal or the exit code of a CLI that handled one', () => {
+    for (const p of [
+      { signal: 'SIGTERM' },
+      { signal: 'SIGKILL' },
+      { signal: 'SIGINT' },
+      { exitCode: 143 },
+      { exitCode: 130 },
+      { exitCode: 137 },
+    ])
+      expect(interruptedBySignal(o(p))).toBe(true);
+  });
+  it('never mistakes our own cancellation or timeout, or an ordinary failure, for an interruption', () => {
+    expect(interruptedBySignal(o({ signal: 'SIGTERM', cancelled: true }))).toBe(false);
+    expect(interruptedBySignal(o({ signal: 'SIGTERM', timedOut: true }))).toBe(false);
+    expect(interruptedBySignal(o({ exitCode: 1 }))).toBe(false);
+    expect(interruptedBySignal(o({ exitCode: 0 }))).toBe(false);
   });
 });

@@ -112,6 +112,20 @@ describe('ClaudeCodeProvider (fake binary)', () => {
     expect(r.error?.code).toBe('BUDGET_EXHAUSTED');
   });
 
+  it('reports an interruption from outside (handled SIGTERM, or killed by it) as retryable, not a failure', async () => {
+    for (const env of [{ FAKE_EXIT: '143' }, { FAKE_SELF_SIGNAL: 'SIGTERM' }] as Record<string, string>[]) {
+      const r = await runToCompletion(provider(env), makeRequest({ workspacePath: tmpdir() }));
+      expect(r.status).toBe('failed');
+      expect(r.error).toMatchObject({ code: 'EXECUTION_INTERRUPTED', retryable: true });
+    }
+    // An ordinary non-zero exit is still an ordinary failure.
+    const plain = await runToCompletion(
+      provider({ FAKE_EXIT: '1' }),
+      makeRequest({ workspacePath: tmpdir() }),
+    );
+    expect(plain.error?.code).not.toBe('EXECUTION_INTERRUPTED');
+  });
+
   it('fails when no result event arrives', async () => {
     const r = await runToCompletion(provider({}), makeRequest({ workspacePath: tmpdir() }));
     expect(r.status).toBe('failed');

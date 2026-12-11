@@ -10,6 +10,8 @@ if (args[0] === '-p') {
   readFileSync(0, 'utf8');
   const lines = process.env.FAKE_FIXTURE ? readFileSync(process.env.FAKE_FIXTURE, 'utf8').split('\n').filter(Boolean) : [];
   for (const l of lines) console.log(l);
+  // FAKE_SELF_SIGNAL: die by this signal, as if the host stopped the process (e.g. a shutdown).
+  if (process.env.FAKE_SELF_SIGNAL) process.kill(process.pid, process.env.FAKE_SELF_SIGNAL);
   const sleep = Number(process.env.FAKE_SLEEP_MS ?? 0);
   // FAKE_MARKER: written only if the process is still alive when its sleep ends (i.e. it was not killed).
   setTimeout(() => { if (process.env.FAKE_MARKER) writeFileSync(process.env.FAKE_MARKER, 'survived'); process.exit(Number(process.env.FAKE_EXIT ?? 0)); }, sleep);

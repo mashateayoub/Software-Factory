@@ -19,6 +19,8 @@ if (args[0] === 'exec') {
     try { const e = JSON.parse(l); if (e.type === 'item.completed' && e.item?.type === 'agent_message') last = e.item.text; } catch {}
   }
   if (o >= 0 && last) writeFileSync(args[o + 1], last);
+  // FAKE_SELF_SIGNAL: die by this signal, as if the host stopped the process (e.g. a shutdown).
+  if (process.env.FAKE_SELF_SIGNAL) process.kill(process.pid, process.env.FAKE_SELF_SIGNAL);
   const sleep = Number(process.env.FAKE_SLEEP_MS ?? 0);
   // FAKE_MARKER: written only if the process is still alive when its sleep ends (i.e. it was not killed).
   setTimeout(() => { if (process.env.FAKE_MARKER) writeFileSync(process.env.FAKE_MARKER, 'survived'); process.exit(Number(process.env.FAKE_EXIT ?? 0)); }, sleep);
