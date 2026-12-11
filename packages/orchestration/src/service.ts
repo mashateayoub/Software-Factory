@@ -389,7 +389,10 @@ export class FactoryService {
       actor,
       { specification: spec.key, from: spec.state, to, reason },
     );
-    const next = await this.store.transitionSpecification(spec.id, spec.state, to, e, patch);
+    // Guarded by the run the caller read: a decision about one run never applies to a newer run.
+    const next = await this.store.transitionSpecification(spec.id, spec.state, to, e, patch, {
+      runNumber: spec.runNumber,
+    });
     this.bus.publish(e);
     return next;
   }

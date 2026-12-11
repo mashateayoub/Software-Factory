@@ -713,3 +713,83 @@ describe('Codex review 5 of PR #4: regressions', () => {
     expect((await h.service.getSpecification(spec.id)).stages.analysis?.provider).toBe('codex');
   });
 });
+
+describe('Codex review 6 of PR #4: regressions', () => {
+  it('P2: a checkpoint that comes back as a newer run is never adopted by the old run', async () => {
+    // Another process cancels and reruns between the guarded checkpoint write and the read-back.
+    class Interleaved extends InMemoryFactoryStore {
+      onFirstSave: (() => Promise<void>) | null = null;
+      override async saveSpecificationStage(
+        ...a: Parameters<InMemoryFactoryStore['saveSpecificationStage']>
+      ) {
+        const saved = await super.saveSpecificationStage(...a);
+        if (saved && this.onFirstSave) {
+          const hook = this.onFirstSave;
+          this.onFirstSave = null;
+          await hook();
+          return this.getSpecification(a[0]); // what a separate re-read would return
+        }
+        return saved;
+      }
+    }
+    const store = new Interleaved();
+    const h = await createHarness({ store, implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    store.onFirstSave = async () => {
+      await store.transitionSpecification(
+        spec.id,
+        'DRAFTING',
+        'CANCELLED',
+        makeEvent('specification.transitioned', { projectId: h.projectId, correlationId: 'c' }, 'other-api'),
+      );
+      await h.service.rerunSpecification(spec.id, 'lead');
+    };
+    const first = await runJob(h);
+    expect(first?.status).toBe('succeeded');
+    // The old run stopped after its product stage: run 2 received none of its later stages.
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'DRAFTING',
+      runNumber: 2,
+      stages: {},
+    });
+    expect(h.reviewer.requests).toHaveLength(0);
+    await runJob(h);
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
+  });
+
+  it('a human decision applies only to the run it was made on', async () => {
+    // The approver's read is stale: it still shows run 1, but run 2 is pending now.
+    class StaleRead extends InMemoryFactoryStore {
+      stale: Awaited<ReturnType<InMemoryFactoryStore['getSpecification']>> = null;
+      override async getSpecification(id: string) {
+        const s = this.stale;
+        this.stale = null;
+        return s ?? super.getSpecification(id);
+      }
+    }
+    const store = new StaleRead();
+    const h = await createHarness({ store, implement: noop, review, specify: specScript({}) });
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await runJob(h);
+    const run1 = await h.service.getSpecification(spec.id);
+    await h.service.rejectSpecification(spec.id, 'other');
+    await h.service.rerunSpecification(spec.id, 'other');
+    await runJob(h);
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
+    store.stale = run1;
+    await expect(h.service.approveSpecification(spec.id, 'lead')).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+    expect(await h.service.getSpecification(spec.id)).toMatchObject({
+      state: 'REVIEW_PENDING',
+      runNumber: 2,
+    });
+    expect(await h.service.listTasks({ projectId: h.projectId })).toEqual([]);
+  });
+});

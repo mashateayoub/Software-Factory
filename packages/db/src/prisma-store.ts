@@ -568,12 +568,17 @@ export class PrismaFactoryStore implements FactoryStore {
     record: SpecificationStageRecord,
   ) {
     // jsonb_set under a compare-and-set on state and run: a stale run cannot write into a new one.
-    const n = await this.prisma.$executeRaw`
-      UPDATE "Specification"
-         SET stages = jsonb_set(stages, ARRAY[${stage}]::text[], ${JSON.stringify(record)}::jsonb, true),
-             "updatedAt" = now()
-       WHERE id = ${id}::uuid AND state = 'DRAFTING' AND "runNumber" = ${runNumber}`;
-    return n === 1 ? this.getSpecification(id) : null;
+    // The row is read back in the same transaction, under the UPDATE's row lock: a concurrent cancel or
+    // rerun waits for the commit, so the record returned is exactly the one checkpointed.
+    const row = await this.prisma.$transaction(async (tx) => {
+      const n = await tx.$executeRaw`
+        UPDATE "Specification"
+           SET stages = jsonb_set(stages, ARRAY[${stage}]::text[], ${JSON.stringify(record)}::jsonb, true),
+               "updatedAt" = now()
+         WHERE id = ${id}::uuid AND state = 'DRAFTING' AND "runNumber" = ${runNumber}`;
+      return n === 1 ? tx.specification.findUniqueOrThrow({ where: { id } }) : null;
+    });
+    return row ? toSpecification(row) : null;
   }
 
   async saveGateResults(taskId: string, runNumber: number, cycle: number, results: GateResult[]) {

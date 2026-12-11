@@ -513,7 +513,7 @@ class SpecRun {
       this.fsNamespace,
       'specifications',
       this.spec.key,
-      `run-${this.spec.runNumber}`,
+      `run-${this.runNumber}`,
     );
     await mkdir(dir, { recursive: true });
     const eventsArtifact = join(dir, `${stage}-${provider}-${executionId}.events.jsonl`);
@@ -525,7 +525,7 @@ class SpecRun {
       provider,
       providerVersion: caps.version,
       mode: 'specify',
-      runNumber: this.spec.runNumber,
+      runNumber: this.runNumber,
       cycle: 0,
       correlationId: this.correlationId,
       startedAt: new Date().toISOString(),
@@ -622,13 +622,15 @@ class SpecRun {
         executionId,
         schemaIssues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`),
       });
-    const saved = await this.deps.store.saveSpecificationStage(this.spec.id, this.spec.runNumber, stage, {
+    const saved = await this.deps.store.saveSpecificationStage(this.spec.id, this.runNumber, stage, {
       executionId,
       provider,
       output: parsed.data,
       completedAt: new Date().toISOString(),
     });
-    if (!saved) await this.stop('the specification left DRAFTING during the run');
+    // The record returned must be the one this run checkpointed: never adopt a newer run's.
+    if (!saved || saved.runNumber !== this.runNumber || saved.state !== 'DRAFTING')
+      await this.stop('the specification left DRAFTING during the run');
     this.spec = saved!;
     await this.emit('specification.stage.completed', { stage, role, provider }, executionId);
     return parsed.data!;
