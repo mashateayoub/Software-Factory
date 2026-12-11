@@ -35,7 +35,7 @@ import { assembleContext } from './context.js';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
-import type { OrchestratorConfig } from './run-task.js';
+import { modelChoice, type OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
 
 export interface SpecificationWorkflowDeps {
@@ -551,7 +551,7 @@ class SpecRun {
       correlationId: this.correlationId,
       mode: 'specify',
       role,
-      ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
+      ...modelChoice(this.deps.config, provider, 'specify'),
       systemInstructions: `${SPEC_SYSTEM_INSTRUCTIONS}\n\n${roleInstructions(role)}`,
       taskSpecification: text,
       acceptanceCriteria: criteria,

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify(args));
 if (args[0] === '--version') { console.log('2.1.337 (Claude Code)'); process.exit(0); }
-if (args[0] === '--help') { console.log('-p, --print\n--output-format stream-json\n--json-schema\n--resume\n--permission-mode\n--max-budget-usd\n--allowedTools\n--mcp-config' + (process.env.FAKE_OLD_HELP ? '' : '\n  --tools <tools...>  Built-in tools to make available')); process.exit(0); }
+if (args[0] === '--help') { console.log('-p, --print\n--output-format stream-json\n--json-schema\n--resume\n--permission-mode\n--max-budget-usd\n--allowedTools\n--mcp-config' + (process.env.FAKE_OLD_HELP ? '' : '\n  --tools <tools...>  Built-in tools to make available\n  --effort <level>  Effort level for the current session (low, medium, high, xhigh, max)')); process.exit(0); }
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: process.env.FAKE_AUTH !== 'none', authMethod: 'claude.ai', apiProvider: 'firstParty' }, null, 2)); process.exit(0); }
 if (args[0] === '-p') {
   readFileSync(0, 'utf8');

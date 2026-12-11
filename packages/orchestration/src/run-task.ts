@@ -46,10 +46,35 @@ export interface OrchestratorConfig {
   /** Reviewer (and specification critic) preference order; defaults to `providerPreference`. */
   reviewerPreference?: ProviderId[];
   approvalTtlMs: number;
-  /** Optional model overrides per provider. */
-  models?: Partial<Record<ProviderId, string>>;
+  /** Model and reasoning effort per provider, optionally per execution mode (see `modelChoice`). */
+  modelSettings?: Partial<Record<ProviderId, ProviderModelSettings>>;
   /** Independently verify blocking review findings before a repair (default true). */
   verifyFindings?: boolean;
+}
+
+export interface ModelChoice {
+  model?: string;
+  effort?: string;
+}
+export interface ProviderModelSettings extends ModelChoice {
+  /** Overrides for one execution mode, e.g. a higher effort for reviews than for implementation. */
+  modes?: Partial<Record<ExecutionMode, ModelChoice>>;
+}
+
+/**
+ * The model and effort for one execution: the mode's setting, else the provider's, else nothing (the
+ * provider CLI's own default). Model and effort are resolved independently.
+ */
+export function modelChoice(
+  config: OrchestratorConfig,
+  provider: ProviderId,
+  mode: ExecutionMode,
+): ModelChoice {
+  const p = config.modelSettings?.[provider];
+  const m = p?.modes?.[mode];
+  const model = m?.model ?? p?.model;
+  const effort = m?.effort ?? p?.effort;
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
@@ -519,7 +544,7 @@ class TaskRun {
       correlationId: this.correlationId,
       mode,
       role: this.roleFor(mode),
-      ...(this.deps.config.models?.[provider] ? { model: this.deps.config.models[provider] } : {}),
+      ...modelChoice(this.deps.config, provider, mode),
       systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
         '{{ALLOWED}}',
         this.task.allowedPaths.join(', '),

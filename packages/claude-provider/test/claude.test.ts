@@ -72,6 +72,36 @@ describe('ClaudeCodeProvider (fake binary)', () => {
     expect(argv.join(' ')).not.toMatch(/bypassPermissions|dangerously/);
   });
 
+  it('passes a configured effort and records it; an older CLI without --effort refuses rather than drop it', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const run = async (env: Record<string, string>, effort?: string) => {
+      const argvOut = join(ws, '..', `argv-${Date.now()}-${Math.random()}.json`);
+      const r = await runToCompletion(
+        provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut, ...env }),
+        makeRequest({ workspacePath: ws, ...(effort ? { effort, model: 'claude-test' } : {}) }),
+      );
+      let argv: string[] = [];
+      try {
+        argv = JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+      } catch {
+        // not started
+      }
+      return { r, argv };
+    };
+    const set = await run({}, 'high');
+    expect(set.argv[set.argv.indexOf('--effort') + 1]).toBe('high');
+    expect(set.argv[set.argv.indexOf('--model') + 1]).toBe('claude-test');
+    expect(set.r.providerMetadata).toMatchObject({ effort: 'high' });
+    const unset = await run({});
+    expect(unset.argv).not.toContain('--effort');
+    expect(unset.r.providerMetadata).toMatchObject({ effort: 'cli default' });
+    // Refused before the CLI starts (the orchestrator records it as a failed execution).
+    await expect(run({ FAKE_OLD_HELP: '1' }, 'high')).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      message: expect.stringMatching(/no --effort option/),
+    });
+  });
+
   it('sends only the allowed tool definitions when the CLI supports --tools, and never loads settings files', async () => {
     const { ws, file } = workspaceFixture('claude-implement');
     const argvOf = async (env: Record<string, string>) => {

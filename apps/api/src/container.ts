@@ -16,10 +16,12 @@ import {
   type OrchestratorConfig,
 } from '@factory/orchestration';
 import type { AgentProvider } from '@factory/provider-sdk';
+import { modelSettingsFromEnv } from './model-settings.js';
 import { GhCliPullRequestHost, WorkspaceManager, type PullRequestHost } from '@factory/workspace-manager';
 
 export interface Container {
   prisma: PrismaClient | null;
+  config: OrchestratorConfig;
   store: FactoryStore;
   bus: EventBus;
   providers: ProviderRegistry;
@@ -93,10 +95,7 @@ export function createContainer(
     ),
     executionTimeoutMs: num(env.FACTORY_EXECUTION_TIMEOUT_MS, DEFAULT_ORCHESTRATOR_CONFIG.executionTimeoutMs),
     ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
-    models: {
-      ...(env.FACTORY_CODEX_MODEL ? { codex: env.FACTORY_CODEX_MODEL } : {}),
-      ...(env.FACTORY_CLAUDE_MODEL ? { 'claude-code': env.FACTORY_CLAUDE_MODEL } : {}),
-    },
+    modelSettings: modelSettingsFromEnv(env),
   };
   const orchestrator = new Orchestrator({
     store,
@@ -124,6 +123,7 @@ export function createContainer(
   });
   return {
     prisma,
+    config,
     store,
     bus,
     providers,

@@ -127,6 +127,28 @@ describe('CodexProvider (fake binary)', () => {
     expect(old).not.toContain('--model');
   });
 
+  it('a configured model and effort override the user defaults, and what was asked for is recorded', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'codex-home-'));
+    writeFileSync(join(home, 'config.toml'), 'model = "gpt-test-1"\nmodel_reasoning_effort = "medium"\n');
+    const dir = mkdtempSync(join(tmpdir(), 'codex-test-'));
+    const run = async (extra: { model?: string; effort?: string }) => {
+      const argvOut = join(dir, `argv-${Math.random()}.json`);
+      const r = await runToCompletion(
+        provider({ FAKE_ARGV_OUT: argvOut }, home),
+        makeRequest({ workspacePath: dir, ...extra }),
+      );
+      return { r, argv: JSON.parse(readFileSync(argvOut, 'utf8')) as string[] };
+    };
+    const set = await run({ model: 'gpt-review', effort: 'xhigh' });
+    expect(set.argv[set.argv.indexOf('--model') + 1]).toBe('gpt-review');
+    expect(set.argv).toContain('model_reasoning_effort="xhigh"');
+    expect(set.argv).not.toContain('model_reasoning_effort="medium"');
+    expect(set.r.providerMetadata).toMatchObject({ model: 'gpt-review', effort: 'xhigh' });
+    const unset = await run({});
+    expect(unset.argv).toContain('model_reasoning_effort="medium"');
+    expect(unset.r.providerMetadata).toMatchObject({ model: 'gpt-test-1', effort: 'medium' });
+  });
+
   it('forces read-only sandbox for reviews', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-test-'));
     const argvOut = join(dir, 'argv.json');

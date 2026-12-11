@@ -223,8 +223,8 @@ export class CodexProvider implements AgentProvider {
       argv.push(...this.isolation.args);
       const model = req.model ?? this.isolation.model;
       if (model) argv.push('--model', model);
-      if (this.isolation.reasoningEffort)
-        argv.push('-c', `model_reasoning_effort="${this.isolation.reasoningEffort}"`);
+      const effort = req.effort ?? this.isolation.reasoningEffort;
+      if (effort) argv.push('-c', `model_reasoning_effort="${effort}"`);
       const lastMessageFile = join(scratch, 'last-message.txt');
       argv.push('--output-last-message', lastMessageFile);
       if (req.outputSchema) {
@@ -294,6 +294,9 @@ export class CodexProvider implements AgentProvider {
       remainingIssues: [],
       providerMetadata: {
         sessionId: state.sessionId,
+        // What was asked for: Codex does not report the model or effort it ran with.
+        model: req.model ?? this.isolation.model ?? 'cli default',
+        effort: req.effort ?? this.isolation.reasoningEffort ?? 'cli default',
         exitCode: o.exitCode,
         durationMs: o.durationMs,
         stderrTail: tail(o.stderr, 2000),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderHealth, ProviderId } from '@factory/contracts';
-import { reviewerOrder, routeTask } from '../src/index.js';
+import { DEFAULT_ORCHESTRATOR_CONFIG, modelChoice, reviewerOrder, routeTask } from '../src/index.js';
 
 const h = (provider: ProviderId, status: ProviderHealth['status'] = 'healthy'): ProviderHealth => ({
   provider,
@@ -107,5 +107,22 @@ describe('routeTask with a separate reviewer order', () => {
   it('keeps high-risk independence: an unhealthy preferred reviewer is replaced, never doubled up', () => {
     const r = routeTask({ ...roles, risk: 'high', health: [h('codex', 'unavailable'), h('claude-code')] });
     expect(r).toMatchObject({ blocked: true });
+  });
+});
+
+describe('modelChoice', () => {
+  const config = {
+    ...DEFAULT_ORCHESTRATOR_CONFIG,
+    modelSettings: {
+      codex: { model: 'gpt-a', effort: 'medium', modes: { review: { effort: 'xhigh' } } },
+      'claude-code': { modes: { implement: { model: 'claude-b' } } },
+    },
+  };
+  it('takes the mode setting, else the provider setting, else nothing; model and effort independently', () => {
+    expect(modelChoice(config, 'codex', 'implement')).toEqual({ model: 'gpt-a', effort: 'medium' });
+    expect(modelChoice(config, 'codex', 'review')).toEqual({ model: 'gpt-a', effort: 'xhigh' });
+    expect(modelChoice(config, 'claude-code', 'implement')).toEqual({ model: 'claude-b' });
+    expect(modelChoice(config, 'claude-code', 'review')).toEqual({});
+    expect(modelChoice(DEFAULT_ORCHESTRATOR_CONFIG, 'mock', 'specify')).toEqual({});
   });
 });

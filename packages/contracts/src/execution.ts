@@ -43,6 +43,8 @@ export const AgentExecutionRequestSchema = z.object({
   mode: ExecutionModeSchema,
   role: AgentRoleSchema,
   model: z.string().optional(),
+  /** Reasoning effort, in the provider's own vocabulary (validated when the factory starts). */
+  effort: z.string().optional(),
   systemInstructions: z.string(),
   taskSpecification: z.string(),
   acceptanceCriteria: z.array(z.string()),

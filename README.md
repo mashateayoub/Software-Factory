@@ -130,18 +130,20 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 
 ## Configuration (`.env`)
 
-| Variable                                           | Default                  | Meaning                                                  |
-| -------------------------------------------------- | ------------------------ | -------------------------------------------------------- |
-| `DATABASE_URL`                                     | compose DB on :5433      | PostgreSQL                                               |
-| `FACTORY_API_PORT` / `FACTORY_API_HOST`            | 3100 / 127.0.0.1         | API bind                                                 |
-| `FACTORY_API_TOKEN`                                | unset                    | If set, a bearer token is required (except `/health`)    |
-| `FACTORY_PROVIDERS`                                | `codex,claude-code,mock` | Adapters to register                                     |
-| `FACTORY_AUTONOMY_LEVEL`                           | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)  |
-| `FACTORY_IMPLEMENTER_PREFERENCE`                   | `claude-code,codex`      | Who implements tasks and authors specifications          |
-| `FACTORY_REVIEWER_PREFERENCE`                      | `codex,claude-code`      | Who reviews tasks and critiques specifications           |
-| `FACTORY_MAX_PARALLEL_EXECUTIONS`                  | 2                        | Worker concurrency                                       |
-| `FACTORY_EXECUTION_TIMEOUT_MS`                     | 1200000                  | Per-execution timeout                                    |
-| `FACTORY_MAX_BUDGET_USD`                           | unset                    | Per-execution budget passed to providers that support it |
-| `FACTORY_CODEX_MODEL` / `FACTORY_CLAUDE_MODEL`     | provider default         | Model overrides                                          |
-| `FACTORY_WORKSPACE_ROOT` / `FACTORY_ARTIFACT_ROOT` | `./var/...`              | Worktrees and artifacts                                  |
-| `FACTORY_WORKER`                                   | 1                        | Set to `0` to run the API without a worker               |
+| Variable                                           | Default                  | Meaning                                                      |
+| -------------------------------------------------- | ------------------------ | ------------------------------------------------------------ |
+| `DATABASE_URL`                                     | compose DB on :5433      | PostgreSQL                                                   |
+| `FACTORY_API_PORT` / `FACTORY_API_HOST`            | 3100 / 127.0.0.1         | API bind                                                     |
+| `FACTORY_API_TOKEN`                                | unset                    | If set, a bearer token is required (except `/health`)        |
+| `FACTORY_PROVIDERS`                                | `codex,claude-code,mock` | Adapters to register                                         |
+| `FACTORY_AUTONOMY_LEVEL`                           | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)      |
+| `FACTORY_IMPLEMENTER_PREFERENCE`                   | `claude-code,codex`      | Who implements tasks and authors specifications              |
+| `FACTORY_REVIEWER_PREFERENCE`                      | `codex,claude-code`      | Who reviews tasks and critiques specifications               |
+| `FACTORY_MAX_PARALLEL_EXECUTIONS`                  | 2                        | Worker concurrency                                           |
+| `FACTORY_EXECUTION_TIMEOUT_MS`                     | 1200000                  | Per-execution timeout                                        |
+| `FACTORY_MAX_BUDGET_USD`                           | unset                    | Per-execution budget passed to providers that support it     |
+| `FACTORY_CLAUDE_MODEL` / `FACTORY_CODEX_MODEL`     | provider default         | Model for every execution of that provider                   |
+| `FACTORY_CLAUDE_EFFORT` / `FACTORY_CODEX_EFFORT`   | provider default         | Effort: Claude `low…max`, Codex `minimal…xhigh`              |
+| `FACTORY_<CLAUDE\|CODEX>_<MODE>_<MODEL\|EFFORT>`   | provider-wide value      | Per mode: `IMPLEMENT`, `REVIEW`, `PLAN`, `VERIFY`, `SPECIFY` |
+| `FACTORY_WORKSPACE_ROOT` / `FACTORY_ARTIFACT_ROOT` | `./var/...`              | Worktrees and artifacts                                      |
+| `FACTORY_WORKER`                                   | 1                        | Set to `0` to run the API without a worker                   |

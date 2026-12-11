@@ -257,6 +257,25 @@ describe('vertical slice: project → task → implement → gates → independe
     expect((await h.service.listApprovals({ taskId: task.id }))[0]?.requiredRole).toBe('tech-lead');
   });
 
+  it('sends each execution the model and effort configured for its provider and mode', async () => {
+    const h = await createHarness({
+      implement: () => writesCorrect,
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      config: {
+        modelSettings: {
+          codex: { model: 'gpt-impl', effort: 'low', modes: { review: { effort: 'xhigh' } } },
+          'claude-code': { effort: 'medium', modes: { review: { model: 'claude-review', effort: 'max' } } },
+        },
+      },
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    expect((await h.orchestrator.runTask(task.id)).state).toBe('APPROVAL_PENDING');
+    const impl = h.implementer.requests.find((r) => r.mode === 'implement')!;
+    const rev = h.reviewer.requests.find((r) => r.mode === 'review')!;
+    expect([h.implementer.id, impl.model, impl.effort]).toEqual(['codex', 'gpt-impl', 'low']);
+    expect([h.reviewer.id, rev.model, rev.effort]).toEqual(['claude-code', 'claude-review', 'max']);
+  });
+
   it('durable job queue: idempotent enqueue and worker processing', async () => {
     const h = await createHarness({
       implement: () => writesCorrect,
