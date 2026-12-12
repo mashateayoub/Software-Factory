@@ -53,6 +53,7 @@ test('specify, run, review, approve and merge a task from the dashboard', async 
 
   // Opening the confirmation and cancelling never approves.
   const item = approval(page, 'Ledger core');
+  await expect(item).toContainText('approved, no findings');
   await item.getByRole('button', { name: 'Approve' }).click();
   const confirm = page.getByRole('alertdialog', { name: /Approve TASK-\d+\?/ });
   await expect(confirm).toContainText('binds to this exact commit');

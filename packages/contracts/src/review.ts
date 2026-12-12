@@ -73,3 +73,44 @@ export function actionableFindings(
   );
   return blockingFindings(review).filter((f) => f.severity === 'critical' || !refuted.has(f.id));
 }
+
+/** What is still open when a review lets a change through, for the human who decides on the merge. */
+export interface ReviewOutcome {
+  verdict: ReviewResult['verdict'];
+  /** Findings not refuted by the verifier, most severe first. */
+  open: Array<{ severity: Severity; count: number }>;
+  refuted: number;
+  summary: string;
+}
+
+/**
+ * Describe a review in terms of what it left open. A change passes when nothing *blocks* it, which is
+ * not the same as the reviewer approving it, so the summary never says "approved" over open findings
+ * or a `changes_required` verdict.
+ */
+export function reviewOutcome(
+  review: ReviewResult,
+  verification: readonly Pick<FindingVerification, 'findingId' | 'verdict'>[] | null | undefined,
+): ReviewOutcome {
+  const actionable = new Set(actionableFindings(review, verification));
+  const left = review.findings.filter((f) => !BLOCKING_SEVERITIES.includes(f.severity) || actionable.has(f));
+  const open = SeveritySchema.options
+    .map((severity) => ({ severity, count: left.filter((f) => f.severity === severity).length }))
+    .filter((o) => o.count > 0);
+  const refuted = review.findings.length - left.length;
+  const parts = [
+    actionable.size ? `${actionable.size} blocking` : 'no blocking findings',
+    ...(open.length ? [`${open.map((o) => `${o.count} ${o.severity}`).join(', ')} open`] : []),
+    ...(refuted ? [`${refuted} refuted by verification`] : []),
+    ...(review.verdict === 'changes_required' && !review.findings.length
+      ? ['reviewer asked for changes without naming a finding']
+      : []),
+  ];
+  const clean = review.verdict === 'approved' && !review.findings.length;
+  return {
+    verdict: review.verdict,
+    open,
+    refuted,
+    summary: clean ? 'approved, no findings' : parts.join('; '),
+  };
+}

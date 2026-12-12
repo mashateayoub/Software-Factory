@@ -111,7 +111,13 @@ export interface Approval {
   justification: string;
   boundRef: string;
   boundSha: string;
-  evidence: { reviewId?: string; gates?: Array<{ gate: string; status: string }>; riskReasons?: string[] };
+  evidence: {
+    reviewId?: string;
+    /** Absent on approvals requested before the factory recorded it. */
+    review?: { open: Array<{ severity: string; count: number }>; refuted: number; summary: string };
+    gates?: Array<{ gate: string; status: string }>;
+    riskReasons?: string[];
+  };
   requiredRole: string;
   expiresAt: string;
   decidedBy: string | null;
