@@ -92,6 +92,7 @@ function ApprovalItem(props: {
     onError: (e) => toast.error(e.message),
   });
   const gates = a.evidence.gates ?? [];
+  const review = a.evidence.review;
   return (
     <article aria-label={`Approval for ${name}`} className="rounded-lg border bg-card p-4 shadow-xs">
       <button
@@ -110,6 +111,12 @@ function ApprovalItem(props: {
         <dd>{a.requiredRole}</dd>
         <dt className="text-muted-foreground">Waiting</dt>
         <dd>{ago(a.createdAt)}</dd>
+        {review && (
+          <>
+            <dt className="text-muted-foreground">Review</dt>
+            <dd>{review.summary}</dd>
+          </>
+        )}
       </dl>
       <div className="mt-3 flex flex-wrap gap-1.5">
         <RiskBadge risk={a.risk} />
@@ -133,6 +140,7 @@ function ApprovalItem(props: {
                 {t?.title} at commit <span className="font-mono">{shortSha(a.boundSha)}</span> on{' '}
                 <span className="font-mono">{a.boundRef}</span>. Approval is recorded in the audit trail and
                 binds to this exact commit.
+                {review && ` Independent review: ${review.summary}.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <div className="flex items-center gap-2">

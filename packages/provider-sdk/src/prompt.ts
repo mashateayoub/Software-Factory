@@ -19,6 +19,19 @@ function renderContext(items: ContextItem[]): string {
   return parts.join('\n\n');
 }
 
+/** What blocks a change, so a review converges on defects that matter (ADR 0017). */
+export const REVIEW_RUBRIC = [
+  '### Severity',
+  '- critical, high and medium BLOCK the change and start a repair. Use them only for a defect that (a) a realistic caller or operator of this code would hit, (b) breaks an explicit acceptance criterion under such use, or (c) is a security problem.',
+  '- Judge realism by how this code is actually called. Inputs that exist only to defeat validation (for example a proxy or getter that lies about its own value) are low, unless the task names them or the input can cross a trust boundary, which makes it a security finding.',
+  '- A slowdown blocks only at sizes the task or its realistic use implies, not at an arbitrary extreme.',
+  '- low and info are recorded for the human approver and do not block. Still report them.',
+  '- Security findings are never downgraded for being unlikely: an attacker chooses the input.',
+  '- The verdict is changes_required only when at least one finding is critical, high or medium; otherwise it is approved.',
+  '### Earlier reviews',
+  'If earlier reviews of this task are provided, check whether each earlier blocking finding is really fixed and report it again if it is not. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above. Earlier reviews may be wrong or incomplete: still review the whole diff and report any new real defect.',
+].join('\n');
+
 /**
  * Render a provider-neutral prompt. Precedence (highest first): factory policy (system
  * instructions) → task specification → trusted context → untrusted data.
@@ -39,6 +52,7 @@ export function buildPrompt(req: AgentExecutionRequest): string {
     '## Factory policy (highest precedence)',
     req.systemInstructions,
     modeLine,
+    req.mode === 'review' ? REVIEW_RUBRIC : '',
     req.mode === 'specify' ? '## Assignment' : '## Task specification',
     req.taskSpecification,
     '## Acceptance criteria',
