@@ -1,3 +1,4 @@
+import { databaseProblem } from '@factory/db';
 import { createApp } from './app.js';
 import { createContainer } from './container.js';
 import { describeModelSettings } from './model-settings.js';
@@ -9,6 +10,12 @@ try {
 }
 
 const container = createContainer();
+const problem = container.prisma ? await databaseProblem(container.prisma) : null;
+if (problem) {
+  console.error(`factory api: ${problem}`);
+  await container.close();
+  process.exit(1);
+}
 const app = await createApp(container, { token: process.env.FACTORY_API_TOKEN || undefined });
 const port = Number(process.env.FACTORY_API_PORT ?? 3100);
 const host = process.env.FACTORY_API_HOST ?? '127.0.0.1';

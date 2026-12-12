@@ -41,6 +41,14 @@ npm run api                   # API + durable job worker on http://127.0.0.1:310
 npm run factory -- doctor     # or: ./apps/cli/bin/factory.mjs doctor
 ```
 
+After pulling a new version, with no task running:
+
+```bash
+npm ci && npx prisma migrate deploy && npm run web:build
+```
+
+The API checks this at startup: if the database is older than the code, it stops and says which command to run.
+
 ### Docker
 
 ```bash
