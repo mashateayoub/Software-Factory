@@ -125,7 +125,7 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 
 ## Tests
 
-- `npm test`: fast deterministic suite. It uses mock providers and fake `codex`/`claude` binaries that replay recorded JSONL. PostgreSQL tests run when `DATABASE_URL` is set.
+- `npm test`: fast deterministic suite, including the milestone acceptance checks (`tests/acceptance`, see [docs/acceptance/m6-m8.md](docs/acceptance/m6-m8.md)). It uses mock providers and fake `codex`/`claude` binaries that replay recorded JSONL. PostgreSQL tests run when `DATABASE_URL` is set.
 - `npm run test:live`: **opt-in** live runs against the real CLIs. They consume your quota, and Claude runs are capped at $0.50 per execution.
 
 ## Configuration (`.env`)
