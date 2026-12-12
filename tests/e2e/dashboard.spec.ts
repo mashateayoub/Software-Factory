@@ -205,6 +205,24 @@ test('project settings: security scans are saved and shown again', async ({ page
   await expect(dialog).toHaveCount(0);
 });
 
+test('prompts: read the text agents are given, and see the versions a task used', async ({ page }) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Prompts' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Prompts' });
+  await expect(dialog.getByLabel('Prompt text')).toContainText('You are IMPLEMENTING the task');
+  await dialog.getByRole('combobox', { name: 'Prompt' }).click();
+  await page.getByRole('option', { name: 'specify.product-manager', exact: true }).click();
+  await expect(dialog.getByLabel('Prompt text')).toContainText('{{idea}}');
+  await expect(dialog.getByRole('combobox', { name: 'Version' })).toContainText('v1 · active');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await card(page, 'Done', 'Ledger core').click();
+  const sheet = page.getByRole('dialog', { name: 'Ledger core' });
+  await sheet.getByRole('tab', { name: 'Executions' }).click();
+  await expect(sheet.getByText('mode.review v1, review.rubric v1')).toBeVisible();
+});
+
 test('models and effort: set a review effort, see it saved and inherited values explained', async ({
   page,
 }) => {

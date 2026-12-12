@@ -206,6 +206,8 @@ model AgentExecution {
   eventsArtifact  String?
   /// ContextManifest — which knowledge and history this execution was given
   contextManifest Json?
+  /// PromptRef[] — which prompt versions this execution was given
+  prompts         Json?
   costUsd         Decimal?  @db.Decimal(12, 6)
   inputTokens     Int?
   outputTokens    Int?
@@ -382,4 +384,40 @@ model KnowledgeEntry {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, status])
+}
+
+/// A named text given to agents (ADR 0019). Its content lives in PromptVersion.
+model PromptTemplate {
+  id          String @id
+  description String
+
+  versions PromptVersion[]
+}
+
+/// Immutable: a trigger allows only `status` to change and refuses every delete.
+/// A partial unique index allows one active version per template.
+model PromptVersion {
+  template  String
+  version   Int
+  variables Json
+  content   String
+  checksum  String
+  author    String
+  /// candidate | active | retired
+  status    String
+  createdAt DateTime @default(now())
+
+  promptTemplate PromptTemplate @relation(fields: [template], references: [id], onDelete: Restrict)
+
+  @@id([template, version])
+  @@unique([template, checksum])
+}
+
+/// The template versions a run started with (a task or specification run), written once.
+model PromptPin {
+  ownerId   String @db.Uuid
+  runNumber Int
+  pins      Json
+
+  @@id([ownerId, runNumber])
 }

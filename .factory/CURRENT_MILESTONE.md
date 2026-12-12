@@ -1,6 +1,6 @@
 # Current milestone
 
-**Completed:** M0–M5. **In progress:** M6, M7 and M8. An audit against the original roadmap ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-12) found 4 of their 20 deliverables delivered, 9 partial and 7 missing.
+**Completed:** M0–M5. **In progress:** M6, M7 and M8. An audit against the original roadmap ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-12) found 4 of their 20 deliverables delivered, 9 partial and 7 missing. Since then versioned prompts were delivered (ADR 0019): now 5, 9 and 6.
 
 Delivered so far:
 

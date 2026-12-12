@@ -10,10 +10,12 @@ import {
   type AgentExecutionResult,
   type FactoryEvent,
   type GateResult,
+  type PromptVersion,
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
 } from '@factory/contracts';
+import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
 import { nextKeyAfter, nextSpecKeyAfter } from '@factory/orchestration';
 import type {
   ApprovalEffects,
@@ -27,6 +29,8 @@ import type {
   NewSpecification,
   NewTask,
   ProjectRecord,
+  PromptPins,
+  PromptSeed,
   ReviewRecord,
   SettingRecord,
   SpecificationRecord,
@@ -155,6 +159,7 @@ const toExecution = (r: ExecRow): ExecutionRecord => ({
   result: (r.result as AgentExecutionResult | null) ?? null,
   eventsArtifact: r.eventsArtifact,
   contextManifest: (r.contextManifest as ExecutionRecord['contextManifest']) ?? null,
+  prompts: (r.prompts as ExecutionRecord['prompts']) ?? null,
 });
 
 type KnowledgeRow = Prisma.KnowledgeEntryGetPayload<object>;
@@ -229,6 +234,33 @@ const toAudit = (r: AuditRow): FactoryEvent => ({
   payloadVersion: 1,
   payload: r.payload as Record<string, unknown>,
 });
+
+const toPromptVersion = (
+  r: Prisma.PromptVersionGetPayload<{ include: { promptTemplate: true } }>,
+): PromptVersion => ({
+  template: r.template,
+  version: r.version,
+  description: r.promptTemplate.description,
+  variables: r.variables as string[],
+  content: r.content,
+  checksum: r.checksum,
+  author: r.author,
+  status: r.status as PromptVersion['status'],
+  createdAt: r.createdAt.toISOString(),
+});
+
+/** Retire first: the database allows one active version per template at any moment. */
+async function activatePrompt(tx: Prisma.TransactionClient, template: string, version: number) {
+  await tx.promptVersion.updateMany({
+    where: { template, status: 'active', NOT: { version } },
+    data: { status: 'retired' },
+  });
+  const done = await tx.promptVersion.updateMany({
+    where: { template, version },
+    data: { status: 'active' },
+  });
+  if (done.count !== 1) throw new FactoryError('NOT_FOUND', `prompt ${template} v${version}`);
+}
 
 /** PostgreSQL implementation of the control-plane store. */
 export class PrismaFactoryStore implements FactoryStore {
@@ -424,6 +456,7 @@ export class PrismaFactoryStore implements FactoryStore {
         data: {
           ...e,
           contextManifest: e.contextManifest ? json(e.contextManifest) : Prisma.JsonNull,
+          prompts: e.prompts ? json(e.prompts) : Prisma.JsonNull,
           startedAt: new Date(e.startedAt),
           status: 'running',
         },
@@ -786,6 +819,69 @@ export class PrismaFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     await this.prisma.auditEvent.create({ data: auditData(e) });
   }
+  async listPromptVersions() {
+    const rows = await this.prisma.promptVersion.findMany({
+      include: { promptTemplate: true },
+      orderBy: [{ template: 'asc' }, { version: 'asc' }],
+    });
+    return rows.map(toPromptVersion);
+  }
+  async seedPrompts(templates: PromptSeed[]) {
+    const upToDate = (versions: PromptVersion[]) =>
+      templates.every(
+        (t) =>
+          seedAction(
+            t.checksum,
+            versions.filter((v) => v.template === t.id),
+          ).kind === 'none',
+      );
+    if (upToDate(await this.listPromptVersions())) return;
+    await this.prisma.$transaction(async (tx) => {
+      // Two API processes may start together: one seeds, the other then finds nothing to do.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('factory.prompts'))`;
+      for (const t of templates) {
+        const stored = (
+          await tx.promptVersion.findMany({ where: { template: t.id }, include: { promptTemplate: true } })
+        ).map(toPromptVersion);
+        const action = seedAction(t.checksum, stored);
+        if (action.kind === 'none') continue;
+        if (action.kind === 'insert') {
+          await tx.promptTemplate.upsert({
+            where: { id: t.id },
+            create: { id: t.id, description: t.description },
+            update: { description: t.description },
+          });
+          await tx.promptVersion.create({
+            data: {
+              template: t.id,
+              version: action.version,
+              variables: t.variables,
+              content: t.content,
+              checksum: t.checksum,
+              author: REPOSITORY_AUTHOR,
+              status: 'candidate',
+            },
+          });
+          if (action.status === 'candidate') continue;
+        }
+        await activatePrompt(tx, t.id, action.version);
+      }
+    });
+  }
+  async activatePromptVersion(template: string, version: number) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('factory.prompts'))`;
+      await activatePrompt(tx, template, version);
+    });
+  }
+  async pinPrompts(ownerId: string, runNumber: number, pins: PromptPins) {
+    await this.prisma.promptPin.createMany({ data: [{ ownerId, runNumber, pins }], skipDuplicates: true });
+    const row = await this.prisma.promptPin.findUniqueOrThrow({
+      where: { ownerId_runNumber: { ownerId, runNumber } },
+    });
+    return row.pins as PromptPins;
+  }
+
   async listAudit(filter: { taskId?: string; projectId?: string; limit?: number }) {
     const rows = await this.prisma.auditEvent.findMany({
       where: {

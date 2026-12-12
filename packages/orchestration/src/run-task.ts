@@ -44,6 +44,7 @@ import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import { scopeConflicts } from './scheduling.js';
 import { assembleContext } from './context.js';
+import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
 import type { FactoryStore, ProjectRecord, TaskRecord } from './store.js';
@@ -321,6 +322,7 @@ export class Orchestrator {
 
 class TaskRun {
   private ws?: Workspace;
+  private prompts!: RunPrompts; // set in execute(), before any execution
   private readonly actor = 'orchestrator';
 
   constructor(
@@ -404,6 +406,7 @@ class TaskRun {
   async execute(): Promise<TaskRecord> {
     try {
       await this.route();
+      this.prompts = await RunPrompts.forRun(this.deps.store, this.task.id, this.task.runNumber);
       await this.acquireWorkspace();
       const planContext = await this.plan();
       const max = this.deps.config.maxRepairCycles;
@@ -563,6 +566,7 @@ class TaskRun {
     executionId: string,
     context: ContextItem[],
     choice: ModelChoice,
+    prompt: PromptComposer,
     remainingBudgetUsd?: number,
   ): AgentExecutionRequest {
     const caps = [this.deps.config.maxBudgetUsdPerExecution, remainingBudgetUsd].filter(
@@ -585,10 +589,14 @@ class TaskRun {
       mode,
       role: this.roleFor(mode),
       ...choice,
-      systemInstructions: FACTORY_SYSTEM_INSTRUCTIONS.replace(
-        '{{ALLOWED}}',
-        this.task.allowedPaths.join(', '),
-      ),
+      // Safety policy stays in code; only what the execution is asked to do comes from templates.
+      systemInstructions: prompt
+        .fixed('policy.task', FACTORY_SYSTEM_INSTRUCTIONS)
+        .replace('{{ALLOWED}}', () => this.task.allowedPaths.join(', ')),
+      modeInstructions: [
+        prompt.render(`mode.${mode}`),
+        ...(mode === 'review' ? [prompt.render('review.rubric')] : []),
+      ].join('\n\n'),
       taskSpecification: this.specText(),
       acceptanceCriteria: this.task.acceptanceCriteria,
       context,
@@ -634,6 +642,16 @@ class TaskRun {
     const dir = this.artifactDir(cycle);
     await mkdir(dir, { recursive: true });
     const eventsArtifact = join(dir, `${mode}-${provider}-${executionId}.events.jsonl`);
+    const prompt = this.prompts.compose();
+    const request = this.baseRequest(
+      mode,
+      provider,
+      executionId,
+      context,
+      choice,
+      prompt,
+      remainingBudgetUsd,
+    );
     await this.deps.store.createExecution({
       id: executionId,
       projectId: this.project.id,
@@ -648,10 +666,11 @@ class TaskRun {
       startedAt: new Date().toISOString(),
       eventsArtifact,
       contextManifest: assembled.manifest,
+      prompts: prompt.refs(),
     });
     await this.emit(
       'agent.execution.started',
-      { provider, mode, cycle, providerVersion: caps.version, ...choice },
+      { provider, mode, cycle, providerVersion: caps.version, prompts: prompt.refs(), ...choice },
       executionId,
     );
     this.running.set(this.task.id, { provider, executionId });
@@ -661,7 +680,7 @@ class TaskRun {
         throw new FactoryError('EXECUTION_CANCELLED', 'cancelled before start');
       result = await runToCompletion(
         this.deps.providers.get(provider),
-        this.baseRequest(mode, provider, executionId, context, choice, remainingBudgetUsd),
+        request,
         async (ev: AgentExecutionEvent) => {
           await appendFile(eventsArtifact, JSON.stringify(redactDeep(ev)) + '\n'); // redact values, then serialise
           if (ev.type !== 'completed') await this.emit('agent.event', { event: ev }, executionId, false);

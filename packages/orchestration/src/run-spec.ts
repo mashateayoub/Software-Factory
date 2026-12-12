@@ -24,15 +24,16 @@ import {
 } from '@factory/contracts';
 import {
   assertSpecificationTransition,
-  roleInstructions,
   unsafePathReason,
   validatePlan,
+  type SpecificationRole,
 } from '@factory/domain';
 import { globToRegExp } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import type { Snapshot, WorkspaceManager } from '@factory/workspace-manager';
 import { assembleContext } from './context.js';
 import { makeEvent, type EventBus } from './events.js';
+import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
 import { effectiveModelSettings, modelChoice, type OrchestratorConfig } from './run-task.js';
@@ -216,6 +217,7 @@ export class SpecificationWorkflow {
 
 class SpecRun {
   private snapshot: Snapshot | null = null;
+  private prompts!: RunPrompts; // set in execute(), before any stage
   /** The run this instance executes; every state change it makes is guarded by it. */
   private readonly runNumber: number;
 
@@ -296,6 +298,7 @@ class SpecRun {
   async execute(): Promise<SpecificationRecord> {
     try {
       const route = await this.route();
+      this.prompts = await RunPrompts.forRun(this.deps.store, this.spec.id, this.runNumber);
       this.snapshot = await this.deps.workspaces.snapshot({
         projectSlug: this.fsNamespace,
         repoPath: this.project.repositoryPath,
@@ -450,49 +453,27 @@ class SpecRun {
     };
   }
 
-  private assignment(role: AgentRole): { text: string; criteria: string[] } {
-    const head = `Specification ${this.spec.key}: ${this.spec.title}\nProject: ${this.project.name}`;
-    const idea = `The idea, as written by the requester:\n${this.spec.idea}`;
+  private assignment(role: SpecificationRole, prompt: PromptComposer): { text: string; criteria: string[] } {
     const feedback =
       typeof this.spec.outcome.feedback === 'string' && this.spec.outcome.feedback
         ? `\nFeedback from the human approver on the previous run (address it):\n${this.spec.outcome.feedback}`
         : '';
-    if (role === 'product-manager')
-      return {
-        text: `${head}\n\nWrite the product specification for this idea.\n\n${idea}${feedback}`,
-        criteria: [
-          'Number requirements FR-1, FR-2, … (functional) and NFR-1, … (non-functional); ids are unique',
-          'Every requirement is one testable statement with at least one acceptance criterion',
-          'Priorities use must for what the idea cannot do without, should and could otherwise',
-          'Anything uncertain is an assumption or an open question, never an invented fact',
-        ],
-      };
-    if (role === 'business-analyst')
-      return {
-        text: `${head}\n\nCritique the product specification in the context below independently. You did not write it.\n\n${idea}`,
-        criteria: [
-          'Each finding names the requirement ids it concerns (empty only for something missing entirely)',
-          'blocking is only for defects that would make the product wrong or unbuildable',
-          'verdict is needs_revision only when there is at least one blocking finding',
-          'Edge cases are concrete situations, not categories',
-        ],
-      };
     return {
-      text: `${head}\n\nDesign the solution and decompose it into delivery tasks. Read the repository first; extend what exists rather than replacing it.\n\n${idea}${feedback}`,
-      criteria: [
-        'Decisions use ids ADR-1, ADR-2, … with context, decision, consequences and alternatives',
-        'Each task is small enough for one focused change and has testable acceptance criteria',
-        'allowedPaths are repository-relative globs as narrow as the task allows; never the whole repository, .git, .env files, absolute paths or ..',
-        'dependsOn lists refs of tasks in this plan only, without cycles',
-        'Every task lists the requirement ids it implements; every must requirement is covered',
-      ],
+      text: prompt.render(`specify.${role}`, {
+        key: this.spec.key,
+        title: this.spec.title,
+        project: this.project.name,
+        idea: this.spec.idea,
+        ...(role === 'business-analyst' ? {} : { feedback }), // the critic judges the document alone
+      }),
+      criteria: prompt.render(`specify.${role}.criteria`).split('\n'),
     };
   }
 
   /** Run one stage, or return its checkpoint from an earlier attempt of the same run. */
   private async stage<T>(
     stage: SpecificationStage,
-    role: AgentRole,
+    role: SpecificationRole,
     provider: ProviderId,
     schema: z.ZodType<T>,
     context: ContextItem[],
@@ -530,6 +511,10 @@ class SpecRun {
       provider,
       'specify',
     );
+    const prompt = this.prompts.compose();
+    const systemInstructions = `${prompt.fixed('policy.specification', SPEC_SYSTEM_INSTRUCTIONS)}\n\n${prompt.render(`role.${role}`)}`;
+    const modeInstructions = prompt.render('mode.specify');
+    const { text, criteria } = this.assignment(role, prompt);
     await this.deps.store.createExecution({
       id: executionId,
       projectId: this.project.id,
@@ -544,16 +529,16 @@ class SpecRun {
       startedAt: new Date().toISOString(),
       eventsArtifact,
       contextManifest: assembled.manifest,
+      prompts: prompt.refs(),
     });
     await this.emit(
       'agent.execution.started',
-      { provider, mode: 'specify', stage, role, ...choice },
+      { provider, mode: 'specify', stage, role, prompts: prompt.refs(), ...choice },
       executionId,
     );
     const caps2 = [this.deps.config.maxBudgetUsdPerExecution, remainingBudgetUsd].filter(
       (v): v is number => typeof v === 'number',
     );
-    const { text, criteria } = this.assignment(role);
     const request: AgentExecutionRequest = {
       projectId: this.project.id,
       specificationId: this.spec.id,
@@ -562,7 +547,8 @@ class SpecRun {
       mode: 'specify',
       role,
       ...choice,
-      systemInstructions: `${SPEC_SYSTEM_INSTRUCTIONS}\n\n${roleInstructions(role)}`,
+      systemInstructions,
+      modeInstructions,
       taskSpecification: text,
       acceptanceCriteria: criteria,
       context: [...assembled.items, ...context],

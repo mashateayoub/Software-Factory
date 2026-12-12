@@ -10,3 +10,4 @@ export * from './scheduling.js';
 export * from './context.js';
 export * from './worker.js';
 export * from './service.js';
+export * from './prompts.js';

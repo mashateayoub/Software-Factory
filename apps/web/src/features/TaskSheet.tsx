@@ -220,7 +220,17 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
                     : '—';
                 return (
                   <TableRow key={x.id}>
-                    <TableCell className="capitalize">{x.mode}</TableCell>
+                    <TableCell>
+                      <span className="capitalize">{x.mode}</span>
+                      {x.prompts && (
+                        <span className="block text-xs text-muted-foreground">
+                          {x.prompts
+                            .filter((p) => p.version !== null)
+                            .map((p) => `${p.template} v${p.version}`)
+                            .join(', ')}
+                        </span>
+                      )}
+                    </TableCell>
                     <TableCell>{x.provider}</TableCell>
                     <TableCell className="tabular-nums">
                       {x.runNumber}.{x.cycle}

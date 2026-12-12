@@ -236,6 +236,22 @@ export class SpecificationsController {
   }
 }
 
+@Controller('prompts')
+export class PromptsController {
+  constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
+  @Get()
+  list() {
+    return this.svc.listPrompts();
+  }
+  @Get(':template')
+  get(@Param('template') template: string, @Query('version') version?: string) {
+    return this.svc.getPrompt(
+      template,
+      version === undefined ? undefined : z.coerce.number().int().positive().parse(version),
+    );
+  }
+}
+
 @Controller('roles')
 export class RolesController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -328,5 +344,6 @@ export const CONTROLLERS = [
   KnowledgeController,
   SpecificationsController,
   RolesController,
+  PromptsController,
   EventsController,
 ];

@@ -18,11 +18,24 @@ import type {
   RiskLevel,
   SpecificationStage,
   SpecificationState,
+  PromptRef,
+  PromptVersion,
   Scanners,
   TaskKind,
   TaskState,
 } from '@factory/contracts';
 import type { GateCommand } from '@factory/quality-gates';
+
+/** A template as shipped with the code. */
+export interface PromptSeed {
+  id: string;
+  description: string;
+  variables: string[];
+  content: string;
+  checksum: string;
+}
+/** Template id to version. */
+export type PromptPins = Record<string, number>;
 
 export interface SettingRecord {
   key: string;
@@ -135,6 +148,8 @@ export interface ExecutionRecord {
   eventsArtifact: string | null;
   /** Which knowledge and history the execution was given (null for older executions). */
   contextManifest?: ContextManifest | null;
+  /** Which prompt versions it was given (null for executions from before they were recorded). */
+  prompts?: PromptRef[] | null;
 }
 
 export interface KnowledgeRecord {
@@ -390,6 +405,15 @@ export interface FactoryStore {
   ): Promise<SettingRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
+  /** Every stored prompt version, by template and version. */
+  listPromptVersions(): Promise<PromptVersion[]>;
+  /** Store the templates shipped with the code, following `seedAction`. Atomic and idempotent. */
+  seedPrompts(templates: PromptSeed[]): Promise<void>;
+  /** Make a stored version the active one; the version active until now becomes `retired`. */
+  activatePromptVersion(template: string, version: number): Promise<void>;
+  /** Fix the versions a run uses. First write wins: returns what is stored for the run. */
+  pinPrompts(ownerId: string, runNumber: number, pins: PromptPins): Promise<PromptPins>;
+
   listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;
 
   /** Idempotent: returns the existing job when the key was already enqueued. */

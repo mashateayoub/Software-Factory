@@ -9,3 +9,4 @@ export * from './events.js';
 export * from './knowledge.js';
 export * from './specification.js';
 export * from './settings.js';
+export * from './prompts.js';
