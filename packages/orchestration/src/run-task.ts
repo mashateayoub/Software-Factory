@@ -138,6 +138,8 @@ export const FACTORY_SYSTEM_INSTRUCTIONS = [
 
 /** Earlier reviews given to a reviewer; a long repair history must not crowd out the diff. */
 const EARLIER_REVIEWS_BUDGET_CHARS = 20_000;
+const HUMAN_DIRECTION_CHARS = 8_000;
+const AUDIT_LIMIT = 5_000;
 
 /** Thrown inside steps to end a run after the task was moved to a non-success state. */
 class StopRun extends Error {}
@@ -757,8 +759,97 @@ class TaskRun {
     throw new StopRun();
   }
 
+  /** What people said when they rejected or retried this task, oldest first. */
+  private async humanDirection(): Promise<ContextItem[]> {
+    const notes = (await this.deps.store.listAudit({ taskId: this.task.id, limit: AUDIT_LIMIT }))
+      .filter((e) => e.type === 'approval.rejected' || e.payload.newRun !== undefined)
+      .filter((e) => typeof e.payload.note === 'string' && e.payload.note.trim())
+      .map((e) => `- ${e.type === 'approval.rejected' ? 'Rejected' : 'Retried'}: ${String(e.payload.note)}`);
+    if (!notes.length) return [];
+    return [
+      {
+        kind: 'requirement',
+        title: 'Direction from the people responsible for this task (the latest wins)',
+        content: notes.join('\n').slice(-HUMAN_DIRECTION_CHARS),
+        trusted: true, // written by an operator; factory policy and the file scope still come first
+        provenance: 'recorded with a rejection or a retry',
+      },
+    ];
+  }
+
+  /**
+   * What stopped the previous run, so a retry starts by fixing known problems instead of paying for a
+   * review that finds them again. Normally the branch is kept and the last evidence applies. After a
+   * merge conflict the branch starts over, so the problems found in every earlier attempt do.
+   */
+  private async previousRunContext(): Promise<ContextItem[]> {
+    const run = this.task.runNumber;
+    if (run === 1) return [];
+    const [reviews, gates, audit] = await Promise.all([
+      this.deps.store.listReviews(this.task.id),
+      this.deps.store.listGateResults(this.task.id),
+      this.deps.store.listAudit({ taskId: this.task.id, limit: AUDIT_LIMIT }),
+    ]);
+    // A run can end before producing any evidence (e.g. the provider was down): look further back.
+    const last = [...reviews, ...gates]
+      .filter((x) => x.runNumber < run)
+      .sort((a, b) => b.runNumber - a.runNumber || b.cycle - a.cycle)[0];
+    if (!last) return [];
+    const restarted = audit
+      .filter((e) => Number(e.payload.newRun) > last.runNumber && e.payload.archivedAs)
+      .map((e) => String(e.payload.archivedAs))
+      .at(-1);
+    const ctx: ContextItem[] = [];
+    const isLast = (x: { runNumber: number; cycle: number }) =>
+      x.runNumber === last.runNumber && x.cycle === last.cycle;
+
+    const failed = gates.filter((g) => isLast(g) && g.result.blocking).map((g) => g.result);
+    const merge = await this.deps.store.getStep(this.task.id, last.runNumber, 'merge-revalidation', 0);
+    const evidence = failed.length
+      ? renderGateEvidence(failed)
+      : merge?.output.passed === false
+        ? String(merge.output.evidenceText ?? '')
+        : '';
+    if (evidence && !restarted)
+      ctx.push({
+        kind: 'test-evidence',
+        title: failed.length
+          ? 'Quality gates that were failing when the previous run stopped'
+          : 'Quality gates that failed after merging with the current target branch',
+        content: evidence,
+        trusted: false,
+        provenance: `factory quality gates, run ${last.runNumber} (command output)`,
+      });
+
+    const relevant = reviews
+      .filter((r) => (restarted ? r.runNumber < run : isLast(r)))
+      .sort((a, b) => b.runNumber - a.runNumber || b.cycle - a.cycle);
+    const findings: ReviewResult['findings'] = [];
+    const seen = new Set<string>();
+    let used = 0;
+    for (const f of relevant.flatMap((r) => actionableFindings(r.review, r.verification))) {
+      const key = `${f.file}\0${f.description}`;
+      const size = JSON.stringify(f).length;
+      if (seen.has(key) || (findings.length && used + size > EARLIER_REVIEWS_BUDGET_CHARS)) continue;
+      seen.add(key);
+      used += size;
+      findings.push(f);
+    }
+    if (findings.length)
+      ctx.push({
+        kind: 'review-findings',
+        title: restarted
+          ? `Problems found in earlier attempts at this task (now on ${restarted}). The branch starts over, so line numbers do not apply: avoid repeating them`
+          : 'Confirmed blocking review findings from the previous run: fix these first',
+        content: JSON.stringify(findings, null, 2),
+        trusted: false,
+        provenance: 'independent review in an earlier run',
+      });
+    return ctx;
+  }
+
   private async repairContext(cycle: number): Promise<ContextItem[]> {
-    if (cycle === 0) return [];
+    if (cycle === 0) return this.previousRunContext();
     const ctx: ContextItem[] = [];
     const prevGates = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'gates', cycle - 1);
     if (prevGates && prevGates.output.passed === false)
@@ -899,6 +990,7 @@ class TaskRun {
       const provider = this.task.implementerProvider!;
       const { executionId, result } = await this.runExecution('implement', provider, cycle, [
         ...planContext,
+        ...(await this.humanDirection()),
         ...(await this.repairContext(cycle)),
       ]);
       if (result.status !== 'succeeded') await this.deps.workspaces.resetToHead(this.ws!);
@@ -1081,7 +1173,9 @@ class TaskRun {
       await writeFile(join(dir, 'diff.patch'), diff.patch);
       const gatesStep = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'gates', cycle);
       // The reviewer gets spec + diff + deterministic evidence, never the implementer's self-assessment.
+      // Human direction is part of what it reviews against.
       const context: ContextItem[] = [
+        ...(await this.humanDirection()),
         {
           kind: 'diff',
           title: `Diff ${this.ws!.baselineSha.slice(0, 10)}..${headSha.slice(0, 10)}`,
@@ -1239,7 +1333,12 @@ class TaskRun {
           baselineSha: this.ws!.baselineSha,
           gates: gates
             .filter((g) => g.runNumber === this.task.runNumber && g.cycle === cycle)
-            .map((g) => ({ gate: g.result.gate, status: g.result.status })),
+            .map((g) => ({
+              gate: g.result.gate,
+              status: g.result.status,
+              // What the approver must weigh: a warning does not stop the merge by itself.
+              ...(g.result.status === 'WARNING' ? { summary: g.result.summary.slice(0, 2_000) } : {}),
+            })),
           riskReasons: this.task.riskReasons,
         },
         requiredRole: this.task.risk === 'high' || this.task.risk === 'critical' ? 'tech-lead' : 'maintainer',

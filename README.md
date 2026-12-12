@@ -102,7 +102,7 @@ $F project usage $P
 
 Tasks own their file scope from assignment until merge. A task whose `allowedPaths` overlap an owner's waits (it is re-queued without using an attempt), so tasks with disjoint scopes run in parallel safely.
 
-The merge updates the project's default branch. If that branch is checked out in your repository it is fast-forwarded in place, and only when the checkout has no uncommitted changes (otherwise the merge is refused and the task stays APPROVED). After `MERGE_CONFLICT`, `factory task retry` archives the conflicting branch as `factory/archive/<key>-run<n>` and re-implements from the current target.
+The merge updates the project's default branch. If that branch is checked out in your repository it is fast-forwarded in place, and only when the checkout has no uncommitted changes (otherwise the merge is refused and the task stays APPROVED). After `MERGE_CONFLICT`, `factory task retry` archives the conflicting branch as `factory/archive/<key>-run<n>` and re-implements from the current target. Any retry begins with the confirmed problems that stopped earlier runs; `--note` (or the Retry dialog) adds your direction for the implementer and the reviewer.
 
 For a repository on GitHub, create the project with `--integration pull-request` (optionally `--remote <name>` and `--no-draft`). Approving and merging then pushes exactly the approved commit and opens a pull request with `gh`, using your existing `gh auth` login. The task stays `MERGING` until the PR is merged (then `COMPLETED`) or closed (then `FAILED`). The API checks open PRs every `FACTORY_PR_SYNC_MS` (default 2 minutes); `factory prs sync` checks immediately.
 

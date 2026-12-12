@@ -78,7 +78,11 @@ describe('gate E scanners in the workflow (ADR 0018)', () => {
     const t = await task(h);
     expect(await h.service.runNow(t.id)).toMatchObject({ state: 'APPROVAL_PENDING', reviewCycles: 0 });
     const d = await h.service.taskDetail(t.id);
-    expect(d.approvals[0]!.evidence.gates).toContainEqual({ gate: 'E', status: 'WARNING' });
+    expect(d.approvals[0]!.evidence.gates).toContainEqual({
+      gate: 'E',
+      status: 'WARNING',
+      summary: expect.stringContaining('CVE-2021-23337'),
+    });
   });
 
   it('a required scanner that cannot run retries the job without asking an agent to repair anything', async () => {

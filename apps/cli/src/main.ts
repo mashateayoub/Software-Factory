@@ -543,7 +543,8 @@ task.command('cancel <id>').action(async (id: string) => {
 });
 task
   .command('retry <id>')
-  .option('--note <text>')
+  .description('Start a new run, beginning with the problems that stopped the last one')
+  .option('--note <text>', 'direction for the implementer and the reviewer')
   .action(async (id: string, o: { note?: string }) => {
     const t = await client().post<Json>(`/tasks/${id}/retry`, { note: o.note });
     out(t, () => console.log(`${t.key}: ${t.state} (run ${t.runNumber})`));

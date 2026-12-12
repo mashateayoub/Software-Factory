@@ -53,6 +53,7 @@ test('specify, run, review, approve and merge a task from the dashboard', async 
 
   // Opening the confirmation and cancelling never approves.
   const item = approval(page, 'Ledger core');
+  await expect(item.getByRole('list', { name: 'Warnings' })).toContainText('no test command configured');
   await expect(item).toContainText('approved, no findings');
   await item.getByRole('button', { name: 'Approve' }).click();
   const confirm = page.getByRole('alertdialog', { name: /Approve TASK-\d+\?/ });
@@ -101,6 +102,17 @@ test('approve without merging, and reject with a reason', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
   await expect(rej).toHaveCount(0);
   await expect(card(page, 'Backlog', 'Rejected change')).toContainText('Blocked');
+
+  // Retry with direction for the agents: recorded, and the task is ready for a new run.
+  await card(page, 'Backlog', 'Rejected change').click();
+  const sheet = page.getByRole('dialog', { name: 'Rejected change' });
+  await sheet.getByRole('button', { name: 'Retry' }).click();
+  const retry = page.getByRole('dialog', { name: /Retry TASK-/ });
+  await retry.getByLabel('Direction for the agents (optional)').fill('keep to the original scope');
+  await retry.getByRole('button', { name: 'Retry' }).click();
+  await expect(retry).toHaveCount(0);
+  await expect(sheet.getByText('Ready', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('#2, 0 repair cycles')).toBeVisible();
 });
 
 test('import a task graph, see it in the dependency view, and refuse a cycle', async ({ page }) => {

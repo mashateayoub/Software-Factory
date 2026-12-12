@@ -705,7 +705,10 @@ export class FactoryService {
   }
 
   /** Start a new run of a failed/blocked task: new checkpoints, repair counter reset, same branch. */
-  async retryTask(taskId: string, actor: string, reason = 'retry requested') {
+  /** Start a new run. A note is direction for the agents: they get it with the findings still open. */
+  async retryTask(taskId: string, actor: string, note?: string | null) {
+    const direction = note?.trim() || null;
+    const reason = direction ? `retry: ${direction}` : 'retry requested';
     const task = await this.getTask(taskId);
     if (!RETRYABLE_STATES.includes(task.state))
       throw new FactoryError('INVALID_TRANSITION', `task in ${task.state} cannot be retried`);
@@ -725,7 +728,14 @@ export class FactoryService {
       'task.transitioned',
       { projectId: task.projectId, taskId, correlationId: randomUUID() },
       actor,
-      { from: task.state, to: 'READY', reason, newRun: task.runNumber + 1, ...(archived ?? {}) },
+      {
+        from: task.state,
+        to: 'READY',
+        reason,
+        newRun: task.runNumber + 1,
+        note: direction,
+        ...(archived ?? {}),
+      },
     );
     const updated = await this.store.transitionTask(taskId, task.state, 'READY', e, {
       runNumber: task.runNumber + 1,

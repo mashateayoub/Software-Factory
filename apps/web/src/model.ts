@@ -121,7 +121,8 @@ export interface Approval {
     reviewId?: string;
     /** Absent on approvals requested before the factory recorded it. */
     review?: { open: Array<{ severity: string; count: number }>; refuted: number; summary: string };
-    gates?: Array<{ gate: string; status: string }>;
+    /** `summary` explains a warning; absent on older approvals. */
+    gates?: Array<{ gate: string; status: string; summary?: string }>;
     riskReasons?: string[];
   };
   requiredRole: string;

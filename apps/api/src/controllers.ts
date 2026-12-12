@@ -174,7 +174,7 @@ export class TasksController {
   @Post(':id/retry')
   retry(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     const { note } = NoteSchema.parse(body ?? {});
-    return this.svc.retryTask(id, actorOf(h), note ?? 'retry requested');
+    return this.svc.retryTask(id, actorOf(h), note);
   }
 }
 
