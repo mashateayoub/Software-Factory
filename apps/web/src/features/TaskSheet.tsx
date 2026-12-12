@@ -1,14 +1,25 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ExternalLink } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
 import { api, type ApiError } from '@/api';
 import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
@@ -53,8 +64,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
     queryFn: () => api.get<TaskDiff>(`/tasks/${props.taskId}/diff`),
   });
   const act = useMutation<unknown, ApiError, string>({
-    mutationFn: (verb) =>
-      api.post(`/tasks/${props.taskId}/${verb}`, verb === 'retry' ? { note: 'retry from dashboard' } : {}),
+    mutationFn: (verb) => api.post(`/tasks/${props.taskId}/${verb}`, {}),
     onSuccess: (_d, verb) => {
       toast.success(`${verb[0]!.toUpperCase()}${verb.slice(1)} requested`);
       void qc.invalidateQueries();
@@ -95,11 +105,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
               Cancel
             </Button>
           )}
-          {RETRYABLE.has(t.state) && (
-            <Button size="sm" variant="outline" onClick={() => act.mutate('retry')} disabled={act.isPending}>
-              Retry
-            </Button>
-          )}
+          {RETRYABLE.has(t.state) && <RetryDialog task={t} />}
           {(t.state === 'APPROVED' || t.state === 'MERGING') && (
             <Button size="sm" onClick={() => act.mutate('merge')} disabled={act.isPending}>
               {t.state === 'MERGING' ? 'Check merge' : 'Merge'}
@@ -247,6 +253,13 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
               ))}
             </div>
           )}
+          {d.gates
+            .filter((g) => g.result.status === 'FAILED' || g.result.status === 'WARNING')
+            .map((g) => (
+              <p key={g.id} className="border-l-2 pl-3 text-xs break-words text-muted-foreground">
+                Run {g.runNumber}.{g.cycle} · {g.result.summary}
+              </p>
+            ))}
           {!d.reviews.length && <p className="text-sm text-muted-foreground">No independent review yet.</p>}
           {d.reviews.map((r) => (
             <div key={r.id} className="rounded-md border p-4">
@@ -298,6 +311,62 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
         </TabsContent>
       </Tabs>
     </>
+  );
+}
+
+/** Start a new run, optionally telling the agents what to do differently. */
+function RetryDialog({ task }: { task: Task }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const retry = useMutation<unknown, ApiError>({
+    mutationFn: () => api.post(`/tasks/${task.id}/retry`, note.trim() ? { note: note.trim() } : {}),
+    onSuccess: () => {
+      toast.success('Retry requested');
+      setOpen(false);
+      setNote('');
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          Retry
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <form className="grid gap-4" onSubmit={(e) => (e.preventDefault(), retry.mutate())}>
+          <DialogHeader>
+            <DialogTitle>Retry {task.key}</DialogTitle>
+            <DialogDescription>
+              {task.state === 'MERGE_CONFLICT'
+                ? 'Starts over from the current target branch. The old branch is kept in the archive.'
+                : 'Starts a new run on the same branch, beginning with the problems that stopped the last one.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Label htmlFor="retry-note">Direction for the agents (optional)</Label>
+            <Textarea
+              id="retry-note"
+              value={note}
+              maxLength={2000}
+              onChange={(e) => setNote(e.target.value)}
+              aria-describedby="retry-note-hint"
+            />
+            <p id="retry-note-hint" className="text-xs text-muted-foreground">
+              Given to both the implementer and the reviewer. It cannot widen the file scope.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="submit" disabled={retry.isPending}>
+              Retry
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

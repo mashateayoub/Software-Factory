@@ -93,6 +93,7 @@ function ApprovalItem(props: {
   });
   const gates = a.evidence.gates ?? [];
   const review = a.evidence.review;
+  const warnings = gates.filter((g) => g.summary);
   return (
     <article aria-label={`Approval for ${name}`} className="rounded-lg border bg-card p-4 shadow-xs">
       <button
@@ -126,6 +127,18 @@ function ApprovalItem(props: {
           </Badge>
         ))}
       </div>
+      {warnings.length > 0 && (
+        <ul aria-label="Warnings" className="mt-3 grid gap-2 text-xs">
+          {warnings.map((g, i) => (
+            <li
+              key={i}
+              className="max-h-32 overflow-y-auto border-l-2 border-status-attention pl-2 break-words"
+            >
+              {g.summary}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="mt-4 flex gap-2">
         <AlertDialog>
           <AlertDialogTrigger asChild>
@@ -141,6 +154,8 @@ function ApprovalItem(props: {
                 <span className="font-mono">{a.boundRef}</span>. Approval is recorded in the audit trail and
                 binds to this exact commit.
                 {review && ` Independent review: ${review.summary}.`}
+                {warnings.length > 0 &&
+                  ` ${warnings.length} gate warning${warnings.length === 1 ? '' : 's'} to consider, shown on the approval card.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <div className="flex items-center gap-2">
