@@ -1,6 +1,8 @@
 # Current milestone
 
-**Completed:** M0–M8, with M7 delivered before M6:
+**Completed:** M0–M5. **In progress:** M6, M7 and M8. An audit against the original roadmap ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-12) found 4 of their 20 deliverables delivered, 9 partial and 7 missing.
+
+Delivered so far:
 
 - **M0–M5:** foundation, dual-provider execution, isolated execution with independent review, the autonomous loop (merge, pull requests, planning), scheduling, and the dashboard.
 - **M7, security and isolation (ADR 0012):** container gates, the secret scan, verified findings, sandboxed agent shells.
@@ -12,4 +14,4 @@
   4. Durable `run_specification` jobs with stage checkpoints, read-only snapshots of the default branch, project budgets, cancellation and reruns with feedback.
   5. A dashboard Specifications view, `factory spec` commands, and REST endpoints documented in OpenAPI.
 
-**Next:** the M8 follow-ups in NEXT_ACTIONS (an independent architecture review, editing a specification before approval, a traceability view), then a workspace and artifact retention policy.
+**Next:** close the M6–M8 gaps in the order given in the audit, starting with usable security scanners and versioned prompt templates. M9 and M10 are planned as GitHub issues.
