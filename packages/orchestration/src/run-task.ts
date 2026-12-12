@@ -959,7 +959,9 @@ class TaskRun {
       });
       // A required scanner that could not run says nothing about the code: no agent can repair it and
       // no one may approve past it. The job retries from this step; nothing is checkpointed.
-      const missing = unavailableGates(results);
+      // Except when a secret leaked: that commit must leave the history now, so the repair goes first
+      // (its result is scanned again).
+      const missing = secretDetected(results) ? [] : unavailableGates(results);
       if (missing.length) {
         for (const r of missing)
           await this.emit('quality_gate.failed', {

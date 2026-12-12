@@ -99,6 +99,32 @@ describe('gate E scanners in the workflow (ADR 0018)', () => {
     expect(h.implementer.requests.filter((r) => r.mode === 'implement')).toHaveLength(1);
   });
 
+  it('Codex review of PR #83: a secret leaves the history even when a required scanner cannot run', async () => {
+    const h = await createHarness({
+      implement: (_req, i) => ({
+        edits: [
+          { path: 'src/math.js', content: `${CORRECT_MATH}${i === 0 ? '// LEAKED-SECRET\n' : ''}` },
+          { path: 'package-lock.json', content: lock('4.17.21') },
+        ],
+        structuredOutput: implReport(),
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    await scanDeps(h, 'block');
+    const t = await task(h);
+    writeFileSync(join(tmp, 'scanner-mode'), 'offline');
+    // The secret is repaired at once; the repaired change then waits for the scanner.
+    await expect(h.service.runNow(t.id)).rejects.toMatchObject({ code: 'GATE_UNAVAILABLE' });
+    expect((await h.service.taskDetail(t.id)).audit.some((e) => e.type === 'policy.violation')).toBe(true);
+    const branch = (await h.service.getTask(t.id)).branch!;
+    const history = await git(h.repo, ['log', '-p', `main..${branch}`]);
+    expect(history.stdout).toContain('multiply');
+    expect(history.stdout).not.toContain('LEAKED-SECRET');
+
+    rmSync(join(tmp, 'scanner-mode'));
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
+  });
+
   it('a merge onto a moved target is scanned for what it adds', async () => {
     const h = await harness(['4.17.15']);
     const t = await task(h);

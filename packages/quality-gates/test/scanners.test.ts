@@ -178,6 +178,16 @@ describe('gate E: code scan', () => {
     expect((await code(repo(old, { 'a.js': 'eval(x)\neval(x)\n' }))).introduced).toHaveLength(1);
   });
 
+  it('Codex review of PR #83: an unrelated edit on the same line does not make an old problem new', async () => {
+    const r = repo(
+      { 'a.js': 'eval(x); const timeout = 100;\n' },
+      { 'a.js': 'const y = 1; eval(x); const timeout = 200;\n' },
+    );
+    expect((await code(r)).introduced).toEqual([]);
+    const other = repo({ 'a.js': 'eval(x); go();\n' }, { 'a.js': 'eval(z); go();\n' });
+    expect((await code(other)).introduced).toHaveLength(1);
+  });
+
   it('says what it did not look at', async () => {
     const scan = await code(repo({ 'a.js': '' }, { 'big.js': 'x'.repeat(1_000_001), 'a.js': 'ok()' }));
     expect(scan.notes).toEqual(['big.js is larger than 1 MB and was not scanned']);

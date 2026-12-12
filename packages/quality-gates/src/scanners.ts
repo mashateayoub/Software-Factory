@@ -343,8 +343,9 @@ interface SemgrepReport {
   results?: Array<{
     check_id: string;
     path: string;
-    start: { line: number };
-    end: { line: number };
+    start: { line: number; col: number };
+    /** `col` is just after the last matched character. */
+    end: { line: number; col: number };
     extra: { message?: string; severity?: string; metadata?: { category?: string } };
   }>;
   errors?: Array<{ level?: string; path?: string; message?: string }>;
@@ -372,10 +373,13 @@ export function introducedCodeFindings(
     .filter((r) => r.extra.metadata?.category === 'security')
     .map((r) => {
       const [, side, path] = /^(?:\.\/)?(base|head)\/(.*)$/.exec(r.path) ?? [];
-      const code = (source(r.path.replace(/^\.\//, '')) ?? '')
+      // Only the matched text: an edit elsewhere on the same line is not a new problem.
+      const lines = (source(r.path.replace(/^\.\//, '')) ?? '')
         .split('\n')
-        .slice(r.start.line - 1, r.end.line)
-        .map((l) => l.trim())
+        .slice(r.start.line - 1, r.end.line);
+      const last = lines.length - 1;
+      const code = lines
+        .map((l, n) => l.slice(n === 0 ? r.start.col - 1 : 0, n === last ? r.end.col - 1 : undefined).trim())
         .join('\n');
       return { r, side, path, key: `${r.check_id}\0${code}` };
     });
