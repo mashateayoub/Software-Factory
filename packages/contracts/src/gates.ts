@@ -29,6 +29,8 @@ export const GateResultSchema = z.object({
   status: GateStatusSchema,
   summary: z.string(),
   blocking: z.boolean(),
+  /** The check is required but could not run: an infrastructure problem, not a defect to repair. */
+  unavailable: z.boolean().optional(),
   evidence: z.array(CommandEvidenceSchema),
 });
 export type GateResult = z.infer<typeof GateResultSchema>;

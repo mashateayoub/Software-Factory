@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { FactoryError, actionableFindings, type TaskState } from '@factory/contracts';
 import { transition } from '@factory/domain';
-import { gatesPassed, renderGateEvidence, runGates } from '@factory/quality-gates';
+import { gatesPassed, renderGateEvidence, runGates, unavailableGates } from '@factory/quality-gates';
 import { redactSecrets } from '@factory/provider-sdk';
 import {
   fetchBranch,
@@ -352,7 +352,13 @@ export class TaskMerge {
       commands: this.project.gates,
       artifactDir,
       sandbox: this.project.sandbox,
+      // What the merge adds to the target, which moved since the change was scanned.
+      scanners: this.project.scanners,
+      change: { repoPath: path, base: `${mergeSha}^1`, head: mergeSha },
+      scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
     });
+    const missing = unavailableGates(results);
+    if (missing.length) throw new FactoryError('GATE_UNAVAILABLE', missing.map((r) => r.summary).join('; '));
     const passed = gatesPassed(results);
     const summary = results.map((r) => `${r.gate}:${r.status}`).join(' ');
     await this.deps.store.completeStep({

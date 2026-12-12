@@ -108,9 +108,53 @@ program
   });
 
 // ---------- projects ----------
+const SCAN_MODES = ['off', 'warn', 'block'];
+const scanOptions = (c: Command) =>
+  c
+    .addOption(
+      new Option(
+        '--scan-dependencies <mode>',
+        'check changed lockfiles for known vulnerabilities (sends package names and versions to api.osv.dev)',
+      ).choices(SCAN_MODES),
+    )
+    .addOption(
+      new Option('--scan-code <mode>', 'check changed files for unsafe patterns (Semgrep, offline)').choices(
+        SCAN_MODES,
+      ),
+    )
+    .addOption(
+      new Option(
+        '--scan-min-severity <level>',
+        'lowest severity that warns or blocks, for both scans',
+      ).choices(['low', 'medium', 'high', 'critical']),
+    );
+interface ScanFlags {
+  scanDependencies?: string;
+  scanCode?: string;
+  scanMinSeverity?: string;
+}
+const SCANS_OFF = {
+  dependencies: { mode: 'off', minSeverity: 'high' },
+  staticAnalysis: { mode: 'off', minSeverity: 'high' },
+};
+/** The complete scanner settings after applying the given flags, or nothing when none was given. */
+const scannersFrom = (o: ScanFlags, current: Json) =>
+  o.scanDependencies || o.scanCode || o.scanMinSeverity
+    ? {
+        scanners: {
+          dependencies: {
+            mode: o.scanDependencies ?? current.dependencies.mode,
+            minSeverity: o.scanMinSeverity ?? current.dependencies.minSeverity,
+          },
+          staticAnalysis: {
+            mode: o.scanCode ?? current.staticAnalysis.mode,
+            minSeverity: o.scanMinSeverity ?? current.staticAnalysis.minSeverity,
+          },
+        },
+      }
+    : {};
 const project = program.command('project').description('Project commands');
-project
-  .command('create')
+scanOptions(project.command('create'))
   .requiredOption('--name <name>')
   .requiredOption('--repo <path>', 'absolute path to a local git repository')
   .option('--branch <branch>', 'base branch', 'main')
@@ -134,19 +178,21 @@ project
     'run before the gates with network access, e.g. "npm ci" (network is removed afterwards)',
   )
   .action(
-    async (o: {
-      name: string;
-      repo: string;
-      branch: string;
-      description: string;
-      gate: string[];
-      integration: string;
-      remote: string;
-      draft: boolean;
-      sandbox: string;
-      sandboxImage: string;
-      setup?: string;
-    }) => {
+    async (
+      o: {
+        name: string;
+        repo: string;
+        branch: string;
+        description: string;
+        gate: string[];
+        integration: string;
+        remote: string;
+        draft: boolean;
+        sandbox: string;
+        sandboxImage: string;
+        setup?: string;
+      } & ScanFlags,
+    ) => {
       const p = await client().post<Json>('/projects', {
         name: o.name,
         repositoryPath: o.repo,
@@ -159,6 +205,7 @@ project
           image: o.sandboxImage,
           ...(o.setup ? { setup: o.setup.split(/\s+/).filter(Boolean) } : {}),
         },
+        ...scannersFrom(o, SCANS_OFF),
       });
       out(p, () =>
         console.log(`created project ${p.name} (${p.id}) slug=${p.slug} integration=${p.integration.mode}`),
@@ -180,14 +227,15 @@ project.command('list').action(async () => {
     ),
   );
 });
+const scansText = (p: Json) =>
+  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity})`;
 const num = (v: string) => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
   return n;
 };
-project
-  .command('update <id>')
-  .description('Change scheduling (auto-run) or budget')
+scanOptions(project.command('update <id>'))
+  .description('Change scheduling (auto-run), budget or security scans')
   .option('--auto-run', 'start READY tasks automatically')
   .option('--no-auto-run', 'stop starting tasks automatically')
   .option('--budget-usd <amount>', 'ceiling on reported provider cost (USD)', num)
@@ -196,7 +244,12 @@ project
   .action(
     async (
       id: string,
-      o: { autoRun?: boolean; budgetUsd?: number; budgetTokens?: number; clearBudget?: boolean },
+      o: {
+        autoRun?: boolean;
+        budgetUsd?: number;
+        budgetTokens?: number;
+        clearBudget?: boolean;
+      } & ScanFlags,
     ) => {
       const budget =
         o.clearBudget || o.budgetUsd !== undefined || o.budgetTokens !== undefined
@@ -205,12 +258,17 @@ project
               ...(o.budgetTokens !== undefined ? { tokens: Math.round(o.budgetTokens) } : {}),
             }
           : undefined;
+      const scans = o.scanDependencies || o.scanCode || o.scanMinSeverity;
+      const before = scans ? await client().get<Json>(`/projects/${id}`) : null;
       const p = await client().patch<Json>(`/projects/${id}`, {
         ...(o.autoRun !== undefined ? { scheduling: { autoRun: o.autoRun } } : {}),
         ...(budget ? { budget } : {}),
+        ...(before ? scannersFrom(o, before.scanners) : {}),
       });
       out(p, () =>
-        console.log(`${p.name}: autoRun=${p.scheduling.autoRun} budget=${JSON.stringify(p.budget)}`),
+        console.log(
+          `${p.name}: autoRun=${p.scheduling.autoRun} budget=${JSON.stringify(p.budget)} ${scansText(p)}`,
+        ),
       );
     },
   );
@@ -228,7 +286,7 @@ project.command('inspect <id>').action(async (id: string) => {
   out({ project: p, tasks }, () => {
     console.log(`${p.name} (${p.id})\nrepo: ${p.repositoryPath} @ ${p.defaultBranch}`);
     console.log(
-      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}`,
+      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}\nscans: ${scansText(p)}`,
     );
     table(tasks.map((t) => ({ key: t.key, id: t.id, state: t.state, risk: t.risk, title: t.title })));
   });

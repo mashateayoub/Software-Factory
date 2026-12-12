@@ -55,7 +55,10 @@ export class InMemoryFactoryStore implements FactoryStore {
   async getProject(id: string) {
     return clone(this.projects.get(id) ?? null);
   }
-  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>) {
+  async updateProject(
+    id: string,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
+  ) {
     const p = this.projects.get(id);
     if (!p) throw new FactoryError('NOT_FOUND', `project ${id}`);
     Object.assign(p, clone(patch));

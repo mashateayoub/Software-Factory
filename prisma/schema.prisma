@@ -68,6 +68,8 @@ model Project {
   budget         Json     @default("{}")
   /// Sandbox for gate commands. Existing projects keep running on the host; new projects default to a container.
   sandbox        Json     @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
+  /// Scanners — dependency and static-analysis scans of each change (ADR 0018)
+  scanners       Json     @default("{\"dependencies\":{\"mode\":\"off\",\"minSeverity\":\"high\"},\"staticAnalysis\":{\"mode\":\"off\",\"minSeverity\":\"high\"}}")
   createdAt      DateTime @default(now())
 
   tasks          Task[]

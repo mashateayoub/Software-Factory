@@ -14,6 +14,8 @@ export const ERROR_CODES = [
   'WORKSPACE_LOCKED',
   'WORKSPACE_ERROR',
   'GATE_FAILED',
+  /** A required quality gate could not run (e.g. a scanner without network): retried, never passed. */
+  'GATE_UNAVAILABLE',
   'NOT_FOUND',
   'VALIDATION_FAILED',
   'MERGE_CONFLICT',
@@ -27,6 +29,7 @@ const RETRYABLE: ReadonlySet<ErrorCode> = new Set([
   'PROVIDER_PROCESS_FAILED',
   'EXECUTION_TIMEOUT',
   'EXECUTION_INTERRUPTED',
+  'GATE_UNAVAILABLE',
 ]);
 
 export class FactoryError extends Error {

@@ -90,6 +90,10 @@ $F approvals list
 $F approvals approve <approval-id> --note "LGTM" --merge   # --merge also enqueues the merge
 $F task merge $T --wait    # or merge an APPROVED task explicitly
 
+# Security scans of each change: off (default), warn or block; only new problems count (ADR 0018).
+# The dependency scan sends package names and versions to api.osv.dev. Semgrep runs offline.
+$F project update $P --scan-dependencies block --scan-code warn --scan-min-severity high
+
 # Several tasks with dependencies at once (cycles are rejected), auto-run and a budget
 $F task graph plan.json --project $P      # {"tasks":[{"ref":"api",...,"dependsOn":["db"]}, ...]}
 $F project update $P --auto-run --budget-usd 5 --budget-tokens 2000000
@@ -127,6 +131,7 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 
 - `npm test`: fast deterministic suite, including the milestone acceptance checks (`tests/acceptance`, see [docs/acceptance/m6-m8.md](docs/acceptance/m6-m8.md)). It uses mock providers and fake `codex`/`claude` binaries that replay recorded JSONL. PostgreSQL tests run when `DATABASE_URL` is set.
 - `npm run test:live`: **opt-in** live runs against the real CLIs. They consume your quota, and Claude runs are capped at $0.50 per execution.
+- `FACTORY_SCANNER_TESTS=1 npx vitest run tests/live/scanners.test.ts`: the real scanner images. Needs Docker and the network, uses no AI quota.
 
 ## Configuration (`.env`)
 

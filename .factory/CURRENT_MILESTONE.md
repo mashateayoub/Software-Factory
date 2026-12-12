@@ -14,4 +14,4 @@ Delivered so far:
   4. Durable `run_specification` jobs with stage checkpoints, read-only snapshots of the default branch, project budgets, cancellation and reruns with feedback.
   5. A dashboard Specifications view, `factory spec` commands, and REST endpoints documented in OpenAPI.
 
-**Next:** close the M6–M8 gaps in the order given in the audit, starting with usable security scanners and versioned prompt templates. M9 and M10 are planned as GitHub issues.
+**Next:** close the M6–M8 gaps in the order given in the audit, tracked in #60 (security scanners are done, ADR 0018). M9 and M10 are planned as GitHub issues.

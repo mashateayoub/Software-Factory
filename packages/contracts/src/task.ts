@@ -96,6 +96,29 @@ export const SandboxSchema = z
   .default({ mode: 'container', image: 'node:20-bookworm', memoryMb: 2048, cpus: 2, pidsLimit: 512 });
 export type Sandbox = z.infer<typeof SandboxSchema>;
 
+export const ScannerSeveritySchema = z.enum(['low', 'medium', 'high', 'critical']);
+export type ScannerSeverity = z.infer<typeof ScannerSeveritySchema>;
+
+export const ScannerSettingSchema = z.object({
+  mode: z.enum(['off', 'warn', 'block']),
+  /** Findings below this are counted but neither warn nor block. */
+  minSeverity: ScannerSeveritySchema,
+});
+export type ScannerSetting = z.infer<typeof ScannerSettingSchema>;
+
+/**
+ * Security scans of each change, beyond the built-in secret scan (gate E). Off by default, because the
+ * dependency scan sends package names and versions to api.osv.dev. No inner defaults: an update must
+ * say both, so a section left out can never be reset silently.
+ */
+export const ScannersSchema = z
+  .object({ dependencies: ScannerSettingSchema, staticAnalysis: ScannerSettingSchema })
+  .default({
+    dependencies: { mode: 'off', minSeverity: 'high' },
+    staticAnalysis: { mode: 'off', minSeverity: 'high' },
+  });
+export type Scanners = z.infer<typeof ScannersSchema>;
+
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(10_000).default(''),
@@ -109,6 +132,7 @@ export const ProjectCreateSchema = z.object({
   scheduling: SchedulingSchema,
   budget: BudgetSchema,
   sandbox: SandboxSchema,
+  scanners: ScannersSchema,
 });
 
 /**
@@ -120,11 +144,9 @@ export const ProjectUpdateSchema = z
     scheduling: SchedulingSchema.unwrap().optional(),
     budget: BudgetSchema.unwrap().optional(),
     sandbox: SandboxSchema.unwrap().optional(),
+    scanners: ScannersSchema.unwrap().optional(),
   })
-  .refine(
-    (v) => v.scheduling !== undefined || v.budget !== undefined || v.sandbox !== undefined,
-    'nothing to update',
-  );
+  .refine((v) => Object.values(v).some((x) => x !== undefined), 'nothing to update');
 export type ProjectUpdate = z.infer<typeof ProjectUpdateSchema>;
 export type ProjectCreate = z.infer<typeof ProjectCreateSchema>;
 

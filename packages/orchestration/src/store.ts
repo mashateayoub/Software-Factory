@@ -18,6 +18,7 @@ import type {
   RiskLevel,
   SpecificationStage,
   SpecificationState,
+  Scanners,
   TaskKind,
   TaskState,
 } from '@factory/contracts';
@@ -44,6 +45,7 @@ export interface ProjectRecord {
   scheduling: Scheduling;
   budget: Budget;
   sandbox: Sandbox;
+  scanners: Scanners;
   createdAt: string;
 }
 
@@ -267,7 +269,7 @@ export interface FactoryStore {
   listProjects(): Promise<ProjectRecord[]>;
   updateProject(
     id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
   ): Promise<ProjectRecord>;
   /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
   projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;

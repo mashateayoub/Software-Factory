@@ -85,7 +85,7 @@ export function openApiDocument() {
   r.registerPath({
     method: 'patch',
     path: '/projects/{id}',
-    description: 'Change scheduling (auto-run) or budget',
+    description: 'Change scheduling (auto-run), budget, gate sandbox or security scans',
     request: { params: id, body: json(ProjectUpdateSchema.meta({ id: 'ProjectUpdate' })) },
     responses: ok,
   });
