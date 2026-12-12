@@ -17,7 +17,7 @@ import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { api, session, type ApiError } from '@/api';
-import type { Project, Task } from '@/model';
+import type { Project, ScannerSetting, Task } from '@/model';
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 const lines = (s: string) =>
@@ -305,6 +305,70 @@ export function ImportGraphDialog(props: DialogProps & { projectId: string }) {
   );
 }
 
+const SCAN_MODES: Array<[ScannerSetting['mode'], string]> = [
+  ['off', 'Off'],
+  ['warn', 'Warn'],
+  ['block', 'Block'],
+];
+const SCAN_SEVERITIES: ScannerSetting['minSeverity'][] = ['low', 'medium', 'high', 'critical'];
+
+function ScannerField(props: {
+  id: string;
+  label: string;
+  hint: string;
+  value: ScannerSetting;
+  onChange: (v: ScannerSetting) => void;
+}) {
+  const { value } = props;
+  return (
+    <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:gap-4">
+      <div className="grid content-start gap-1">
+        <p className="text-sm leading-none font-medium">{props.label}</p>
+        <p id={`${props.id}-hint`} className="text-xs text-muted-foreground">
+          {props.hint} Only new problems count.
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <Select
+          value={value.mode}
+          onValueChange={(mode) => props.onChange({ ...value, mode: mode as ScannerSetting['mode'] })}
+        >
+          <SelectTrigger
+            aria-label={props.label}
+            aria-describedby={`${props.id}-hint`}
+            className="h-8 w-20 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SCAN_MODES.map(([mode, label]) => (
+              <SelectItem key={mode} value={mode}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={value.minSeverity}
+          disabled={value.mode === 'off'}
+          onValueChange={(s) => props.onChange({ ...value, minSeverity: s as ScannerSetting['minSeverity'] })}
+        >
+          <SelectTrigger aria-label={`${props.label} minimum severity`} className="h-8 w-36 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SCAN_SEVERITIES.map((s) => (
+              <SelectItem key={s} value={s}>
+                {s === 'critical' ? 'critical' : `${s} and up`}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsDialog(props: DialogProps & { project: Project }) {
   const qc = useQueryClient();
   const p = props.project;
@@ -315,6 +379,7 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
     actor: session.actor(),
     isolated: p.sandbox.mode === 'container',
     setup: p.sandbox.setup?.join(' ') ?? '',
+    scanners: p.scanners,
   });
   const [f, setF] = useState(initial);
   // Re-sync the form each time the dialog opens.
@@ -331,6 +396,7 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
           mode: f.isolated ? 'container' : 'host',
           setup: f.setup.trim() ? f.setup.trim().split(/\s+/) : undefined,
         },
+        scanners: f.scanners,
         budget: {
           ...(f.usd.trim() ? { usd: Number(f.usd) } : {}),
           ...(f.tokens.trim() ? { tokens: Math.round(Number(f.tokens)) } : {}),
@@ -346,7 +412,7 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
   });
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <form className="grid gap-5" onSubmit={(e) => (e.preventDefault(), save.mutate())}>
           <DialogHeader>
             <DialogTitle>Project settings</DialogTitle>
@@ -417,6 +483,20 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
               />
             </Field>
           )}
+          <ScannerField
+            id="st-scan-deps"
+            label="Dependency scan"
+            hint="Known vulnerabilities in changed lockfiles. Sends package names and versions to api.osv.dev."
+            value={f.scanners.dependencies}
+            onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, dependencies: v } }))}
+          />
+          <ScannerField
+            id="st-scan-code"
+            label="Code scan"
+            hint="Unsafe patterns in changed files (Semgrep). The scanner has no network access."
+            value={f.scanners.staticAnalysis}
+            onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, staticAnalysis: v } }))}
+          />
           <Field
             id="st-actor"
             label="Your name"

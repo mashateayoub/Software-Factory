@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CommandEvidence, CommandSpec, GateId, GateResult } from '@factory/contracts';
+import type { CommandEvidence, CommandSpec, GateId, GateResult, Scanners } from '@factory/contracts';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { redactSecrets, tail } from '@factory/provider-sdk';
 import { containerExecutor, hostExecutor, type GateExecutor, type GateSandbox } from './sandbox.js';
 import { scanPatchForSecrets } from './secrets.js';
+import { scanCode, scanDependencies, scannerGate, type ChangeRange } from './scanners.js';
 
 export * from './sandbox.js';
 export * from './secrets.js';
+export * from './scanners.js';
 
 export interface GateCommand extends CommandSpec {
   gate: Extract<GateId, 'C' | 'D' | 'E'>;
@@ -24,6 +26,11 @@ export interface RunGatesOptions {
   sandbox?: GateSandbox;
   /** The change under review: its added lines are scanned for secrets (gate E). */
   patch?: string;
+  /** The project's scanner settings, and the commits to compare. Both are needed for a scan. */
+  scanners?: Scanners;
+  change?: ChangeRange;
+  /** Where downloaded scanner rules are kept between runs (default: the artifact directory). */
+  scannerCacheDir?: string;
   /** Test hook: docker binary. */
   docker?: string;
 }
@@ -64,7 +71,7 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
   } else executor = hostExecutor(opts.workspacePath);
   try {
     const results = await runCommandGates(opts, executor, setupNote);
-    results.push(await secretsGate(opts));
+    results.push(await secretsGate(opts), ...(await scannerGates(opts)));
     return results;
   } finally {
     await executor.close();
@@ -83,9 +90,43 @@ async function sandboxFailure(opts: RunGatesOptions, reason: string): Promise<Ga
     blocking: true,
     evidence: [],
   }));
-  results.push(await secretsGate(opts));
+  results.push(await secretsGate(opts), ...(await scannerGates(opts)));
   return results;
 }
+
+/** Dependency and static-analysis scans, when the project turned them on. */
+async function scannerGates(opts: RunGatesOptions): Promise<GateResult[]> {
+  const { scanners, change } = opts;
+  if (!scanners) return [];
+  const common = {
+    scratchRoot: opts.artifactDir,
+    ...(opts.docker ? { docker: opts.docker } : {}),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  };
+  const results: GateResult[] = [];
+  const on = scanners.dependencies.mode !== 'off' || scanners.staticAnalysis.mode !== 'off';
+  if (on && !change) throw new Error('scanners are enabled but no commits were given to compare');
+  if (scanners.dependencies.mode !== 'off')
+    results.push(
+      scannerGate('dependency scan', scanners.dependencies, await scanDependencies(change!, common)),
+    );
+  if (scanners.staticAnalysis.mode !== 'off')
+    results.push(
+      scannerGate(
+        'code scan',
+        scanners.staticAnalysis,
+        await scanCode(change!, { ...common, cacheDir: opts.scannerCacheDir ?? opts.artifactDir }),
+      ),
+    );
+  return results;
+}
+
+/** True when the secret scan found something: that commit must never stay in the branch history. */
+export const secretDetected = (results: readonly GateResult[]) =>
+  results.some((r) => r.gate === 'E' && r.blocking && r.evidence.some((e) => e.name === 'secret-scan'));
+
+/** Required checks that could not run. Repairing the code cannot fix them. */
+export const unavailableGates = (results: readonly GateResult[]) => results.filter((r) => r.unavailable);
 
 async function secretsGate(opts: RunGatesOptions): Promise<GateResult> {
   const configured = opts.commands.filter((c) => c.gate === 'E');
@@ -205,7 +246,8 @@ export function renderGateEvidence(results: readonly GateResult[]): string {
     .map(
       (r) =>
         `Gate ${r.gate}: ${r.status} — ${r.summary}${r.evidence
-          .filter((e) => e.exitCode !== 0)
+          // A scanner can exit 0 and still have found something.
+          .filter((e) => e.exitCode !== 0 || (r.gate === 'E' && r.status !== 'PASSED'))
           .map(
             (e) =>
               `\n[${e.name}] exit=${e.exitCode}\n${e.stdoutTail.slice(-1500)}\n${e.stderrTail.slice(-800)}`,

@@ -24,6 +24,11 @@ export type TaskState =
   | 'POLICY_VIOLATION'
   | 'MERGE_CONFLICT';
 
+export interface ScannerSetting {
+  mode: 'off' | 'warn' | 'block';
+  minSeverity: 'low' | 'medium' | 'high' | 'critical';
+}
+
 export interface Project {
   id: string;
   slug: string;
@@ -41,6 +46,7 @@ export interface Project {
     cpus: number;
     pidsLimit: number;
   };
+  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting };
 }
 
 export interface Task {

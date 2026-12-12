@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Stand-in for the docker CLI in scanner tests. It reads the real files the factory mounts and answers
+// in the scanners' own formats: lodash 4.17.15 is vulnerable, `eval(` is unsafe. A file named
+// `scanner-mode` next to the mounted directory's parent (written by the test) makes it misbehave.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+const args = process.argv.slice(2);
+const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep/.test(a)) ?? '';
+if (image.includes('gitleaks')) {
+  // Like gitleaks, exit 1 and report the line of every leak.
+  const lines = readFileSync(0, 'utf8').split('\n');
+  const leaks = lines.flatMap((l, i) =>
+    l.includes('LEAKED-SECRET') ? [{ RuleID: 'stand-in', StartLine: i + 1 }] : [],
+  );
+  process.stdout.write(JSON.stringify(leaks), () => process.exit(leaks.length ? 1 : 0));
+} else {
+  const dir = /source=([^,]+),target=\/scan/.exec(args.join(' '))[1];
+  const flag = process.env.TMPDIR && join(process.env.TMPDIR, 'scanner-mode');
+  const mode = flag && existsSync(flag) ? readFileSync(flag, 'utf8') : '';
+  if (mode === 'offline') {
+    process.stderr.write('dial tcp: network is unreachable\n');
+    process.exit(127);
+  }
+  if (mode === 'silent') process.exit(1); // e.g. the docker client cannot reach its daemon
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => join(f.parentPath ?? f.path ?? dirname(dir), f.name).slice(dir.length + 1));
+  const read = (f) => readFileSync(join(dir, f), 'utf8');
+  if (image.includes('osv-scanner')) {
+    const results = files
+      .filter((f) => f.endsWith('package-lock.json') && read(f).includes('"4.17.15"'))
+      .map((f) => ({
+        source: { path: `/scan/${f}`, type: 'lockfile' },
+        packages: [
+          {
+            package: { name: 'lodash', version: '4.17.15', ecosystem: 'npm' },
+            groups: [
+              {
+                ids: ['GHSA-35jh-r3h4-6jhm'],
+                aliases: ['CVE-2021-23337', 'GHSA-35jh-r3h4-6jhm'],
+                max_severity: '7.2',
+              },
+            ],
+          },
+        ],
+      }));
+    process.stdout.write(JSON.stringify({ results }), () => process.exit(results.length ? 1 : 0));
+  } else {
+    const results = files
+      .filter((f) => f.endsWith('.js'))
+      .flatMap((f) =>
+        read(f)
+          .split('\n')
+          .flatMap((l, i) =>
+            l.includes('eval(')
+              ? [
+                  {
+                    check_id: 'rules.javascript.eval-detected',
+                    path: f,
+                    start: { line: i + 1, col: l.indexOf('eval(') + 1 },
+                    end: { line: i + 1, col: l.indexOf(')', l.indexOf('eval(')) + 2 },
+                    extra: {
+                      message: 'Detected eval.',
+                      severity: 'ERROR',
+                      metadata: { category: 'security' },
+                    },
+                  },
+                ]
+              : [],
+          ),
+      );
+    process.stdout.write(JSON.stringify({ results, errors: [] }));
+  }
+}

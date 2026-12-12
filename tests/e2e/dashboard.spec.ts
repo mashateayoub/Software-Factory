@@ -156,6 +156,43 @@ test('project settings: budget and auto-run', async ({ page }) => {
   await expect(card(page, 'Approval', 'Auto started')).toBeVisible();
 });
 
+test('project settings: security scans are saved and shown again', async ({ page }) => {
+  const open = async () => {
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Project settings' }).click();
+    return page.getByRole('dialog', { name: 'Project settings' });
+  };
+  const choose = async (label: string, option: string) => {
+    await page.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  let dialog = await open();
+  await expect(dialog.getByRole('combobox', { name: 'Dependency scan', exact: true })).toContainText('Off');
+  await expect(dialog.getByText(/Sends package names and versions to api.osv.dev/)).toBeVisible();
+  await choose('Dependency scan', 'Block');
+  await choose('Dependency scan minimum severity', 'medium and up');
+  // The dialog scrolls on a small screen, so Save stays within reach.
+  await page.setViewportSize({ width: 375, height: 600 });
+  await dialog.getByRole('button', { name: 'Save' }).scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const pid = await projectId(page);
+  const saved = (await (await page.request.get(`/projects/${pid}`)).json()) as { scanners: unknown };
+  expect(saved.scanners).toEqual({
+    dependencies: { mode: 'block', minSeverity: 'medium' },
+    staticAnalysis: { mode: 'off', minSeverity: 'high' },
+  });
+
+  dialog = await open();
+  await expect(dialog.getByRole('combobox', { name: 'Dependency scan', exact: true })).toContainText('Block');
+  await choose('Dependency scan', 'Off'); // other tests run where Docker is not available
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('models and effort: set a review effort, see it saved and inherited values explained', async ({
   page,
 }) => {

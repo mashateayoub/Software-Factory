@@ -31,7 +31,14 @@ import {
 import { ACTIVE_STATES, transition } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
-import { gatesPassed, renderGateEvidence, runGates, sha256 } from '@factory/quality-gates';
+import {
+  gatesPassed,
+  renderGateEvidence,
+  runGates,
+  secretDetected,
+  sha256,
+  unavailableGates,
+} from '@factory/quality-gates';
 import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
@@ -939,14 +946,32 @@ class TaskRun {
     const out = await this.step('gates', cycle, async () => {
       await this.to('VALIDATING', 'running deterministic quality gates', { cycle });
       // Gates run in the project's sandbox; gate E scans what this change adds for secrets.
-      const { patch } = await this.deps.workspaces.diff(this.ws!);
+      const { patch, headSha } = await this.deps.workspaces.diff(this.ws!);
       const results: GateResult[] = await runGates({
         workspacePath: this.ws!.path,
         commands: this.project.gates,
         artifactDir: this.artifactDir(cycle),
         sandbox: this.project.sandbox,
         patch,
+        scanners: this.project.scanners,
+        change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head: headSha },
+        scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
       });
+      // A required scanner that could not run says nothing about the code: no agent can repair it and
+      // no one may approve past it. The job retries from this step; nothing is checkpointed.
+      // Except when a secret leaked: that commit must leave the history now, so the repair goes first
+      // (its result is scanned again).
+      const missing = secretDetected(results) ? [] : unavailableGates(results);
+      if (missing.length) {
+        for (const r of missing)
+          await this.emit('quality_gate.failed', {
+            gate: r.gate,
+            status: r.status,
+            summary: r.summary,
+            cycle,
+          });
+        throw new FactoryError('GATE_UNAVAILABLE', missing.map((r) => r.summary).join('; '));
+      }
       // Gates must not change the code under test (e.g. a formatter in write mode, regenerated
       // fixtures): otherwise the reviewed/approved commit would differ from what was tested.
       const mutated = await this.deps.workspaces.dirtyPaths(this.ws!);
@@ -962,9 +987,7 @@ class TaskRun {
       }
       await this.deps.store.saveGateResults(this.task.id, this.task.runNumber, cycle, results);
       const passed = gatesPassed(results);
-      const droppedCommit = results.some((r) => r.gate === 'E' && r.blocking)
-        ? await this.dropSecretCommit(cycle)
-        : null;
+      const droppedCommit = secretDetected(results) ? await this.dropSecretCommit(cycle) : null;
       for (const r of results)
         await this.emit(r.blocking ? 'quality_gate.failed' : 'quality_gate.passed', {
           gate: r.gate,

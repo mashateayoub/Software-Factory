@@ -5,6 +5,7 @@ import {
   FactoryError,
   IntegrationSchema,
   SandboxSchema,
+  ScannersSchema,
   SchedulingSchema,
   type AgentExecutionResult,
   type FactoryEvent,
@@ -247,6 +248,7 @@ export class PrismaFactoryStore implements FactoryStore {
         scheduling: json(p.scheduling),
         budget: json(p.budget),
         sandbox: json(p.sandbox),
+        scanners: json(p.scanners),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -264,16 +266,21 @@ export class PrismaFactoryStore implements FactoryStore {
       scheduling: SchedulingSchema.parse(r.scheduling),
       budget: BudgetSchema.parse(r.budget),
       sandbox: SandboxSchema.parse(r.sandbox),
+      scanners: ScannersSchema.parse(r.scanners),
       createdAt: r.createdAt.toISOString(),
     };
   }
-  async updateProject(id: string, patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox'>>) {
+  async updateProject(
+    id: string,
+    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
+  ) {
     const r = await this.prisma.project.update({
       where: { id },
       data: {
         ...(patch.scheduling ? { scheduling: json(patch.scheduling) } : {}),
         ...(patch.budget ? { budget: json(patch.budget) } : {}),
         ...(patch.sandbox ? { sandbox: json(patch.sandbox) } : {}),
+        ...(patch.scanners ? { scanners: json(patch.scanners) } : {}),
       },
     });
     return this.toProject(r);

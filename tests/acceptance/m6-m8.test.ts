@@ -2,17 +2,18 @@
  * Acceptance of milestones 6, 7 and 8 against the original roadmap (docs/acceptance/m6-m8.md).
  *
  * - `it` proves something delivered, end to end with the mock provider.
- * - `it.fails` states required behaviour that is missing today. It turns red once the gap is closed:
- *   change it to `it` and update the audit.
- * - `it.todo` is a required deliverable with nothing to test yet.
+ * - `it.todo` is a required deliverable with nothing to test yet. Replace it with a real test and update
+ *   the audit once the gap is closed.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { JobWorker } from '@factory/orchestration';
-import { evaluateGateCommand } from '@factory/policy-engine';
 import { buildPrompt } from '@factory/provider-sdk';
+import { runGates } from '@factory/quality-gates';
 import { CORRECT_MATH, approve, createHarness, implReport, multiplyTask } from '../support/harness.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -25,6 +26,14 @@ const harness = () =>
     }),
     review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
   });
+
+/** A fresh rule pack, so that the test does not download one. */
+function rulesCache(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'acceptance-rules-'));
+  mkdirSync(join(dir, 'semgrep-rules'));
+  writeFileSync(join(dir, 'semgrep-rules/default.yml'), 'rules:\n- id: x\n');
+  return dir;
+}
 
 /** Every `@factory/*` package a package or app imports, from its source. */
 function factoryImports(dir: string): string[] {
@@ -141,16 +150,41 @@ describe('M7 quality and security', () => {
     expect(factoryImports('packages/orchestration').filter((p) => !allowed.includes(p))).toEqual([]);
   });
 
-  // The docs say scanners can be configured as gate E commands; the command policy refuses them.
-  it.fails.each([
-    ['osv-scanner', '--lockfile', 'package-lock.json'],
-    ['semgrep', 'scan', '--error'],
-    ['trivy', 'fs', '.'],
-    ['npm', 'audit'],
-  ])('GAP: %s can run as a security gate command', (...argv) => {
-    expect(evaluateGateCommand(argv).decision).toBe('allow');
+  it('a change that adds a known vulnerability is stopped, with the advisory named', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acceptance-scan-'));
+    const git = (...a: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', dir, ...a],
+        { encoding: 'utf8' },
+      ).trim();
+    git('init', '-q');
+    git('commit', '-qm', 'base', '--allow-empty');
+    const base = git('rev-parse', 'HEAD');
+    writeFileSync(
+      join(dir, 'package-lock.json'),
+      '{"packages":{"node_modules/lodash":{"version":"4.17.15"}}}',
+    );
+    git('add', '.');
+    git('commit', '-qm', 'change');
+    const results = await runGates({
+      workspacePath: dir,
+      artifactDir: mkdtempSync(join(tmpdir(), 'acceptance-art-')),
+      commands: [],
+      docker: join(root, 'tests/fixtures/scanner-bin/docker'),
+      scanners: {
+        dependencies: { mode: 'block', minSeverity: 'high' },
+        staticAnalysis: { mode: 'block', minSeverity: 'high' },
+      },
+      change: { repoPath: dir, base, head: git('rev-parse', 'HEAD') },
+      scannerCacheDir: rulesCache(),
+    });
+    expect(results.filter((r) => r.blocking)).toMatchObject([
+      { gate: 'E', status: 'FAILED', summary: expect.stringContaining('CVE-2021-23337') },
+    ]);
   });
 
+  it.todo('container image and infrastructure configuration scans');
   it.todo('test matrix derived from the project stack');
   it.todo('architecture fitness functions as a gate for target projects');
   it.todo('quality policy per risk level (high risk needs security analysis and integration tests)');
