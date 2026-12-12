@@ -41,6 +41,7 @@ describe('buildPrompt', () => {
       correlationId: 'c',
       mode: 'implement',
       role: 'backend-engineer',
+      modeInstructions: 'You are IMPLEMENTING the task.',
       systemInstructions: 'POLICY',
       taskSpecification: 'SPEC',
       acceptanceCriteria: ['works'],

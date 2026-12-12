@@ -115,7 +115,18 @@ describe('M6 knowledge and skills', () => {
   it.todo('skills registry: input/output contract, tool needs, validation, version, starter skills');
   it.todo('project memory: versions of an entry, expiry, stale detection, deletion');
   it.todo('context retrieval: repository symbol search and file dependency analysis');
-  it.todo('versioned prompt templates, with the version recorded on every execution');
+  it('prompts are versioned, and every execution names the exact versions it was given', async () => {
+    const h = await harness();
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    await h.service.runNow(t.id);
+    const { executions } = await h.service.taskDetail(t.id);
+    for (const e of executions) {
+      expect(e.prompts!.length).toBeGreaterThan(0);
+      for (const p of e.prompts!.filter((x) => x.version !== null))
+        expect((await h.service.getPrompt(p.template, p.version!)).checksum).toBe(p.checksum);
+    }
+  });
+
   it.todo('provider-specific instruction files (AGENTS.md, CLAUDE.md) generated from one source');
 });
 

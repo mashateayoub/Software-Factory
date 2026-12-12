@@ -98,6 +98,11 @@ $F approvals list
 $F approvals approve <approval-id> --note "LGTM" --merge   # --merge also enqueues the merge
 $F task merge $T --wait    # or merge an APPROVED task explicitly
 
+# The texts agents are given: versioned, recorded on every execution (ADR 0019)
+$F prompts list
+$F prompts show review.rubric
+$F prompts diff review.rubric 1 2
+
 # Security scans of each change: off (default), warn or block; only new problems count (ADR 0018).
 # The dependency scan sends package names and versions to api.osv.dev. Semgrep runs offline.
 $F project update $P --scan-dependencies block --scan-code warn --scan-min-severity high

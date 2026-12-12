@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { Command, Option } from 'commander';
+import { lineDiff } from './line-diff.js';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
 import { ApiError, EXIT, FactoryClient } from './client.js';
 
@@ -769,6 +770,51 @@ settings
       table(rows);
       if (v.updatedBy) console.log(`saved by ${v.updatedBy} at ${v.updatedAt} (version ${v.version})`);
     });
+  });
+
+const prompts = program.command('prompts').description('The versioned texts agents are given (read-only)');
+const version = (v: string) => {
+  const n = Number(v.replace(/^v/, ''));
+  if (!Number.isInteger(n) || n < 1) throw new Error(`expected a version number, got ${v}`);
+  return n;
+};
+const promptVersion = (template: string, v?: number) =>
+  client().get<Json>(`/prompts/${encodeURIComponent(template)}${v ? `?version=${v}` : ''}`);
+prompts.command('list').action(async () => {
+  const ps = await client().get<Json[]>('/prompts');
+  out(ps, () =>
+    table(
+      ps.map((p) => ({
+        template: p.template,
+        version: p.version,
+        status: p.status,
+        author: p.author,
+        checksum: p.checksum.slice(0, 12),
+        description: p.description,
+      })),
+    ),
+  );
+});
+prompts
+  .command('show <template>')
+  .description('Print one version (default: the active one)')
+  .option('--version <n>', 'version number', version)
+  .action(async (template: string, o: { version?: number }) => {
+    const p = await promptVersion(template, o.version);
+    out(p, () => console.log(`# ${p.template} v${p.version} (${p.status}) ${p.checksum}\n\n${p.content}`));
+  });
+prompts
+  .command('diff <template> <from> <to>')
+  .description('Compare two versions')
+  .action(async (template: string, from: string, to: string) => {
+    const [a, b] = await Promise.all([
+      promptVersion(template, version(from)),
+      promptVersion(template, version(to)),
+    ]);
+    const changes = lineDiff(a.content, b.content);
+    out({ template, from: a.version, to: b.version, changes }, () =>
+      console.log(changes.length ? changes.map((c) => `${c.op} ${c.line}`).join('\n') : 'no difference'),
+    );
   });
 
 program

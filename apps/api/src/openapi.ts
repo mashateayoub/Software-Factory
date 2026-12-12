@@ -242,6 +242,22 @@ export function openApiDocument() {
       request: { params: id, body: json(Note) },
       responses: ok,
     });
+  r.registerPath({
+    method: 'get',
+    path: '/prompts',
+    description: 'Every prompt version, without its text. Versions are immutable.',
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/prompts/{template}',
+    description: 'One prompt version with its text (the active one when no version is given)',
+    request: {
+      params: z.object({ template: z.string() }),
+      query: z.object({ version: z.coerce.number().int().positive().optional() }),
+    },
+    responses: ok,
+  });
   r.registerPath({ method: 'get', path: '/roles', description: 'The agent organization', responses: ok });
   r.registerPath({
     method: 'get',

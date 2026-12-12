@@ -83,6 +83,17 @@ export interface Usage {
   model?: string;
 }
 
+export interface PromptSummary {
+  template: string;
+  version: number;
+  description: string;
+  variables: string[];
+  checksum: string;
+  author: string;
+  status: 'candidate' | 'active' | 'retired';
+  createdAt: string;
+}
+
 export interface Execution {
   id: string;
   provider: string;
@@ -93,6 +104,8 @@ export interface Execution {
   status: string;
   startedAt: string;
   finishedAt: string | null;
+  /** Absent on executions from before prompt versions were recorded. */
+  prompts?: Array<{ template: string; version: number | null; checksum: string }> | null;
   result: { summary: string; usage: Usage; error?: { code: string; message: string } } | null;
 }
 

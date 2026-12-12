@@ -45,7 +45,10 @@ export const AgentExecutionRequestSchema = z.object({
   model: z.string().optional(),
   /** Reasoning effort, in the provider's own vocabulary (validated when the factory starts). */
   effort: z.string().optional(),
+  /** Factory policy, fixed in code. */
   systemInstructions: z.string(),
+  /** What this kind of execution is asked to do, rendered from versioned templates. */
+  modeInstructions: z.string().min(1),
   taskSpecification: z.string(),
   acceptanceCriteria: z.array(z.string()),
   context: z.array(ContextItemSchema).default([]),

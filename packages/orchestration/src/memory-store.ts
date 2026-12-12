@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   FactoryError,
   type FactoryEvent,
+  type PromptVersion,
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
@@ -18,6 +19,8 @@ import type {
   NewSpecification,
   NewTask,
   ProjectRecord,
+  PromptPins,
+  PromptSeed,
   SpecificationRecord,
   SpecificationStageRecord,
   ReviewRecord,
@@ -25,6 +28,7 @@ import type {
   StepRecord,
   TaskRecord,
 } from './store.js';
+import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
 import { nextKeyAfter, nextSpecKeyAfter } from './store.js';
 
 const iso = () => new Date().toISOString();
@@ -41,6 +45,8 @@ export class InMemoryFactoryStore implements FactoryStore {
   reviews: ReviewRecord[] = [];
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
+  prompts: PromptVersion[] = [];
+  private readonly promptPins = new Map<string, PromptPins>();
   private readonly settings = new Map<string, SettingRecord>();
   jobs = new Map<string, JobRecord>();
   specifications = new Map<string, SpecificationRecord>();
@@ -390,6 +396,47 @@ export class InMemoryFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     this.audit.push(clone(e));
   }
+  async listPromptVersions() {
+    return clone(
+      [...this.prompts].sort((a, b) => a.template.localeCompare(b.template) || a.version - b.version),
+    );
+  }
+  async seedPrompts(templates: PromptSeed[]) {
+    for (const t of templates) {
+      const action = seedAction(
+        t.checksum,
+        this.prompts.filter((p) => p.template === t.id),
+      );
+      if (action.kind === 'none') continue;
+      if (action.kind === 'insert') {
+        this.prompts.push({
+          template: t.id,
+          version: action.version,
+          description: t.description,
+          variables: [...t.variables],
+          content: t.content,
+          checksum: t.checksum,
+          author: REPOSITORY_AUTHOR,
+          status: 'candidate',
+          createdAt: iso(),
+        });
+        if (action.status === 'candidate') continue;
+      }
+      await this.activatePromptVersion(t.id, action.version);
+    }
+  }
+  async activatePromptVersion(template: string, version: number) {
+    const next = this.prompts.find((p) => p.template === template && p.version === version);
+    if (!next) throw new FactoryError('NOT_FOUND', `prompt ${template} v${version}`);
+    for (const p of this.prompts) if (p.template === template && p.status === 'active') p.status = 'retired';
+    next.status = 'active';
+  }
+  async pinPrompts(ownerId: string, runNumber: number, pins: PromptPins) {
+    const key = `${ownerId}:${runNumber}`;
+    if (!this.promptPins.has(key)) this.promptPins.set(key, clone(pins));
+    return clone(this.promptPins.get(key)!);
+  }
+
   async listAudit(filter: { taskId?: string; projectId?: string; limit?: number }) {
     const all = this.audit.filter(
       (e) =>

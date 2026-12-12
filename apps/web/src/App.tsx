@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Cpu, Factory, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
+import { Cpu, Factory, FileText, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,7 @@ import { Approvals } from './features/Approvals';
 import { Board } from './features/Board';
 import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
 import { ModelSettingsDialog } from './features/ModelSettings';
+import { PromptsDialog } from './features/Prompts';
 
 // Views that are not on screen at first load are fetched when first shown.
 const DependencyGraph = lazy(() =>
@@ -67,7 +68,7 @@ export function App() {
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
-  const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | 'models' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | 'models' | 'prompts' | null>(null);
 
   const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
   const project = list.find((p) => p.id === projectId) ?? list[0] ?? null;
@@ -188,6 +189,9 @@ export function App() {
               <DropdownMenuItem onSelect={() => setDialog('models')}>
                 <Cpu /> Models and effort
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialog('prompts')}>
+                <FileText /> Prompts
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setDark(!dark)}>
                 {dark ? <Sun /> : <Moon />} {dark ? 'Light' : 'Dark'} theme
@@ -253,6 +257,7 @@ export function App() {
           project={project}
         />
       )}
+      <PromptsDialog open={dialog === 'prompts'} onOpenChange={(o) => setDialog(o ? 'prompts' : null)} />
       <ModelSettingsDialog open={dialog === 'models'} onOpenChange={(o) => setDialog(o ? 'models' : null)} />
       <Toaster theme={dark ? 'dark' : 'light'} position="bottom-left" richColors />
     </div>

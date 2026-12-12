@@ -34,6 +34,7 @@ import {
   transition,
 } from '@factory/domain';
 import { git } from '@factory/workspace-manager';
+import { ensurePrompts } from './prompts.js';
 import { makeEvent, type EventBus } from './events.js';
 import type { ProviderRegistry } from './providers.js';
 import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
@@ -705,6 +706,30 @@ export class FactoryService {
   }
 
   /** Start a new run of a failed/blocked task: new checkpoints, repair counter reset, same branch. */
+  /** Every prompt version, without its text. */
+  async listPrompts() {
+    await ensurePrompts(this.store);
+    return (await this.store.listPromptVersions()).map(({ content, ...v }) => ({
+      ...v,
+      chars: content.length,
+    }));
+  }
+
+  /** One version with its text; the active one when no version is given. */
+  async getPrompt(template: string, version?: number) {
+    await ensurePrompts(this.store);
+    const found = (await this.store.listPromptVersions()).find(
+      (v) =>
+        v.template === template && (version === undefined ? v.status === 'active' : v.version === version),
+    );
+    if (!found)
+      throw new FactoryError(
+        'NOT_FOUND',
+        `prompt ${template}${version === undefined ? '' : ` v${version}`} not found`,
+      );
+    return found;
+  }
+
   /** Start a new run. A note is direction for the agents: they get it with the findings still open. */
   async retryTask(taskId: string, actor: string, note?: string | null) {
     const direction = note?.trim() || null;
