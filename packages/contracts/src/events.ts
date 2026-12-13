@@ -20,6 +20,7 @@ export const FACTORY_EVENT_TYPES = [
   'agent.event',
   'agent.execution.completed',
   'agent.execution.failed',
+  'agent.network.blocked',
   'quality_gate.passed',
   'quality_gate.failed',
   'review.completed',

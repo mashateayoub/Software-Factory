@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProviderId } from '@factory/contracts';
 import { ClaudeCodeProvider } from '@factory/claude-provider';
@@ -19,10 +20,11 @@ import {
   Housekeeping,
   DEFAULT_CLEANUP,
   SpecificationWorkflow,
+  makeEvent,
   type FactoryStore,
   type OrchestratorConfig,
 } from '@factory/orchestration';
-import type { AgentProvider } from '@factory/provider-sdk';
+import { ContainerLauncher, type AgentProvider } from '@factory/provider-sdk';
 import { modelSettingsFromEnv } from './model-settings.js';
 import { GhCliPullRequestHost, WorkspaceManager, type PullRequestHost } from '@factory/workspace-manager';
 
@@ -67,6 +69,51 @@ export function preferenceFromEnv(
   return order as ProviderId[];
 }
 
+/**
+ * Where agent CLIs run: on this machine in their own sandboxes (default), or each execution in a
+ * container of its own (ADR 0026). An unknown value stops startup instead of meaning "host".
+ */
+export function agentLauncher(
+  env: NodeJS.ProcessEnv,
+  store: FactoryStore,
+  bus: EventBus,
+): ContainerLauncher | null {
+  const mode = env.FACTORY_AGENT_SANDBOX?.trim() || 'host';
+  if (mode === 'host') return null;
+  if (mode !== 'container')
+    throw new Error(`FACTORY_AGENT_SANDBOX must be host or container (got "${mode}")`);
+  const allowedHosts = (env.FACTORY_AGENT_ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const bad = allowedHosts.filter((h) => !/^(?=.*[a-z])[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(h));
+  if (bad.length)
+    throw new Error(
+      `FACTORY_AGENT_ALLOWED_HOSTS must list host names, without * or ports: ${bad.join(', ')}`,
+    );
+  return new ContainerLauncher({
+    image: env.FACTORY_AGENT_IMAGE ?? 'software-factory-agent:local',
+    seccompProfile: fileURLToPath(new URL('../../../docker/agent/seccomp.json', import.meta.url)),
+    home: resolve(env.FACTORY_AGENT_HOME ?? join(homedir(), '.config/software-factory/agents')),
+    allowedHosts,
+    onBlocked: async ({ request, provider, hosts }) => {
+      const e = makeEvent(
+        'agent.network.blocked',
+        {
+          projectId: request.projectId,
+          ...(request.taskId ? { taskId: request.taskId } : {}),
+          executionId: request.executionId,
+          correlationId: request.correlationId,
+        },
+        'factory',
+        { provider, hosts },
+      );
+      await store.appendAudit(e);
+      bus.publish(e);
+    },
+  });
+}
+
 /** Composition root: the only place that knows concrete adapters and the database. */
 export function createContainer(
   env: NodeJS.ProcessEnv = process.env,
@@ -74,6 +121,9 @@ export function createContainer(
 ): Container {
   const prisma = overrides.store ? null : new PrismaClient();
   const store = overrides.store ?? new PrismaFactoryStore(prisma!);
+  const bus = new EventBus();
+  const launcher = agentLauncher(env, store, bus);
+  const where = launcher ? { launcher } : {};
   const enabled = (env.FACTORY_PROVIDERS ?? 'codex,claude-code,mock')
     .split(',')
     .map((s) => s.trim()) as ProviderId[];
@@ -81,12 +131,11 @@ export function createContainer(
     overrides.providers ??
     (
       [
-        enabled.includes('codex') ? new CodexProvider() : null,
-        enabled.includes('claude-code') ? new ClaudeCodeProvider() : null,
+        enabled.includes('codex') ? new CodexProvider(where) : null,
+        enabled.includes('claude-code') ? new ClaudeCodeProvider(where) : null,
         enabled.includes('mock') ? new MockAgentProvider(DEMO_MOCK_SCRIPT) : null,
       ] as Array<AgentProvider | null>
     ).filter((p): p is AgentProvider => p !== null);
-  const bus = new EventBus();
   const providers = new ProviderRegistry(adapters);
   const autonomy = num(env.FACTORY_AUTONOMY_LEVEL, 2);
   const workspaces = new WorkspaceManager(resolve(env.FACTORY_WORKSPACE_ROOT ?? './var/workspaces'));

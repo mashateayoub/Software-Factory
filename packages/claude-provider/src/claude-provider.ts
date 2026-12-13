@@ -18,8 +18,11 @@ import {
   now,
   parseJsonLine,
   runProcess,
+  stoppedResult,
   streamProcess,
   tail,
+  type AgentBox,
+  type AgentLauncher,
   type AgentProvider,
   type ProcessOutcome,
 } from '@factory/provider-sdk';
@@ -29,6 +32,8 @@ import { newClaudeState, parseClaudeLine, type ClaudeParseState } from './claude
 export interface ClaudeCodeProviderOptions {
   binary?: string;
   extraEnv?: Record<string, string>;
+  /** Where the CLI runs (default: directly on this machine). */
+  launcher?: AgentLauncher;
   /** Override sandbox detection (tests). Default: detected (bubblewrap on Linux, Seatbelt on macOS). */
   shellSandbox?: boolean;
 }
@@ -102,18 +107,31 @@ export class ClaudeCodeProvider implements AgentProvider {
   private env() {
     return minimalEnv(CLAUDE_ENV_KEYS, this.opts.extraEnv);
   }
+  /** Only what the CLI itself needs, for a container that has its own PATH and HOME. */
+  private ownEnv() {
+    const all = this.env();
+    return Object.fromEntries(Object.entries(all).filter(([k]) => CLAUDE_ENV_KEYS.includes(k)));
+  }
+  /** A short command of the CLI, wherever its executions run. */
+  private probe(args: string[]): Promise<ProcessOutcome> {
+    return this.opts.launcher
+      ? this.opts.launcher.probe(this.id, [this.binary, ...args], this.ownEnv())
+      : runProcess([this.binary, ...args], { env: this.env(), timeoutMs: 15_000 });
+  }
 
   async getCapabilities(): Promise<ProviderCapabilities> {
     if (this.capabilities) return this.capabilities;
-    const v = await runProcess([this.binary, '--version'], { env: this.env(), timeoutMs: 15_000 });
+    const v = await this.probe(['--version']);
     const installed = v.exitCode === 0;
-    const help = installed
-      ? (await runProcess([this.binary, '--help'], { env: this.env(), timeoutMs: 15_000 })).stdout
-      : '';
+    const help = installed ? (await this.probe(['--help'])).stdout : '';
     const has = (flag: string) => help.includes(flag);
     this.supportsToolsFlag = /^\s*--tools\b/m.test(help);
     this.supportsEffortFlag = /^\s*--effort\b/m.test(help);
-    this.shellSandbox = this.opts.shellSandbox ?? (await detectShellSandbox());
+    this.shellSandbox =
+      this.opts.shellSandbox ??
+      (this.opts.launcher
+        ? (await this.opts.launcher.probe(this.id, ['bwrap', ...BWRAP_PROBE], {})).exitCode === 0
+        : await detectShellSandbox());
     this.capabilities = {
       provider: 'claude-code',
       installed,
@@ -144,7 +162,7 @@ export class ClaudeCodeProvider implements AgentProvider {
         detail: 'claude binary not found',
         checkedAt,
       };
-    const r = await runProcess([this.binary, 'auth', 'status'], { env: this.env(), timeoutMs: 15_000 });
+    const r = await this.probe(['auth', 'status']);
     const status = parseJsonLine(r.stdout.replace(/\n/g, ' '));
     const authenticated = status ? status.loggedIn === true : r.exitCode === 0 && /logged in/i.test(r.stdout);
     const authMethod = status && typeof status.authMethod === 'string' ? status.authMethod : null;
@@ -157,7 +175,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       version: caps.version,
       detail: authenticated
         ? `authenticated (${authMethod ?? 'unknown method'})`
-        : 'not authenticated: run `claude auth login`',
+        : `not authenticated: run \`${this.opts.launcher?.signIn(this.id, 'claude auth login') ?? 'claude auth login'}\``,
       checkedAt,
     };
   }
@@ -239,6 +257,8 @@ export class ClaudeCodeProvider implements AgentProvider {
     const controller = this.cancellations.register(req.executionId);
     const state = newClaudeState();
     let stream: AsyncGenerator<string, ProcessOutcome, void> | undefined;
+    let box: AgentBox | undefined;
+    let closed: { stopped: string | null } | undefined;
     try {
       yield {
         type: 'started',
@@ -247,9 +267,11 @@ export class ClaudeCodeProvider implements AgentProvider {
         provider: 'claude-code',
         ...(caps.version ? { providerVersion: caps.version } : {}),
       };
-      stream = streamProcess(this.buildArgv(req), {
+      // No container, no execution: an error here ends it before the CLI exists.
+      box = await this.opts.launcher?.open({ provider: this.id, request: req, env: this.ownEnv() });
+      stream = streamProcess(box ? box.argv(this.buildArgv(req)) : this.buildArgv(req), {
         cwd: req.workspacePath,
-        env: this.env(),
+        env: box ? box.env : this.env(),
         input: buildPrompt(req),
         timeoutMs: req.timeoutMs,
         signal: controller.signal,
@@ -263,16 +285,18 @@ export class ClaudeCodeProvider implements AgentProvider {
         }
         for (const e of parseClaudeLine(next.value, req.executionId, state)) yield e;
       }
+      closed = await box?.close();
       yield {
         type: 'completed',
         executionId: req.executionId,
         at: now(),
-        result: this.toResult(outcome, state, req),
+        result: stoppedResult(this.toResult(outcome, state, req), closed?.stopped ?? null),
       };
     } finally {
       // If our consumer stopped early (e.g. it failed to record an event), stop the CLI and wait for it
       // to exit before the execution's resources (worktree lock, registry entry) are released.
       await stream?.return(undefined as never);
+      if (box && !closed) await box.close();
       this.cancellations.release(req.executionId);
     }
   }
@@ -375,6 +399,8 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 }
 
+const BWRAP_PROBE = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-all', 'true'];
+
 /**
  * Claude Code's sandbox uses bubblewrap on Linux and the built-in Seatbelt on macOS. On Linux, an
  * installed bwrap is not enough: inside most containers it cannot create namespaces. So actually
@@ -383,8 +409,6 @@ export class ClaudeCodeProvider implements AgentProvider {
 export async function detectShellSandbox(bwrap = 'bwrap'): Promise<boolean> {
   if (process.platform === 'darwin') return true;
   if (process.platform !== 'linux') return false;
-  const probe = await runProcess([bwrap, '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-all', 'true'], {
-    timeoutMs: 10_000,
-  });
+  const probe = await runProcess([bwrap, ...BWRAP_PROBE], { timeoutMs: 10_000 });
   return probe.exitCode === 0;
 }

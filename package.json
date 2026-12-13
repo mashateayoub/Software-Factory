@@ -24,6 +24,7 @@
     "api": "tsx apps/api/src/main.ts",
     "factory": "tsx apps/cli/src/main.ts",
     "cli:pack": "node apps/cli/build.mjs",
+    "agent:image": "docker build -t software-factory-agent:local docker/agent",
     "web:dev": "npm run dev -w @factory/web",
     "web:build": "npm run build -w @factory/web",
     "test:e2e": "npm run -s web:build && playwright test"

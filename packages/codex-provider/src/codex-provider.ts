@@ -18,8 +18,11 @@ import {
   minimalEnv,
   now,
   runProcess,
+  stoppedResult,
   streamProcess,
   tail,
+  type AgentBox,
+  type AgentLauncher,
   type AgentProvider,
   type ProcessOutcome,
 } from '@factory/provider-sdk';
@@ -31,6 +34,8 @@ export interface CodexProviderOptions {
   binary?: string;
   /** Extra env vars to pass through (tests). Credentials are never injected by the factory. */
   extraEnv?: Record<string, string>;
+  /** Where the CLI runs (default: directly on this machine). */
+  launcher?: AgentLauncher;
   /**
    * Run with a minimal, explicit context (default true when the CLI supports it): ignore
    * `$CODEX_HOME/config.toml` (MCP servers, plugins, hooks), drop skill instructions and disable
@@ -96,19 +101,26 @@ export class CodexProvider implements AgentProvider {
   private env() {
     return minimalEnv(CODEX_ENV_KEYS, this.opts.extraEnv);
   }
+  /** Only what the CLI itself needs, for a container that has its own PATH and HOME. */
+  private ownEnv() {
+    const all = this.env();
+    return Object.fromEntries(Object.entries(all).filter(([k]) => CODEX_ENV_KEYS.includes(k)));
+  }
+  /** A short command of the CLI, wherever its executions run. */
+  private probe(args: string[]): Promise<ProcessOutcome> {
+    return this.opts.launcher
+      ? this.opts.launcher.probe(this.id, [this.binary, ...args], this.ownEnv())
+      : runProcess([this.binary, ...args], { env: this.env(), timeoutMs: 15_000 });
+  }
 
   async getCapabilities(): Promise<ProviderCapabilities> {
     if (this.capabilities) return this.capabilities;
-    const v = await runProcess([this.binary, '--version'], { env: this.env(), timeoutMs: 15_000 });
+    const v = await this.probe(['--version']);
     const installed = v.exitCode === 0;
-    const help = installed
-      ? (await runProcess([this.binary, 'exec', '--help'], { env: this.env(), timeoutMs: 15_000 })).stdout
-      : '';
+    const help = installed ? (await this.probe(['exec', '--help'])).stdout : '';
     const has = (flag: string) => help.includes(flag);
     if (installed && (this.opts.isolateUserConfig ?? true) && has('--ignore-user-config')) {
-      const listed = (
-        await runProcess([this.binary, 'features', 'list'], { env: this.env(), timeoutMs: 15_000 })
-      ).stdout;
+      const listed = (await this.probe(['features', 'list'])).stdout;
       const known = new Set(listed.split('\n').map((l) => l.trim().split(/\s+/)[0]));
       const defaults = await readCodexModelDefaults(
         this.opts.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
@@ -142,10 +154,7 @@ export class CodexProvider implements AgentProvider {
   /** Start a no-op inside Codex's own sandbox (Linux only; no model call). */
   private async sandboxWorks(): Promise<boolean> {
     if (process.platform !== 'linux') return true;
-    const probe = await runProcess([this.binary, 'sandbox', '--', 'true'], {
-      env: this.env(),
-      timeoutMs: 15_000,
-    });
+    const probe = await this.probe(['sandbox', '--', 'true']);
     return probe.exitCode === 0;
   }
 
@@ -163,7 +172,7 @@ export class CodexProvider implements AgentProvider {
         detail: 'codex binary not found',
         checkedAt,
       };
-    const r = await runProcess([this.binary, 'login', 'status'], { env: this.env(), timeoutMs: 15_000 });
+    const r = await this.probe(['login', 'status']);
     const text = `${r.stdout}\n${r.stderr}`;
     const authenticated = r.exitCode === 0 && /logged in/i.test(text) && !/not logged in/i.test(text);
     const authMethod = /chatgpt/i.test(text) ? 'chatgpt' : /api key/i.test(text) ? 'api-key' : null;
@@ -191,7 +200,7 @@ export class CodexProvider implements AgentProvider {
       version: caps.version,
       detail: authenticated
         ? `authenticated (${authMethod ?? 'unknown method'})`
-        : 'not authenticated: run `codex login`',
+        : `not authenticated: run \`${this.opts.launcher?.signIn(this.id, 'codex login') ?? 'codex login'}\``,
       checkedAt,
     };
   }
@@ -205,6 +214,8 @@ export class CodexProvider implements AgentProvider {
     const controller = this.cancellations.register(req.executionId);
     const scratch = await mkdtemp(join(tmpdir(), `factory-codex-${req.executionId}-`));
     let stream: AsyncGenerator<string, ProcessOutcome, void> | undefined;
+    let box: AgentBox | undefined;
+    let closed: { stopped: string | null } | undefined;
     const state = newCodexState();
     try {
       const sandbox = req.mode === 'implement' ? req.policy.sandbox : 'read-only';
@@ -243,9 +254,16 @@ export class CodexProvider implements AgentProvider {
         ...(caps.version ? { providerVersion: caps.version } : {}),
       };
 
-      stream = streamProcess(argv, {
+      // No container, no execution: an error here ends it before the CLI exists.
+      box = await this.opts.launcher?.open({
+        provider: this.id,
+        request: req,
+        env: this.ownEnv(),
+        writable: [scratch],
+      });
+      stream = streamProcess(box ? box.argv(argv) : argv, {
         cwd: req.workspacePath,
-        env: this.env(),
+        env: box ? box.env : this.env(),
         input: buildPrompt(req),
         timeoutMs: req.timeoutMs,
         signal: controller.signal,
@@ -259,6 +277,7 @@ export class CodexProvider implements AgentProvider {
         }
         for (const e of parseCodexLine(next.value, req.executionId, state)) yield e;
       }
+      closed = await box?.close();
 
       const lastMessage =
         (await readFile(lastMessageFile, 'utf8').catch(() => undefined)) ?? state.lastMessage;
@@ -266,11 +285,12 @@ export class CodexProvider implements AgentProvider {
         type: 'completed',
         executionId: req.executionId,
         at: now(),
-        result: this.toResult(outcome, state, lastMessage, req),
+        result: stoppedResult(this.toResult(outcome, state, lastMessage, req), closed?.stopped ?? null),
       };
     } finally {
       // Stop the CLI and wait for it to exit if our consumer stopped early, before releasing resources.
       await stream?.return(undefined as never);
+      if (box && !closed) await box.close();
       this.cancellations.release(req.executionId);
       await rm(scratch, { recursive: true, force: true });
     }
