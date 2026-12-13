@@ -346,6 +346,7 @@ describe('M7 quality and security', () => {
       seccompProfile: 'x',
       home: mkdtempSync(join(tmpdir(), 'acceptance-agent-')),
       docker: '/nonexistent/docker',
+      ids: { uid: 1000, gid: 1000 }, // CI runs this as root
     });
     const codex = new CodexProvider({ launcher: broken });
     expect(await codex.healthCheck()).toMatchObject({ status: 'unavailable' });

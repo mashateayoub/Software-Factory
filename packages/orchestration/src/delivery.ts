@@ -36,7 +36,7 @@ import {
   scanBillOfMaterials,
   unavailableGates,
 } from '@factory/quality-gates';
-import { FACTORY_AUTHOR, git, pushTag, type WorkspaceManager } from '@factory/workspace-manager';
+import { FACTORY_AUTHOR, git, pushTag, remoteTag, type WorkspaceManager } from '@factory/workspace-manager';
 import { makeEvent, type EventBus } from './events.js';
 import { editedRelease, type FactoryStore, type ProjectRecord } from './store.js';
 
@@ -73,6 +73,8 @@ const answers = (url: string) =>
 
 /** Prepares releases and puts approved ones on a staging environment. Both run as durable jobs. */
 export class DeliveryWorkflow {
+  /** Releases whose tag is being made now, so that nobody takes one over while that runs. */
+  private readonly publishing = new Set<string>();
   constructor(private readonly deps: DeliveryDeps) {}
 
   private namespace(p: ProjectRecord) {
@@ -166,7 +168,7 @@ export class DeliveryWorkflow {
       throw new FactoryError('INVALID_TRANSITION', `${project.name} is archived: restore it first`);
     const { store } = this.deps;
     const open = (await store.listReleases(projectId)).find((r) =>
-      ['PREPARING', 'REVIEW_PENDING'].includes(r.state),
+      ['PREPARING', 'REVIEW_PENDING', 'PUBLISHING'].includes(r.state),
     );
     if (open)
       throw new FactoryError(
@@ -487,10 +489,14 @@ export class DeliveryWorkflow {
         );
   }
 
-  /** A person releases exactly the prepared commit and artifacts: an annotated tag names them. */
+  /**
+   * A person releases exactly the prepared commit and artifacts: an annotated tag names them. The release
+   * is reserved before the tag exists, so it cannot be edited or rejected while it becomes public. When
+   * publishing was interrupted, approving again finishes it.
+   */
   async approve(id: string, actor: string, seen?: string): Promise<Release> {
     const r = await this.get(id);
-    if (r.state !== 'REVIEW_PENDING')
+    if (r.state !== 'REVIEW_PENDING' && r.state !== 'PUBLISHING')
       throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}`);
     // `seen` is `updatedAt` of what the person read: a rollback plan written since is not approved with it.
     if (seen !== undefined && r.updatedAt !== seen)
@@ -501,39 +507,107 @@ export class DeliveryWorkflow {
         'VALIDATION_FAILED',
         `${r.version} is not ready: ${blockers.map((b) => `${b.check} (${b.detail})`).join('; ')}`,
       );
-    await this.assertIntact(r);
-    const project = await this.project(r.projectId);
+    if (this.publishing.has(id))
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is being published`);
+    this.publishing.add(id);
+    try {
+      // One that is already reserved may be public: its tag names the checksums, and a deployment compares.
+      if (r.state === 'REVIEW_PENDING') await this.assertIntact(r);
+      const project = await this.project(r.projectId);
+      await this.ownTag(project, r); // a tag of somebody else: nothing changes
+      if (r.state === 'PUBLISHING') return await this.publish(project, r);
+      const e = this.event('release.approved', r.projectId, actor, { version: r.version, sha: r.sha });
+      const reserved = await this.deps.store.transitionRelease(
+        id,
+        'REVIEW_PENDING',
+        { state: 'PUBLISHING', decidedBy: actor, decidedAt: new Date().toISOString() },
+        e,
+        r.updatedAt, // an edit since it was read above
+      );
+      this.deps.bus.publish(e);
+      return await this.publish(project, reserved);
+    } finally {
+      this.publishing.delete(id);
+    }
+  }
+
+  /** The tag of a release when it exists. Anybody else's tag of that name is never touched. */
+  private async ownTag(project: ProjectRecord, r: Release): Promise<string | null> {
+    const tag = `v${r.version}`;
+    const out = await git(project.repositoryPath, [
+      'for-each-ref',
+      '--format=%(objectname) %(contents)',
+      `refs/tags/${tag}`,
+    ]);
+    if (!out.stdout.trim()) return null;
+    if (!out.stdout.includes(`Factory-Release: ${r.id}`))
+      throw new FactoryError('VALIDATION_FAILED', `the tag ${tag} already exists: choose another version`);
+    return out.stdout.slice(0, out.stdout.indexOf(' '));
+  }
+
+  private async publish(project: ProjectRecord, r: Release): Promise<Release> {
     const repo = project.repositoryPath;
     const tag = `v${r.version}`;
-    const trailer = `Factory-Release: ${r.id}`;
-    const existing = await git(repo, ['for-each-ref', '--format=%(contents)', `refs/tags/${tag}`]);
-    if (existing.stdout.trim()) {
-      // Ours from an approval that was interrupted after tagging; anybody else's is never touched.
-      if (!existing.stdout.includes(trailer))
-        throw new FactoryError('VALIDATION_FAILED', `the tag ${tag} already exists: choose another version`);
-    } else
-      await git(repo, [
-        ...FACTORY_AUTHOR,
-        'tag',
-        '--annotate',
-        '--cleanup=verbatim',
-        '-m',
-        `${tag}\n\n${r.changelog}\n\n${r.artifacts.map((a) => `${a.sha256}  ${a.name}`).join('\n')}\n\nApproved-by: ${actor}\n${trailer}`,
-        tag,
-        r.sha,
-      ]);
-    if (project.integration.mode === 'pull-request')
-      await pushTag({ repoPath: repo, remote: project.integration.remote, tag });
-    const e = this.event('release.published', r.projectId, actor, { version: r.version, sha: r.sha, tag });
-    const done = await this.deps.store.transitionRelease(
-      id,
-      'REVIEW_PENDING',
-      { state: 'RELEASED', decidedBy: actor, decidedAt: new Date().toISOString() },
-      e,
-      r.updatedAt, // an edit while the tag was made
-    );
+    const remote = project.integration.mode === 'pull-request' ? project.integration.remote : null;
+    try {
+      if (!(await this.ownTag(project, r)))
+        await git(repo, [
+          ...FACTORY_AUTHOR,
+          'tag',
+          '--annotate',
+          '--cleanup=verbatim',
+          '-m',
+          `${tag}\n\n${r.changelog}\n\n${r.artifacts.map((a) => `${a.sha256}  ${a.name}`).join('\n')}\n\nApproved-by: ${r.decidedBy}\nFactory-Release: ${r.id}`,
+          tag,
+          r.sha,
+        ]);
+      if (remote) await pushTag({ repoPath: repo, remote, tag });
+    } catch (e) {
+      if (!(await this.isPublic(project, r, remote, e as Error))) {
+        await this.takeBack(project, r, e as Error);
+        throw e;
+      }
+    }
+    const e = this.event('release.published', r.projectId, r.decidedBy ?? 'factory', {
+      version: r.version,
+      sha: r.sha,
+      tag,
+    });
+    const done = await this.deps.store.transitionRelease(r.id, 'PUBLISHING', { state: 'RELEASED' }, e);
     this.deps.bus.publish(e);
     return done;
+  }
+
+  /** After an error: did the tag reach the remote all the same? Not knowing leaves the release reserved. */
+  private async isPublic(project: ProjectRecord, r: Release, remote: string | null, cause: Error) {
+    if (!remote) return false;
+    const there = await remoteTag({ repoPath: project.repositoryPath, remote, tag: `v${r.version}` }).catch(
+      () => undefined,
+    );
+    if (there === undefined)
+      throw new FactoryError(
+        'WORKSPACE_ERROR',
+        `${cause.message}. It is not known whether v${r.version} reached ${remote}, so the release stays reserved: approve it again to finish`,
+      );
+    return there !== null && there === (await this.ownTag(project, r).catch(() => null));
+  }
+
+  /** Nothing became public: the tag goes, and the release can be edited, rejected or approved again. */
+  private async takeBack(project: ProjectRecord, r: Release, cause: Error) {
+    const own = await this.ownTag(project, r).catch(() => null);
+    // Only the very tag that was looked at.
+    if (own) await git(project.repositoryPath, ['update-ref', '-d', `refs/tags/v${r.version}`, own]);
+    const e = this.event('release.unpublished', r.projectId, 'factory', {
+      version: r.version,
+      reason: redactSecrets(cause.message).slice(0, 1000),
+    });
+    await this.deps.store.transitionRelease(
+      r.id,
+      'PUBLISHING',
+      { state: 'REVIEW_PENDING', decidedBy: null, decidedAt: null },
+      e,
+    );
+    this.deps.bus.publish(e);
   }
 
   async reject(id: string, actor: string, reason: string | null): Promise<Release> {

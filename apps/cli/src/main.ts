@@ -1306,8 +1306,10 @@ release.command('show <id>').action(async (id: string) => {
   out(r, () => {
     console.log(`${r.version} ${r.state}\n\n${r.changelog}\n\nRollback:\n${r.rollback}\n\nReadiness:`);
     printReadiness(r.readiness);
-    if (r.state === 'REVIEW_PENDING')
-      console.log(`\nApprove it with: factory release approve ${r.id} --seen ${r.updatedAt}`);
+    if (r.state === 'REVIEW_PENDING' || r.state === 'PUBLISHING')
+      console.log(
+        `\n${r.state === 'PUBLISHING' ? 'Finish publishing' : 'Approve'} it with: factory release approve ${r.id} --seen ${r.updatedAt}`,
+      );
   });
 });
 release

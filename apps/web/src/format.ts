@@ -73,6 +73,10 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `release ${String(p.version)} ${p.ready ? 'is ready for approval' : 'is not ready: see what is missing'}`;
     case 'release.published':
       return `release ${String(p.version)} published as ${String(p.tag)}`;
+    case 'release.approved':
+      return `release ${String(p.version)} approved`;
+    case 'release.unpublished':
+      return `release ${String(p.version)} could not be published and awaits approval again · ${String(p.reason)}`;
     case 'release.edited':
     case 'release.rejected':
     case 'release.failed':

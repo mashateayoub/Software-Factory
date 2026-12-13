@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Delivery } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { InMemoryFactoryStore, JobWorker, makeEvent, type FactoryStore } from '@factory/orchestration';
@@ -288,6 +288,59 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     );
     expect((await git(h.repo, ['tag', '--list'])).stdout).toBe('');
     expect((await h.delivery.approve(r.id, 'lead', edited.updatedAt)).state).toBe('RELEASED');
+  });
+
+  it('a release is reserved before its tag is public: no edit or rejection in between', async () => {
+    const h = await setup();
+    const remote = mkdtempSync(join(tmp, 'remote-'));
+    await git(remote, ['init', '-q', '--bare', '-b', 'main']);
+    await git(h.repo, ['remote', 'add', 'origin', remote]);
+    await h.service.updateProject(
+      h.projectId,
+      { integration: { mode: 'pull-request', remote: 'origin', draft: false } },
+      'me',
+    );
+    const tags = async (repo: string) => (await git(repo, ['tag', '--list'])).stdout.trim();
+    const r = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+
+    // An edit that is saved while the approval looks at the artifacts: nothing is tagged.
+    const real = h.store.transitionRelease.bind(h.store);
+    const spy = vi.spyOn(h.store, 'transitionRelease');
+    spy.mockImplementationOnce(async (...a) => {
+      await new Promise((ok) => setTimeout(ok, 5));
+      await h.delivery.edit(r.id, 'other', { version: '0.5.0' });
+      return real(...a);
+    });
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/edited after you read it/);
+    expect([await tags(h.repo), await tags(remote)]).toEqual(['', '']);
+
+    // The remote refuses the tag: it goes here as well, and the release can be decided again.
+    const hook = join(remote, 'hooks/pre-receive');
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, '#!/bin/sh\necho "no tags today" >&2\nexit 1\n', { mode: 0o755 });
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/no tags today/);
+    expect(await h.delivery.get(r.id)).toMatchObject({ state: 'REVIEW_PENDING', decidedBy: null });
+    expect([await tags(h.repo), await tags(remote)]).toEqual(['', '']);
+
+    // The remote cannot be asked: whether the tag is public is unknown, so the release stays reserved.
+    await git(h.repo, ['remote', 'set-url', 'origin', join(tmp, 'gone')]);
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/approve it again to finish/);
+    expect((await h.delivery.get(r.id)).state).toBe('PUBLISHING');
+    await expect(h.delivery.edit(r.id, 'other', { version: '0.6.0' })).rejects.toThrow(/PUBLISHING/);
+    await expect(h.delivery.reject(r.id, 'other', null)).rejects.toThrow(/PUBLISHING/);
+    await expect(h.delivery.create(h.projectId, 'lead')).rejects.toThrow(/still PUBLISHING/);
+
+    // Finished later, also by somebody else: the approval stays that of the person who gave it.
+    await git(h.repo, ['remote', 'set-url', 'origin', remote]);
+    writeFileSync(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const both = await Promise.allSettled([h.delivery.approve(r.id, 'ops'), h.delivery.approve(r.id, 'ops')]);
+    expect(both.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect(await h.delivery.get(r.id)).toMatchObject({ state: 'RELEASED', decidedBy: 'lead' });
+    expect(await tags(remote)).toBe('v0.5.0');
+    expect((await git(remote, ['tag', '-l', '--format=%(contents)', 'v0.5.0'])).stdout).toContain(
+      'Approved-by: lead',
+    );
   });
 
   it('a request made before another release went live is refused, so a failure never goes back too far', async () => {

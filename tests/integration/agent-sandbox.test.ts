@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AgentExecutionRequest } from '@factory/contracts';
 import { CodexProvider } from '@factory/codex-provider';
+import { ProviderRegistry } from '@factory/orchestration';
 import { ContainerLauncher, runProcess, type BlockedRequest } from '@factory/provider-sdk';
 import { WorkspaceManager } from '@factory/workspace-manager';
 import { createTinyRepo } from '../support/harness.js';
@@ -28,6 +29,27 @@ const docker = await dockerAvailable();
 const required = process.env.FACTORY_REQUIRE_SANDBOX_TESTS === '1';
 const IMAGE = 'node:20-bookworm';
 const SECCOMP = fileURLToPath(new URL('../../docker/agent/seccomp.json', import.meta.url));
+
+describe('a factory that runs as root', () => {
+  it('is refused before anything is created: the agent could not use folders made by root', async () => {
+    const home = join(mkdtempSync(join(tmpdir(), 'agent-root-')), 'home');
+    const root = new ContainerLauncher({
+      image: IMAGE,
+      seccompProfile: SECCOMP,
+      home,
+      docker: '/nonexistent/docker',
+      ids: { uid: 0, gid: 0 },
+    });
+    const open = root.open({ provider: 'codex', request: request(), env: {} });
+    await expect(open).rejects.toThrow(/the factory runs as root/);
+    expect(existsSync(home)).toBe(false);
+    const providers = new ProviderRegistry([new CodexProvider({ launcher: root })]);
+    expect(await providers.health('codex')).toMatchObject({
+      status: 'unavailable',
+      detail: expect.stringContaining('runs as root'),
+    });
+  });
+});
 
 describe.skipIf(!docker && !required)('an agent in its container', { timeout: 180_000 }, () => {
   let workspace = '';

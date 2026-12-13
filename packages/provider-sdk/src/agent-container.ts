@@ -60,6 +60,8 @@ export interface ContainerLauncherOptions {
   onBlocked?: (b: BlockedRequest) => void | Promise<void>;
   docker?: string;
   diskCheckMs?: number;
+  /** Who the factory runs as (tests). */
+  ids?: { uid: number; gid: number };
 }
 
 /** What each CLI has to reach. */
@@ -155,6 +157,7 @@ export class ContainerLauncher implements AgentLauncher {
       diskMb: 5120,
       docker: 'docker',
       diskCheckMs: 5_000,
+      ids: { uid: process.getuid?.() ?? 1000, gid: process.getgid?.() ?? 1000 },
       ...opts,
     };
     this.description = `container ${opts.image}`;
@@ -180,10 +183,19 @@ export class ContainerLauncher implements AgentLauncher {
     return r;
   }
 
-  /** Never root: an agent that is root in its container is one kernel bug away from the host. */
+  /**
+   * The user of the factory, so that the workspace, the sign-in and the scratch folders are the agent's
+   * too. Never root: an agent that is root in its container is one kernel bug away from the host. Another
+   * user could not read what a factory running as root made for it, so that is refused.
+   */
   private user(): { uid: number; gid: number } {
-    const [uid, gid] = [process.getuid?.() ?? 1000, process.getgid?.() ?? 1000];
-    return uid === 0 ? { uid: 1000, gid: 1000 } : { uid, gid };
+    const { uid, gid } = this.o.ids;
+    if (uid === 0)
+      throw new FactoryError(
+        'PROVIDER_UNAVAILABLE',
+        'the agent sandbox could not start: the factory runs as root. Run it as an ordinary user that may use Docker',
+      );
+    return { uid, gid };
   }
 
   private async hardened(provider: ProviderId, env: Record<string, string>): Promise<string[]> {
@@ -233,6 +245,7 @@ export class ContainerLauncher implements AgentLauncher {
   }
 
   async open(o: Parameters<AgentLauncher['open']>[0]): Promise<AgentBox> {
+    this.user(); // before anything is created
     const id = `factory-agent-${randomUUID().slice(0, 12)}`;
     const proxy = `${id}-proxy`;
     const { workspacePath, mode, policy } = o.request;

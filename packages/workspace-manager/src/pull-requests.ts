@@ -88,6 +88,24 @@ export async function pushTag(opts: { repoPath: string; remote: string; tag: str
     );
 }
 
+/** The object a tag names on the remote, or null when the remote does not have it. Throws when unknown. */
+export async function remoteTag(opts: {
+  repoPath: string;
+  remote: string;
+  tag: string;
+}): Promise<string | null> {
+  const ref = `refs/tags/${opts.tag}`;
+  const r = await runProcess(['git', 'ls-remote', '--tags', opts.remote, ref], {
+    cwd: opts.repoPath,
+    env: minimalEnv(['GIT_CONFIG_NOSYSTEM', ...HOST_ENV], NON_INTERACTIVE),
+    timeoutMs: 60_000,
+  });
+  if (r.exitCode !== 0)
+    throw new FactoryError('WORKSPACE_ERROR', `${opts.remote} could not be asked for ${opts.tag}`);
+  const line = r.stdout.split('\n').find((l) => l.endsWith(`\t${ref}`));
+  return line ? line.split('\t')[0]! : null;
+}
+
 /** Fetch `branch` from `remote` (read-only for local refs) and return the remote head. */
 export async function fetchBranch(opts: {
   repoPath: string;

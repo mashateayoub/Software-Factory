@@ -35,6 +35,7 @@ import { save } from './SpecificationDesign';
 const RELEASE: Record<Release['state'], [label: string, dot: string]> = {
   PREPARING: ['Preparing', 'bg-status-live animate-pulse'],
   REVIEW_PENDING: ['Awaiting approval', 'bg-status-attention'],
+  PUBLISHING: ['Publishing', 'bg-status-live animate-pulse'],
   RELEASED: ['Released', 'bg-status-clear'],
   REJECTED: ['Rejected', 'bg-status-idle'],
   FAILED: ['Failed', 'bg-status-stopped'],
@@ -110,7 +111,7 @@ export function ReleasesView({ project }: { project: Project }) {
   const list = [...(releases.data ?? [])].reverse();
   const current = list.find((r) => r.id === selected) ?? list[0];
   const all = deployments.data ?? [];
-  const open = list.some((r) => r.state === 'PREPARING' || r.state === 'REVIEW_PENDING');
+  const open = list.some((r) => ['PREPARING', 'REVIEW_PENDING', 'PUBLISHING'].includes(r.state));
   return (
     <div className="grid h-full min-h-0 md:grid-cols-[17rem_minmax(0,1fr)]">
       <nav aria-label="Releases" className="flex min-h-0 flex-col border-r">
@@ -248,6 +249,18 @@ function ReleasePanel(props: {
                 </Button>
               </>
             )}
+            {r.state === 'PUBLISHING' && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={approve.isPending}
+                onClick={() =>
+                  approve.mutate({ path: `/releases/${r.id}/approve`, body: { seen: r.updatedAt } })
+                }
+              >
+                <Check /> Finish publishing
+              </Button>
+            )}
             {r.state === 'RELEASED' &&
               props.project.delivery.environments.map((e) => (
                 <Button
@@ -268,6 +281,12 @@ function ReleasePanel(props: {
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Testing and building this commit.
             You can leave this page.
+          </p>
+        )}
+        {r.state === 'PUBLISHING' && !approve.isPending && (
+          <p className="text-sm text-muted-foreground">
+            Approved by {r.decidedBy}. If this does not finish by itself, publishing was interrupted: finish
+            it here.
           </p>
         )}
         {r.reason && <p className="rounded-md border px-3 py-2 text-sm">{r.reason}</p>}

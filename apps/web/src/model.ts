@@ -443,7 +443,7 @@ export interface Release {
   id: string;
   version: string;
   previousVersion: string | null;
-  state: 'PREPARING' | 'REVIEW_PENDING' | 'RELEASED' | 'REJECTED' | 'FAILED';
+  state: 'PREPARING' | 'REVIEW_PENDING' | 'PUBLISHING' | 'RELEASED' | 'REJECTED' | 'FAILED';
   sha: string;
   changelog: string;
   rollback: string;
@@ -451,6 +451,7 @@ export interface Release {
   evidence: { versionReason: string } | null;
   readiness: ReadinessCheck[];
   reason: string | null;
+  decidedBy: string | null;
   createdAt: string;
   /** Names the version that was read, when it is approved. */
   updatedAt: string;

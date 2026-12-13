@@ -22,6 +22,7 @@ Gates run in locked-down containers. The agent CLIs run on the host, inside the 
 - **Disk is watched**, because a shared folder cannot have a quota here: an execution that writes more than 5 GB into its workspace is stopped.
 - **The network is isolated.** The only neighbour is a proxy that connects to the provider's addresses, and to others a person listed, on port 443. Refused addresses are written to the audit trail. The host itself has no address on that network.
 - **Sign-in is made for the factory** with the CLI's own command, in a folder of its own (`~/.config/software-factory/agents`). Personal folders, which also hold past conversations, are never mounted. An API key is passed by name, so it is on no command line.
+- **The agent has the user of the factory**, so it can use its own folders. A factory that runs as root is refused in this mode.
 - **No fallback.** When the container, the network or the proxy cannot start, the execution does not start.
 - The seccomp profile is Docker's default plus the calls for namespaces and mounts, and AppArmor's default profile is off. Without this the CLIs' own sandboxes cannot start, and they separate the commands of an agent from its sign-in and network.
 

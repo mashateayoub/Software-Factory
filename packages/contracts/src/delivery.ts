@@ -70,7 +70,15 @@ export const DeliverySchema = z.object({
 export type Delivery = z.infer<typeof DeliverySchema>;
 export const DEFAULT_DELIVERY: Delivery = { build: [], artifacts: [], environments: [] };
 
-export const ReleaseStateSchema = z.enum(['PREPARING', 'REVIEW_PENDING', 'RELEASED', 'REJECTED', 'FAILED']);
+/** PUBLISHING: approved, and its tag is being made. It can only be finished, not edited or rejected. */
+export const ReleaseStateSchema = z.enum([
+  'PREPARING',
+  'REVIEW_PENDING',
+  'PUBLISHING',
+  'RELEASED',
+  'REJECTED',
+  'FAILED',
+]);
 export type ReleaseState = z.infer<typeof ReleaseStateSchema>;
 
 export const VersionSchema = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/, 'a version looks like 1.4.0');
