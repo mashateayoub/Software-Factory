@@ -5,5 +5,8 @@ var
 .env.*
 !.env.example
 .git
-coverage
-dist
+**/coverage
+# Built on this machine: images build their own
+**/dist
+test-results
+playwright-report
