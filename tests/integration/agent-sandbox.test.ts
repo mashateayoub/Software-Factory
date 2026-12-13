@@ -276,6 +276,7 @@ describe('without the sandbox nothing runs', () => {
         seccompProfile: SECCOMP,
         home: join(dir, 'home'),
         docker: '/nonexistent/docker',
+        ids: { uid: 1000, gid: 1000 }, // CI runs this as root
       }),
     });
     expect((await codex.healthCheck()).status).toBe('unavailable');
