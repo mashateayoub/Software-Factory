@@ -245,7 +245,7 @@ export interface Specification {
     /** Plan ref → created task id, once approved. */
     taskRefs?: Record<string, string>;
   };
-  /** Number of edits by people in this run; 0 while it is the agents' version. */
+  /** Grows with every edit and every new run: names exactly the version being looked at. */
   revision: number;
   edit: { editedBy: string; editedAt: string } | null;
   check: {

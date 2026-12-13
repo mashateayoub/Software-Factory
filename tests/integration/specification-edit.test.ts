@@ -224,14 +224,14 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
       (e) => e.type === 'specification.edited',
     );
     expect(edits).toHaveLength(1);
-    await expect(save('late')).rejects.toThrow(/edited since you opened it/);
+    await expect(save('late')).rejects.toThrow(/changed since you opened it/);
   });
 
   it('nobody approves an edit they have not seen', async () => {
     const { h, id } = await pending();
     await h.service.editSpecification(id, 'lead', { revision: 0, ...corrected() });
     await expect(h.service.approveSpecification(id, 'me')).rejects.toThrow(/was edited by lead/);
-    await expect(h.service.approveSpecification(id, 'me', { revision: 0 })).rejects.toThrow(/edited since/);
+    await expect(h.service.approveSpecification(id, 'me', { revision: 0 })).rejects.toThrow(/changed since/);
 
     // An edit saved while an approval is being processed: one of the two wins, never a mix.
     const next = corrected();
@@ -254,7 +254,29 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
       { code: 'INVALID_TRANSITION' },
     );
     await h.service.rerunSpecification(id, 'lead', {});
-    expect(await h.service.getSpecification(id)).toMatchObject({ edit: null, revision: 0, check: null });
+    expect(await h.service.getSpecification(id)).toMatchObject({ edit: null, check: null });
+  });
+
+  it('Codex review of PR #88: a version seen in an earlier run can neither overwrite nor approve a newer run', async () => {
+    const { h, id } = await pending();
+    // Opened at this revision; then someone rejects it and runs it again.
+    const opened = (await h.service.getSpecification(id)).revision;
+    await h.service.rejectSpecification(id, 'lead', {});
+    await h.service.rerunSpecification(id, 'lead', {});
+    await work(h);
+    const next = await h.service.getSpecification(id);
+    expect(next).toMatchObject({ state: 'REVIEW_PENDING', runNumber: 2 });
+    await expect(
+      h.service.editSpecification(id, 'late', { revision: opened, ...corrected() }),
+    ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    await expect(h.service.approveSpecification(id, 'late', { revision: opened })).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+
+    // The new run itself can be edited and approved, and an unedited one needs no revision.
+    const d = await h.service.editSpecification(id, 'lead', { revision: next.revision, ...corrected() });
+    expect(d.specification.revision).toBeGreaterThan(next.revision);
+    await h.service.approveSpecification(id, 'lead', { revision: d.specification.revision });
   });
 
   it('the analyst checks the edited text on request, and its result replaces the old analysis', async () => {

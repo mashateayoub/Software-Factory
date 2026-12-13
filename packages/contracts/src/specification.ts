@@ -148,7 +148,7 @@ export type OpenQuestionAnswer = z.infer<typeof OpenQuestionAnswerSchema>;
 
 /** Changes a person makes while the specification waits for review. Both documents are sent whole. */
 export const SpecificationEditInputSchema = z.object({
-  /** The revision this edit starts from: 0 for the agents' version. An edit of an older one is refused. */
+  /** The specification's revision this edit starts from. An edit of an older one is refused. */
   revision: z.number().int().nonnegative(),
   product: ProductSpecSchema,
   design: ArchitectureDesignSchema,

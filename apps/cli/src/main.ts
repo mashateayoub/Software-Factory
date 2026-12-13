@@ -632,12 +632,12 @@ function printSpecification(d: Json) {
     console.log(`\nValidation issues:\n${d.issues.map((i: Json) => `  - ${i.message}`).join('\n')}`);
   if (d.tasks?.length)
     console.log(`\nCreated tasks: ${d.tasks.map((t: Json) => `${t.key} (${t.state})`).join(', ')}`);
-  if (s.revision)
-    console.log(`\nEdited by ${s.edit.editedBy} (revision ${s.revision}, ${d.changes.length} changes)`);
-  if (s.state === 'REVIEW_PENDING')
+  if (s.edit)
     console.log(
-      `\nApprove with: factory spec approve ${s.id}${s.revision ? ` --revision ${s.revision}` : ''}`,
+      `\nEdited by ${s.edit.editedBy} (revision ${s.revision}, ${d.changes.length} change${d.changes.length === 1 ? '' : 's'})`,
     );
+  if (s.state === 'REVIEW_PENDING')
+    console.log(`\nApprove with: factory spec approve ${s.id}${s.edit ? ` --revision ${s.revision}` : ''}`);
 }
 
 const SPEC_DONE = new Set(['REVIEW_PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED']);

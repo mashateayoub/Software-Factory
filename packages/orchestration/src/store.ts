@@ -119,7 +119,10 @@ export interface SpecificationRecord {
   authorProvider: ProviderId | null;
   criticProvider: ProviderId | null;
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
-  /** A person's edited version of this run's output, if any; `revision` counts the edits. */
+  /**
+   * A person's edited version of this run's output, if any. `revision` grows with every edit and every new
+   * run, and is never reset: one number names exactly what someone has seen.
+   */
   edit: SpecificationEdit | null;
   revision: number;
   /** The analyst's check of an edited revision. */
@@ -479,4 +482,4 @@ export function nextKeyAfter(keys: readonly string[]): string {
 
 /** Why a decision or edit based on an older revision is refused. */
 export const editedSince = (key: string, current: number, expected: number) =>
-  `${key} was edited since you opened it (now revision ${current}, yours is ${expected}): reload it first`;
+  `${key} changed since you opened it (now revision ${current}, yours is ${expected}): reload it first`;

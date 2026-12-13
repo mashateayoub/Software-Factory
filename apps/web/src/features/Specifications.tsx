@@ -585,7 +585,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
               project knowledge. Each task still needs its own merge approval.
               {confirm !== null && confirm !== s.revision && (
                 <span className="mt-2 block text-status-stopped">
-                  Someone edited it since you opened this. Cancel and review the new version first.
+                  It changed since you opened this. Cancel and review the new version first.
                 </span>
               )}
             </AlertDialogDescription>

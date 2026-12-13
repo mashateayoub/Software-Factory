@@ -571,10 +571,10 @@ export class FactoryService {
         'INVALID_TRANSITION',
         `specification ${spec.key} is ${spec.state}, not REVIEW_PENDING`,
       );
-    if (revision === undefined && spec.revision > 0)
+    if (revision === undefined && spec.edit)
       throw new FactoryError(
         'VALIDATION_FAILED',
-        `${spec.key} was edited by ${spec.edit?.editedBy}: name the revision you approve (${spec.revision})`,
+        `${spec.key} was edited by ${spec.edit.editedBy}: name the revision you approve (${spec.revision})`,
       );
     if (revision !== undefined && revision !== spec.revision)
       throw new FactoryError('INVALID_TRANSITION', editedSince(spec.key, spec.revision, revision));
@@ -705,7 +705,8 @@ export class FactoryService {
       runNumber: spec.runNumber + 1,
       stages: {},
       edit: null,
-      revision: 0,
+      // Never reset: a version seen in this run must not pass for one of the next run.
+      revision: spec.revision + 1,
       check: null,
       outcome: note ? { feedback: note } : {},
       decidedBy: null,

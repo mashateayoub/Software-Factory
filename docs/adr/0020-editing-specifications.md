@@ -10,7 +10,7 @@ A specification could be approved, rejected or run again. SPEC-002 of the notes 
 
 - **While a specification waits for approval, a person can edit** its requirements, criteria, tasks, dependencies and file scopes, and answer its open questions. The API accepts the whole document; the dashboard covers these fields.
 - **The agents' version is never changed.** The edit is stored next to it, and the difference is computed, shown, and written to the audit trail with the person's name.
-- **Every save is a new revision, saved by compare-and-set.** An edit based on an older revision is refused, so nobody overwrites a change they have not seen.
+- **Every save is a new revision, saved by compare-and-set.** The number also grows with every new run and is never reset, so it names exactly one version. An edit based on an older revision is refused, so nobody overwrites a change they have not seen.
 - **Approval is bound to a revision.** Once edited, an approval must name the revision. One that was edited in between is refused, also when both happen at the same moment.
 - **The plan is validated on every save.** A broken plan is kept as work in progress and cannot be approved.
 - **Corrections reach the agents.** A task repeats only the statement of its requirements, so tasks also get, in full, any requirement a person corrected that they implement, marked as taking precedence, and every answered question.

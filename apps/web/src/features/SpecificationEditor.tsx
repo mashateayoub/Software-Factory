@@ -70,9 +70,11 @@ export function SpecificationEditor(props: { detail: SpecificationDetail; onClos
       <div className="sticky top-0 z-10 -mx-2 flex flex-wrap items-center justify-between gap-2 border-b bg-background px-2 py-3">
         <p className="text-sm text-muted-foreground">
           {stale
-            ? now.state === 'REVIEW_PENDING'
-              ? `${now.edit?.editedBy ?? 'Someone'} saved a newer version. Copy what you need, then cancel and edit again.`
-              : 'This specification was decided meanwhile and can no longer be edited.'
+            ? now.runNumber !== base.specification.runNumber
+              ? 'This specification was run again, so this version is out of date. Copy what you need, then cancel.'
+              : now.state === 'REVIEW_PENDING'
+                ? `${now.edit?.editedBy ?? 'Someone'} saved a newer version. Copy what you need, then cancel and edit again.`
+                : 'This specification was decided meanwhile and can no longer be edited.'
             : 'The plan is checked when you save. The agents’ version is kept.'}
         </p>
         <div className="flex gap-2">
