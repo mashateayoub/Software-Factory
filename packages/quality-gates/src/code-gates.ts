@@ -48,7 +48,7 @@ export async function architectureGate(
 
 const WEAKENED: Record<WeakenedTest['kind'], string> = {
   removed: 'was removed',
-  skipped: 'is now skipped',
+  skipped: 'is now skipped, always or under a condition',
   'fewer-assertions': 'checks less than before',
 };
 

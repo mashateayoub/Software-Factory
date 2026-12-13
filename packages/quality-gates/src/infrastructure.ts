@@ -256,10 +256,14 @@ export async function scanInfrastructure(
 
     const notes: string[] = [];
     const images = { base: new Set<string>(), head: new Set<string>() };
+    const declaredIn = new Map<string, string[]>();
     for (const f of pick(base)) imageReferences(f.path, text(f)).images.forEach((i) => images.base.add(i));
     for (const f of pick(head)) {
       const refs = imageReferences(f.path, text(f));
-      refs.images.forEach((i) => images.head.add(i));
+      for (const i of refs.images) {
+        images.head.add(i);
+        declaredIn.set(i, [...(declaredIn.get(i) ?? []), f.path]);
+      }
       notes.push(
         ...refs.unresolved.map(
           (i) => `the image ${i} in ${f.path} depends on a build argument and was not scanned`,
@@ -289,6 +293,7 @@ export async function scanInfrastructure(
           return {
             id: v.VulnerabilityID,
             subject: image,
+            files: declaredIn.get(image) ?? [],
             severity: level,
             key: `${v.VulnerabilityID}\0${v.PkgName}`,
             detail: `${image} has ${v.VulnerabilityID}, ${level}, in ${v.PkgName} ${v.InstalledVersion}${v.FixedVersion ? ` (fixed in ${v.FixedVersion})` : ''}`,
@@ -315,7 +320,13 @@ export async function scanInfrastructure(
       news.push(
         ...now
           .filter((v) => !known.has(v.key) && !seen.has(v.key) && seen.add(v.key))
-          .map(({ id, subject, severity: s, detail }) => ({ id, subject, severity: s, detail })),
+          .map(({ id, subject, files, severity: s, detail }) => ({
+            id,
+            subject,
+            ...(files ? { files } : {}),
+            severity: s,
+            detail,
+          })),
       );
     }
     config.evidence.stdoutTail = redactSecrets(

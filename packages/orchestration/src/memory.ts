@@ -229,7 +229,7 @@ export class ProjectMemory {
 
   /** Use a skill in a project, or move to its newer version. */
   async importSkill(projectId: string, input: unknown, actor: string): Promise<KnowledgeRecord> {
-    const { id, origin } = SkillImportSchema.parse(input);
+    const { id, origin, checksum } = SkillImportSchema.parse(input);
     const project = await this.deps.service.getProject(projectId);
     const { skills, invalid } = await this.available(project);
     const skill = skills.find((s) => s.manifest.id === id && s.origin === origin);
@@ -239,6 +239,8 @@ export class ProjectMemory {
         invalid.find((s) => s.id === id && s.origin === origin)?.reason ??
           `there is no ${origin} skill ${id}`,
       );
+    if (checksum !== undefined && checksum !== skill.checksum)
+      throw new FactoryError('INVALID_TRANSITION', `skill ${id} changed after you read it: read it again`);
     const content = skillContent(skill);
     const provenance = { skill: id, version: skill.manifest.version, origin, checksum: skill.checksum };
     const at = await this.deps.service.targetHead(projectId);

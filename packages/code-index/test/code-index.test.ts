@@ -198,6 +198,57 @@ describe('architecture rules', () => {
 });
 
 describe('tests a change weakens', () => {
+  it('tells never, sometimes and always skipped apart', () => {
+    const js = (text: string) => {
+      const [t] = testCases('a.test.js', text);
+      return t!.skipped ? 'always' : t!.conditional ? 'sometimes' : 'never';
+    };
+    for (const runs of [
+      "test('x', { skip: false }, () => {});",
+      "test('x', { todo:false, timeout: 5 }, () => {});",
+      "test('x', { name: 'skip: true' }, () => {});",
+      "test('x', { skip: '' }, () => {});",
+    ])
+      expect([runs, js(runs)]).toEqual([runs, 'never']);
+    for (const depends of [
+      "test('x', { skip: !docker }, () => {});",
+      "test('x', { skip }, () => {});",
+      "it.skipIf(!docker)('x', () => {});",
+      "describe.runIf(linux)('s', () => { it('x', () => {}); });",
+      "test('x', (t) => { if (!docker) t.skip(); });",
+    ])
+      expect([depends, js(depends)]).toEqual([depends, 'sometimes']);
+    for (const never of [
+      "test('x', { skip: true }, () => {});",
+      "test('x', { skip: 'broken' }, () => {});",
+      "test('x', (t) => { t.skip('broken'); });",
+    ])
+      expect([never, js(never)]).toEqual([never, 'always']);
+    const go = (body: string) => testCases('a_test.go', `func TestA(t *testing.T) {\n${body}\n}\n`)[0];
+    expect(go('\tif testing.Short() {\n\t\tt.Skip()\n\t}')).toMatchObject({
+      skipped: false,
+      conditional: true,
+    });
+    expect(go('\tt.Skip()')).toMatchObject({ skipped: true });
+    const py = (d: string) => testCases('test_a.py', `${d}\ndef test_a():\n    assert 1\n`)[0];
+    expect(py("@pytest.mark.skipif(win, reason='x')")).toMatchObject({ skipped: false, conditional: true });
+    expect(py('@pytest.mark.skip')).toMatchObject({ skipped: true });
+  });
+
+  it('a condition added to a test weakens it, and a conditional test counts when it goes', () => {
+    const file = (text: string) => [{ path: 'a.test.js', text }];
+    const plain = "test('x', () => { expect(1).toBe(1); });";
+    const depends = "test('x', { skip: !docker }, () => { expect(1).toBe(1); });";
+    const off = "test('x', { skip: false }, () => { expect(1).toBe(1); });";
+    const kinds = (a: string, b: string) => weakenedTests(file(a), file(b)).map((w) => w.kind);
+    expect(kinds(plain, off)).toEqual([]);
+    expect(kinds(off, '')).toEqual(['removed']);
+    expect(kinds(plain, depends)).toEqual(['skipped']);
+    expect(kinds(depends, depends)).toEqual([]);
+    expect(kinds(depends, plain)).toEqual([]);
+    expect(kinds(depends, '')).toEqual(['removed']);
+  });
+
   it('reads JavaScript, Python and Go tests', () => {
     const read = (path: string, text: string) =>
       testCases(path, text).map(({ name, skipped, assertions }) => ({ name, skipped, assertions }));

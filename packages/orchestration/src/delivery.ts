@@ -37,7 +37,7 @@ import {
 } from '@factory/quality-gates';
 import { FACTORY_AUTHOR, git, pushTag, type WorkspaceManager } from '@factory/workspace-manager';
 import { makeEvent, type EventBus } from './events.js';
-import type { FactoryStore, ProjectRecord } from './store.js';
+import { editedRelease, type FactoryStore, type ProjectRecord } from './store.js';
 
 export interface DeliveryDeps {
   store: FactoryStore;
@@ -459,10 +459,13 @@ export class DeliveryWorkflow {
   }
 
   /** A person releases exactly the prepared commit and artifacts: an annotated tag names them. */
-  async approve(id: string, actor: string): Promise<Release> {
+  async approve(id: string, actor: string, seen?: string): Promise<Release> {
     const r = await this.get(id);
     if (r.state !== 'REVIEW_PENDING')
       throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}`);
+    // `seen` is `updatedAt` of what the person read: a rollback plan written since is not approved with it.
+    if (seen !== undefined && r.updatedAt !== seen)
+      throw new FactoryError('INVALID_TRANSITION', editedRelease(r.version));
     const blockers = releaseBlockers(r.readiness);
     if (blockers.length)
       throw new FactoryError(
@@ -498,6 +501,7 @@ export class DeliveryWorkflow {
       'REVIEW_PENDING',
       { state: 'RELEASED', decidedBy: actor, decidedAt: new Date().toISOString() },
       e,
+      r.updatedAt, // an edit while the tag was made
     );
     this.deps.bus.publish(e);
     return done;

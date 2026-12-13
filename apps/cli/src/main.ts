@@ -14,10 +14,16 @@ try {
 // API responses are rendered loosely for display; the API itself validates with Zod.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
+// Not an option of the program: it would also catch the `--version` of `release prepare` and others.
+if (['--version', '-V'].includes(process.argv[2] ?? '')) {
+  console.log(CLI_VERSION);
+  process.exit(0);
+}
+
 const program = new Command();
 program
   .name('factory')
-  .version(CLI_VERSION, '-V, --version')
+  .addHelpText('after', '\n`factory --version` prints the version of this command.')
   .description('Software Factory CLI — a thin client of the factory control-plane API')
   .option('--api <url>', 'API base URL', process.env.FACTORY_API_URL ?? 'http://127.0.0.1:3100')
   .option('--json', 'machine-readable JSON output', false)
@@ -661,8 +667,9 @@ for (const [verb, status] of [
         ? 'Activate a proposed lesson so agents receive it'
         : 'Stop giving an entry to agents',
     )
-    .action(async (id: string) => {
-      const k = await client().patch<Json>(`/knowledge/${id}`, { status });
+    .option('--version <n>', 'the version you read; required once a proposed entry was edited', version)
+    .action(async (id: string, o: { version?: number }) => {
+      const k = await client().patch<Json>(`/knowledge/${id}`, { status, ...o });
       out(k, () => console.log(`${k.title}: ${k.status}`));
     });
 
@@ -814,14 +821,23 @@ task
   .command('plan <id>')
   .description('Attach the operational plan a critical task needs, or approve it')
   .option('--file <path>', '{"steps": ..., "rollback": ..., "verification": ...}')
-  .option('--approve', 'approve the attached plan', false)
-  .action(async (id: string, o: { file?: string; approve: boolean }) => {
-    if (!o.file && !o.approve) throw new ApiError(400, 'VALIDATION_FAILED', 'give --file or --approve');
-    let t: Json = {};
+  .option('--approve <plan>', 'approve the plan with this id, as shown without options')
+  .action(async (id: string, o: { file?: string; approve?: string }) => {
+    let { task: t } = await client().get<Json>(`/tasks/${id}`);
     if (o.file)
       t = await client().put<Json>(`/tasks/${id}/operational-plan`, JSON.parse(readFileSync(o.file, 'utf8')));
-    if (o.approve) t = await client().post<Json>(`/tasks/${id}/operational-plan/approve`, {});
-    out(t, () => console.log(`${t.key}: plan ${t.operationalPlan.approvedAt ? 'approved' : 'attached'}`));
+    if (o.approve)
+      t = await client().post<Json>(`/tasks/${id}/operational-plan/approve`, { plan: o.approve });
+    out(t, () => {
+      const p = t.operationalPlan;
+      if (!p) return console.log(`${t.key} has no operational plan`);
+      console.log(`Steps:\n${p.steps}\n\nVerification:\n${p.verification}\n\nRollback:\n${p.rollback}\n`);
+      console.log(
+        p.approvedAt
+          ? `${t.key}: approved by ${p.approvedBy}`
+          : `${t.key}: approve it with: factory task plan ${t.id} --approve ${p.id}`,
+      );
+    });
   });
 task
   .command('accept-tests <id>')
@@ -1290,6 +1306,8 @@ release.command('show <id>').action(async (id: string) => {
   out(r, () => {
     console.log(`${r.version} ${r.state}\n\n${r.changelog}\n\nRollback:\n${r.rollback}\n\nReadiness:`);
     printReadiness(r.readiness);
+    if (r.state === 'REVIEW_PENDING')
+      console.log(`\nApprove it with: factory release approve ${r.id} --seen ${r.updatedAt}`);
   });
 });
 release
@@ -1300,11 +1318,18 @@ release
     const r = await client().patch<Json>(`/releases/${id}`, o);
     out(r, () => console.log(`${r.version} saved`));
   });
-for (const verb of ['approve', 'reject'] as const)
-  release.command(`${verb} <id>`).action(async (id: string) => {
-    const r = await client().post<Json>(`/releases/${id}/${verb}`, {});
+release
+  .command('approve <id>')
+  .description('Release exactly what `release show` printed')
+  .requiredOption('--seen <time>', 'as printed by `release show`; an edit made since is refused')
+  .action(async (id: string, o: { seen: string }) => {
+    const r = await client().post<Json>(`/releases/${id}/approve`, { seen: o.seen });
     out(r, () => console.log(`${r.version} ${r.state}`));
   });
+release.command('reject <id>').action(async (id: string) => {
+  const r = await client().post<Json>(`/releases/${id}/reject`, {});
+  out(r, () => console.log(`${r.version} ${r.state}`));
+});
 release
   .command('deploy <id>')
   .description('Ask to deploy a release to a staging environment; it runs only after `deployment approve`')

@@ -110,6 +110,27 @@ describe.each(stores)('versions, expiry, staleness and deletion: %s', (_n, make)
     });
   });
 
+  it('a proposed lesson and a skill are accepted as they were read', async () => {
+    const h = await setup(make());
+    const lesson = await h.store.createKnowledge({
+      projectId: h.projectId,
+      ...{ kind: 'lesson', title: 'L', body: 'one', appliesTo: [], roles: [], taskKinds: [], tags: [] },
+      ...{ status: 'proposed', source: 'factory', provenance: {}, createdBy: 'factory' },
+    });
+    await h.service.updateKnowledge(lesson.id, { body: 'two' }, 'other');
+    const approve = (extra = {}) =>
+      h.service.updateKnowledge(lesson.id, { status: 'active', ...extra }, 'lead');
+    await expect(approve()).rejects.toThrow(/approve version 2/);
+    await expect(approve({ version: 1 })).rejects.toThrow(/changed meanwhile/);
+    expect((await approve({ version: 2 })).status).toBe('active');
+
+    const skill = (await h.memory.skills(h.projectId)).skills.find((s) => s.id === 'unit-tests')!;
+    const use = (checksum: string) =>
+      h.memory.importSkill(h.projectId, { id: skill.id, origin: 'factory', checksum }, 'lead');
+    await expect(use('0'.repeat(64))).rejects.toThrow(/changed after you read it/);
+    expect((await use(skill.checksum)).status).toBe('active');
+  });
+
   it('two edits at the same time both keep their version', async () => {
     const h = await setup(make());
     const k = await h.add({});

@@ -4,7 +4,10 @@ import { isModule, parseSource } from './modules.js';
 
 export interface TestCase {
   name: string;
+  /** It never runs. */
   skipped: boolean;
+  /** Whether it runs is decided when the tests start, e.g. by the machine they run on. */
+  conditional: boolean;
   /** Assertions inside the test; a drop means it checks less than before. */
   assertions: number;
   /** Its code without layout, to recognise exactly this version of it. */
@@ -23,10 +26,33 @@ const ASSERT = /\b(?:expect|assert)\w*(?:\.\w+)*\s*\(/g;
 const bare = (text: string) => text.replace(/\s+/g, ' ').trim();
 const count = (text: string) => text.match(ASSERT)?.length ?? 0;
 
+type Skips = 'never' | 'sometimes' | 'always';
+/** `{ skip: … }` or `{ todo: … }` as node:test takes it: a reason or true skips, false does not. */
+function skipOption(options: ts.Expression | undefined): Skips {
+  if (!options || !ts.isObjectLiteralExpression(options)) return 'never';
+  const said = options.properties.flatMap((p): Skips[] => {
+    if (!p.name || !/^(?:skip|todo)$/.test(p.name.getText().replace(/^['"]|['"]$/g, ''))) return [];
+    if (!ts.isPropertyAssignment(p)) return ['sometimes']; // { skip }: whatever the variable says
+    const v = p.initializer;
+    if (v.kind === ts.SyntaxKind.FalseKeyword || (ts.isStringLiteralLike(v) && !v.text)) return ['never'];
+    return v.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(v) ? ['always'] : ['sometimes'];
+  });
+  return said.includes('always') ? 'always' : said.includes('sometimes') ? 'sometimes' : 'never';
+}
+/** `t.skip()` inside a test: as a statement of its own it always skips, behind an `if` only sometimes. */
+function skipCall(body: ts.Node | undefined, sf: ts.SourceFile): Skips {
+  const call = /^(?:t|ctx|context)\.(?:skip|todo)\(/;
+  if (!body || !/\b(?:t|ctx|context)\.(?:skip|todo)\(/.test(body.getText(sf))) return 'never';
+  const block = ts.isFunctionLike(body) && 'body' in body ? body.body : undefined;
+  if (!block) return 'sometimes';
+  if (!ts.isBlock(block)) return call.test(block.getText(sf)) ? 'always' : 'sometimes';
+  return block.statements.some((s) => call.test(s.getText(sf))) ? 'always' : 'sometimes';
+}
+
 function javascriptTests(path: string, text: string): TestCase[] {
   const sf = parseSource(path, text);
   const out: TestCase[] = [];
-  const visit = (n: ts.Node, suite: string[], skipped: boolean): void => {
+  const visit = (n: ts.Node, suite: string[], skipped: boolean, conditional: boolean): void => {
     if (ts.isCallExpression(n)) {
       // it(…), it.skip(…), test.describe.skip(…), it.each([…])(…)
       const callee = (ts.isCallExpression(n.expression) ? n.expression.expression : n.expression)
@@ -37,29 +63,33 @@ function javascriptTests(path: string, text: string): TestCase[] {
       const isTest = CALL.test(callee[0]!) && !isSuite;
       if ((isSuite || isTest) && name && (ts.isStringLiteralLike(name) || ts.isTemplateExpression(name))) {
         const title = ts.isStringLiteralLike(name) ? name.text : name.getText(sf);
-        const options = n.arguments[1]?.getText(sf) ?? '';
+        const said = skipOption(n.arguments.length > 2 ? n.arguments[1] : undefined);
+        const inside = isTest ? skipCall(body, sf) : 'never';
         const off =
           skipped ||
           callee.some((c) => /^(?:skip|todo|fixme|fails)$/.test(c)) ||
-          (n.arguments.length > 2 && /\b(?:skip|todo)\s*:\s*(?!false)/.test(options)) ||
+          said === 'always' ||
           // it('name') without a body is a placeholder
           (isTest && n.arguments.length === 1);
+        // it.skipIf(…)(…), describe.runIf(…)(…)
+        const maybe = conditional || said === 'sometimes' || callee.some((c) => /^(?:skipIf|runIf)$/.test(c));
         if (isTest) {
           out.push({
             name: [...suite, title].join(' > '),
-            skipped: off || /\b(?:t|ctx|context)\.(?:skip|todo)\(/.test(body?.getText(sf) ?? ''),
+            skipped: off || inside === 'always',
+            conditional: maybe || inside === 'sometimes',
             assertions: count(body?.getText(sf) ?? ''),
             code: bare(n.getText(sf)),
           });
           return;
         }
-        ts.forEachChild(n, (c) => visit(c, [...suite, title], off));
+        ts.forEachChild(n, (c) => visit(c, [...suite, title], off, maybe));
         return;
       }
     }
-    ts.forEachChild(n, (c) => visit(c, suite, skipped));
+    ts.forEachChild(n, (c) => visit(c, suite, skipped, conditional));
   };
-  visit(sf, [], false);
+  visit(sf, [], false, false);
   return out;
 }
 
@@ -71,9 +101,13 @@ function definedTests(text: string, start: RegExp, skip: RegExp, before: RegExp 
     const body = lines.slice(i, at[n + 1] ?? lines.length).join('\n');
     const decorators: string[] = [];
     for (let j = i - 1; before && j >= 0 && before.test(lines[j]!); j--) decorators.push(lines[j]!);
+    // The first level of the body: a skip that is indented further depends on something.
+    const level = /^\s+/.exec(lines.slice(i + 1).find((l) => l.trim()) ?? '')?.[0] ?? '';
+    const always = body.split('\n').some((l) => skip.test(l) && /^\s*/.exec(l)![0] === level);
     return {
       name: start.exec(lines[i]!)![1]!,
-      skipped: skip.test(body) || decorators.some((d) => /skip|xfail/.test(d)),
+      skipped: always || decorators.some((d) => /skip(?!if)|xfail/i.test(d)),
+      conditional: (!always && skip.test(body)) || decorators.some((d) => /skip(?:if|unless)/i.test(d)),
       code: bare([...decorators, body].join('\n')),
       assertions: count(body) + (body.match(/^\s*assert\s|\bt\.(?:Error|Fatal)f?\(/gm)?.length ?? 0),
     };
@@ -121,11 +155,13 @@ export function weakenedTests(
       if (t.skipped) continue; // it checked nothing before either
       const same = after.get(t.name);
       // The same name may exist several times: each earlier test uses up one.
-      const now = same?.find((x) => !x.skipped && x.assertions >= t.assertions) ?? same?.[0];
+      const now =
+        same?.find((x) => !x.skipped && (t.conditional || !x.conditional) && x.assertions >= t.assertions) ??
+        same?.[0];
       if (now) same!.splice(same!.indexOf(now), 1);
       const kind = !now
         ? 'removed'
-        : now.skipped
+        : now.skipped || (now.conditional && !t.conditional)
           ? 'skipped'
           : now.assertions < t.assertions
             ? 'fewer-assertions'

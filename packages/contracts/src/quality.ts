@@ -138,7 +138,11 @@ export const OperationalPlanInputSchema = z.object({
   rollback: z.string().trim().min(1).max(10_000),
   verification: z.string().trim().min(1).max(10_000),
 });
+/** Approving names the plan that was read: one that replaced it meanwhile needs its own approval. */
+export const OperationalPlanApprovalSchema = z.object({ plan: z.uuid() });
 export interface OperationalPlan extends z.infer<typeof OperationalPlanInputSchema> {
+  /** New with every change. */
+  id: string;
   attachedBy: string;
   attachedAt: string;
   approvedBy: string | null;

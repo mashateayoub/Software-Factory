@@ -42,6 +42,7 @@ import type {
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
 import {
   assertChangeable,
+  editedRelease,
   editedSince,
   knowledgeContent,
   nextKeyAfter,
@@ -163,9 +164,15 @@ export class InMemoryFactoryStore implements FactoryStore {
     this.audit.push(clone(audit));
     return clone(t);
   }
-  async updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>) {
+  async updateTask(
+    id: string,
+    patch: Partial<Omit<TaskRecord, 'id' | 'state'>>,
+    expected?: { operationalPlan: string },
+  ) {
     const t = this.tasks.get(id);
     if (!t) throw new FactoryError('NOT_FOUND', `task ${id}`);
+    if (expected && t.operationalPlan?.id !== expected.operationalPlan)
+      throw new FactoryError('INVALID_TRANSITION', 'the plan was changed after you read it: read it again');
     Object.assign(t, clone(patch), { updatedAt: iso() });
     return clone(t);
   }
@@ -511,11 +518,19 @@ export class InMemoryFactoryStore implements FactoryStore {
   async listReleases(projectId: string) {
     return clone([...this.releases.values()].filter((r) => r.projectId === projectId));
   }
-  async transitionRelease(id: string, from: ReleaseState, patch: Partial<Release>, audit: FactoryEvent) {
+  async transitionRelease(
+    id: string,
+    from: ReleaseState,
+    patch: Partial<Release>,
+    audit: FactoryEvent,
+    seen?: string,
+  ) {
     const r = this.releases.get(id);
     if (!r) throw new FactoryError('NOT_FOUND', `release ${id}`);
     if (r.state !== from)
       throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}, expected ${from}`);
+    if (seen !== undefined && r.updatedAt !== seen)
+      throw new FactoryError('INVALID_TRANSITION', editedRelease(r.version));
     Object.assign(r, clone(patch), { updatedAt: iso() });
     this.audit.push(clone(audit));
     return clone(r);

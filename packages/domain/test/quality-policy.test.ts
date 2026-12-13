@@ -16,6 +16,7 @@ const scanners = (mode: 'off' | 'warn' | 'block'): Scanners => ({
   infrastructure: setting(mode),
 });
 const plan = (approved: boolean): OperationalPlan => ({
+  id: '1',
   steps: 's',
   rollback: 'r',
   verification: 'v',

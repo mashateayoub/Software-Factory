@@ -88,11 +88,15 @@ describe('risk policy', () => {
     await h.service.attachOperationalPlan(t.id, 'ops', plan);
     await h.service.retryTask(t.id, 'me');
     expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
-    await h.service.approveOperationalPlan(t.id, 'lead');
-    // A changed plan needs a new approval.
+    const read = async () => (await h.service.getTask(t.id)).operationalPlan!.id;
+    const first = await read();
+    await h.service.approveOperationalPlan(t.id, 'lead', first);
+    // A changed plan needs a new approval, and the old one cannot be used for it.
     await h.service.attachOperationalPlan(t.id, 'ops', { ...plan, steps: 'something else' });
     expect((await h.service.getTask(t.id)).operationalPlan).toMatchObject({ approvedAt: null });
-    await h.service.approveOperationalPlan(t.id, 'lead');
+    await expect(h.service.approveOperationalPlan(t.id, 'lead', first)).rejects.toThrow(/read it again/);
+    expect((await h.service.getTask(t.id)).operationalPlan).toMatchObject({ approvedAt: null });
+    await h.service.approveOperationalPlan(t.id, 'lead', await read());
     await h.service.retryTask(t.id, 'me');
     expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
     const types = (await h.service.taskDetail(t.id)).audit.map((e) => e.type);

@@ -123,6 +123,7 @@ export interface Task {
   implementerProvider: string | null;
   reviewerProvider: string | null;
   operationalPlan: {
+    id: string;
     steps: string;
     rollback: string;
     verification: string;
@@ -302,6 +303,7 @@ export interface SkillList {
     description: string;
     version: number;
     origin: SkillOrigin;
+    checksum: string;
     text: string;
     used: {
       knowledgeId: string;
@@ -450,6 +452,8 @@ export interface Release {
   readiness: ReadinessCheck[];
   reason: string | null;
   createdAt: string;
+  /** Names the version that was read, when it is approved. */
+  updatedAt: string;
 }
 export interface Deployment {
   id: string;

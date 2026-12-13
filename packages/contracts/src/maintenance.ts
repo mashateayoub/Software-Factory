@@ -47,6 +47,8 @@ export const ScannerFindingSchema = z.object({
   detail: z.string().max(2_000),
   /** How many times it occurs; a fix has to bring this down. */
   count: z.number().int().positive(),
+  /** The files that have to change; empty for a package, which the factory updates itself. */
+  files: z.array(z.string()),
   /** Other packages, images or files with the same problem, and how often it occurs in all of them. */
   elsewhere: z.array(z.string()),
   total: z.number().int().positive(),

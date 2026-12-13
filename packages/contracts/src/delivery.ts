@@ -131,6 +131,8 @@ export const ReleaseCreateSchema = z.object({
   /** Leave out to have it proposed from what changed. */
   version: VersionSchema.optional(),
 });
+/** `updatedAt` of the release as it was read: an edit made since is not approved with it. */
+export const ReleaseApprovalSchema = z.object({ seen: z.iso.datetime() });
 export const ReleaseUpdateSchema = z.object({
   version: VersionSchema.optional(),
   rollback: z.string().trim().min(1).max(10_000).optional(),

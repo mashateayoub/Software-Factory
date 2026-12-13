@@ -215,6 +215,20 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     expect(JSON.stringify(await h.store.listAudit({ projectId: h.projectId }))).not.toContain('hunter2');
   });
 
+  it('a release is approved as it was read, not as somebody edited it since', async () => {
+    const h = await setup();
+    const r = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    const read = await h.delivery.get(r.id);
+    await new Promise((ok) => setTimeout(ok, 5));
+    const edited = await h.delivery.edit(r.id, 'other', { rollback: 'Delete everything' });
+    await expect(h.delivery.approve(r.id, 'lead', read.updatedAt)).rejects.toThrow(
+      /edited after you read it/,
+    );
+    expect((await git(h.repo, ['tag', '--list'])).stdout).toBe('');
+    expect((await h.delivery.approve(r.id, 'lead', edited.updatedAt)).state).toBe('RELEASED');
+  });
+
   it('a request made before another release went live is refused, so a failure never goes back too far', async () => {
     const h = await setup();
     const one = await released(h);

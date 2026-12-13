@@ -99,7 +99,11 @@ function OperationalPlanCard({ task }: { task: Task }) {
             {early && (
               <div className="flex gap-2">
                 {!plan.approvedAt && (
-                  <Button size="sm" disabled={approve.isPending} onClick={() => approve.mutate({})}>
+                  <Button
+                    size="sm"
+                    disabled={approve.isPending}
+                    onClick={() => approve.mutate({ plan: plan.id })}
+                  >
                     Approve plan
                   </Button>
                 )}

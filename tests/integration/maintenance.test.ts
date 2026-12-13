@@ -1,5 +1,5 @@
 // Looking after existing software: what each workflow has to prove (ADR 0024).
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -201,6 +201,32 @@ describe.each(stores)('maintenance workflows: %s', (_n, make) => {
     expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
     const { gates } = await h.service.taskDetail(t.id);
     expect(gates.map((g) => g.result.summary).join('\n')).toContain(`${finding.id} in lodash is gone`);
+  });
+
+  it('image patch: the task may change the files that name the image', async () => {
+    const h = await setup(make, () => ({
+      edits: [
+        { path: 'compose.yml', content: 'services:\n  a:\n    image: app:fixed\n' },
+        { path: 'deploy/compose.yml', content: 'services:\n  b:\n    image: app:fixed\n' },
+      ],
+      structuredOutput: report(''),
+    }));
+    mkdirSync(join(h.repo, 'deploy'));
+    await commit(h.repo, {
+      'compose.yml': 'services:\n  a:\n    image: app:old\n',
+      'deploy/compose.yml': 'services:\n  b:\n    image: app:old\n',
+    });
+    const t = await h.maintenance.start(
+      h.projectId,
+      {
+        workflow: 'security-patch',
+        finding: { scan: 'infrastructure', id: 'CVE-1', subject: 'app:old' },
+      },
+      'me',
+    );
+    expect(t.allowedPaths).toEqual(['compose.yml', 'deploy/compose.yml']);
+    (h.orchestrator as unknown as { deps: { docker: string } }).deps.docker = DOCKER;
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
   });
 
   it('dependency update: notes reach the reviewer as untrusted; broken tests never reach an approval', async () => {

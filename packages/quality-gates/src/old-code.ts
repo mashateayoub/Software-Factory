@@ -231,6 +231,7 @@ export async function scanCommit(
       out.findings.push({
         ...f,
         scan,
+        files: f.files ?? (scan === 'dependencies' ? [] : [f.subject]),
         detail: redactSecrets(f.detail).slice(0, 2_000),
         elsewhere: same.filter((x) => x !== f).map((x) => x.subject),
         total: same.reduce((n, x) => n + x.count, 0),

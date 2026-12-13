@@ -29,6 +29,8 @@ export interface ScanFinding {
   id: string;
   /** The package, file or image it is in. */
   subject: string;
+  /** The files to change, when the subject is not one itself. */
+  files?: string[];
   severity: ScannerSeverity;
   /** Where and what, for a person and for the repairing agent. */
   detail: string;

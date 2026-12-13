@@ -909,6 +909,7 @@ export class FactoryService {
     const updated = await this.store.updateTask(taskId, {
       operationalPlan: {
         ...plan,
+        id: randomUUID(),
         attachedBy: actor,
         attachedAt: new Date().toISOString(),
         approvedBy: null,
@@ -926,20 +927,25 @@ export class FactoryService {
     return updated;
   }
 
-  async approveOperationalPlan(taskId: string, actor: string) {
+  /** `seen` is the plan the person read. */
+  async approveOperationalPlan(taskId: string, actor: string, seen: string) {
     const task = await this.getTask(taskId);
     const plan = task.operationalPlan;
     if (!plan) throw new FactoryError('VALIDATION_FAILED', `${task.key} has no operational plan`);
+    if (plan.id !== seen)
+      throw new FactoryError('INVALID_TRANSITION', 'the plan was changed after you read it: read it again');
     if (plan.approvedAt) return task;
-    const updated = await this.store.updateTask(taskId, {
-      operationalPlan: { ...plan, approvedBy: actor, approvedAt: new Date().toISOString() },
-    });
+    const updated = await this.store.updateTask(
+      taskId,
+      { operationalPlan: { ...plan, approvedBy: actor, approvedAt: new Date().toISOString() } },
+      { operationalPlan: plan.id },
+    );
     await this.publishAudit(
       makeEvent(
         'task.operational_plan.approved',
         { projectId: task.projectId, taskId, correlationId: randomUUID() },
         actor,
-        { key: task.key, attachedBy: plan.attachedBy },
+        { key: task.key, plan: plan.id, attachedBy: plan.attachedBy },
       ),
     );
     return updated;
@@ -1330,6 +1336,12 @@ export class FactoryService {
       throw new FactoryError(
         'VALIDATION_FAILED',
         'the text of a skill comes from its files: change them, raise the version and import it again',
+      );
+    // A lesson that was edited since it was proposed: say which text is approved.
+    if (before.status === 'proposed' && patch.status === 'active' && before.version > 1 && !version)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `this entry was edited: approve version ${before.version} by its number, after reading it`,
       );
     const entry = await this.store.updateKnowledge(
       id,

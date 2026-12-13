@@ -70,8 +70,12 @@ export function Knowledge({
     void qc.invalidateQueries({ queryKey: ['instructions', projectId] });
     void qc.invalidateQueries({ queryKey: ['context'] }); // task context previews depend on knowledge
   };
-  const setStatus = useMutation<KnowledgeEntry, ApiError, { id: string; status: KnowledgeEntry['status'] }>({
-    mutationFn: ({ id, status }) => api.patch(`/knowledge/${id}`, { status }),
+  const setStatus = useMutation<
+    KnowledgeEntry,
+    ApiError,
+    { id: string; version: number; status: KnowledgeEntry['status'] }
+  >({
+    mutationFn: ({ id, ...body }) => api.patch(`/knowledge/${id}`, body),
     onSuccess: (k) => {
       toast.success(k.status === 'active' ? `"${k.title}" is now given to agents` : `"${k.title}" archived`);
       refresh();
@@ -127,7 +131,7 @@ export function Knowledge({
                   <div className="mt-3 flex gap-2">
                     <Button
                       size="sm"
-                      onClick={() => setStatus.mutate({ id: k.id, status: 'active' })}
+                      onClick={() => setStatus.mutate({ id: k.id, version: k.version, status: 'active' })}
                       disabled={setStatus.isPending}
                     >
                       <Check /> Approve
@@ -135,7 +139,7 @@ export function Knowledge({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setStatus.mutate({ id: k.id, status: 'archived' })}
+                      onClick={() => setStatus.mutate({ id: k.id, version: k.version, status: 'archived' })}
                       disabled={setStatus.isPending}
                     >
                       <X /> Dismiss
@@ -214,7 +218,7 @@ export function Knowledge({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => setStatus.mutate({ id: k.id, status: 'archived' })}
+                      onClick={() => setStatus.mutate({ id: k.id, version: k.version, status: 'archived' })}
                     >
                       Archive
                     </Button>
@@ -390,7 +394,7 @@ function Skills({ projectId, onChanged }: { projectId: string; onChanged: () => 
     queryKey: ['skills', projectId],
     queryFn: () => api.get<SkillList>(`/projects/${projectId}/skills`),
   });
-  const use = useMutation<KnowledgeEntry, ApiError, { id: string; origin: string }>({
+  const use = useMutation<KnowledgeEntry, ApiError, { id: string; origin: string; checksum: string }>({
     mutationFn: (body) => api.post(`/projects/${projectId}/skills`, body),
     onSuccess: (k) => {
       toast.success(`"${k.title}" is now given to agents`);
@@ -428,7 +432,7 @@ function Skills({ projectId, onChanged }: { projectId: string; onChanged: () => 
               size="sm"
               variant="outline"
               aria-label={`${s.update ? 'Update' : 'Use'} ${s.name}`}
-              onClick={() => use.mutate({ id: s.id, origin: s.origin })}
+              onClick={() => use.mutate({ id: s.id, origin: s.origin, checksum: s.checksum })}
               disabled={use.isPending}
             >
               {s.update ? 'Update' : 'Use'}

@@ -337,7 +337,11 @@ function ReleasePanel(props: {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => approve.mutate({ path: `/releases/${r.id}/approve` })}>
+            <AlertDialogAction
+              onClick={() =>
+                approve.mutate({ path: `/releases/${r.id}/approve`, body: { seen: r.updatedAt } })
+              }
+            >
               Release
             </AlertDialogAction>
           </AlertDialogFooter>

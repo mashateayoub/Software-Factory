@@ -300,6 +300,9 @@ const ordered = (v: unknown): unknown =>
       : v;
 export const sameContent = (a: KnowledgeContent, b: KnowledgeContent) =>
   JSON.stringify(ordered(knowledgeContent(a))) === JSON.stringify(ordered(knowledgeContent(b)));
+export const editedRelease = (version: string) =>
+  `release ${version} was edited after you read it: read it again`;
+
 /** Refuse a change of a deleted entry, or of one that changed since it was read. */
 export function assertChangeable(k: KnowledgeRecord, expected?: number) {
   if (k.status === 'deleted') throw new FactoryError('INVALID_TRANSITION', 'this entry was deleted');
@@ -477,7 +480,12 @@ export interface FactoryStore {
     audit: FactoryEvent,
     patch?: Partial<TaskRecord>,
   ): Promise<TaskRecord>;
-  updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>): Promise<TaskRecord>;
+  updateTask(
+    id: string,
+    patch: Partial<Omit<TaskRecord, 'id' | 'state'>>,
+    /** Refuse when the task has another operational plan than this by now. */
+    expected?: { operationalPlan: string },
+  ): Promise<TaskRecord>;
 
   getStep(taskId: string, runNumber: number, name: string, cycle: number): Promise<StepRecord | null>;
   completeStep(step: Omit<StepRecord, 'completedAt'>): Promise<StepRecord>;
@@ -625,6 +633,8 @@ export interface FactoryStore {
     from: ReleaseState,
     patch: Partial<Release>,
     audit: FactoryEvent,
+    /** `updatedAt` of the version someone read: refuse when it was edited since. */
+    seen?: string,
   ): Promise<Release>;
   createDeployment(d: Deployment, audit: FactoryEvent): Promise<Deployment>;
   getDeployment(id: string): Promise<Deployment | null>;

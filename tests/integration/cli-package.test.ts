@@ -31,6 +31,17 @@ describe('the packed command', () => {
     expect(readdirSync(join(out, 'package'))).not.toContain('node_modules');
   });
 
+  it('its own version does not hide the --version of other commands', async () => {
+    // Nothing listens there: reaching for the API is the proof that the command was understood.
+    const bin = ['node', join(out, 'package/factory.mjs'), '--api', 'http://127.0.0.1:9'];
+    for (const args of [
+      ['release', 'prepare', '--project', 'x', '--version', '1.2.3'],
+      ['prompts', 'show', 'a', '--version', '2'],
+      ['knowledge', 'approve', 'x', '--version', '2'],
+    ])
+      await expect(run([...bin, ...args])).rejects.toThrow(/cannot reach factory API/);
+  });
+
   it.skipIf(!docker && !required)(
     'installs on a clean Node 20 machine without a network, and its doctor says what is missing',
     async () => {

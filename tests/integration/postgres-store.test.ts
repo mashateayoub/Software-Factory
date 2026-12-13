@@ -425,6 +425,31 @@ describe.skipIf(!enabled)('M8 specifications on PostgreSQL', () => {
   });
 });
 
+describe.skipIf(!enabled)('approving what was read, on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('a plan attached at the same time is never approved by it', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({ store, implement: () => ({}), review: () => ({}) });
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    const plan = { steps: 'a', rollback: 'b', verification: 'c' };
+    for (let i = 0; i < 10; i++) {
+      const read = (await h.service.attachOperationalPlan(t.id, 'ops', plan)).operationalPlan!.id;
+      await Promise.allSettled([
+        h.service.approveOperationalPlan(t.id, 'lead', read),
+        h.service.attachOperationalPlan(t.id, 'ops', { ...plan, steps: `other ${i}` }),
+      ]);
+      const now = (await store.getTask(t.id))!.operationalPlan!;
+      if (now.id !== read) expect(now).toMatchObject({ steps: `other ${i}`, approvedAt: null });
+    }
+    // Straight at the store, with a plan that is gone.
+    await expect(
+      store.updateTask(t.id, { operationalPlan: null }, { operationalPlan: randomUUID() }),
+    ).rejects.toThrow(/read it again/);
+    expect((await store.getTask(t.id))!.operationalPlan).not.toBeNull();
+  });
+});
+
 describe.skipIf(!enabled)('releases and deployments on PostgreSQL', () => {
   afterAll(async () => prisma.$disconnect());
 

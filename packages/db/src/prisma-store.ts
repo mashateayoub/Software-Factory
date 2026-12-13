@@ -26,6 +26,7 @@ import {
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
 import {
   assertChangeable,
+  editedRelease,
   editedSince,
   knowledgeContent,
   nextKeyAfter,
@@ -540,7 +541,21 @@ export class PrismaFactoryStore implements FactoryStore {
       return toTask(await tx.task.findUniqueOrThrow({ where: { id }, include: TASK_INCLUDE }));
     });
   }
-  async updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>) {
+  async updateTask(
+    id: string,
+    patch: Partial<Omit<TaskRecord, 'id' | 'state'>>,
+    expected?: { operationalPlan: string },
+  ) {
+    if (expected) {
+      // One statement that looks and writes: a plan attached at the same time is never approved by it.
+      const done = await this.prisma.task.updateMany({
+        where: { id, operationalPlan: { path: ['id'], equals: expected.operationalPlan } },
+        data: taskPatch(patch) as Prisma.TaskUpdateManyMutationInput,
+      });
+      if (done.count !== 1)
+        throw new FactoryError('INVALID_TRANSITION', 'the plan was changed after you read it: read it again');
+      return toTask(await this.prisma.task.findUniqueOrThrow({ where: { id }, include: TASK_INCLUDE }));
+    }
     return toTask(
       await this.prisma.task.update({ where: { id }, data: taskPatch(patch), include: TASK_INCLUDE }),
     );
@@ -1058,16 +1073,27 @@ export class PrismaFactoryStore implements FactoryStore {
       toRelease,
     );
   }
-  async transitionRelease(id: string, from: ReleaseState, patch: Partial<Release>, audit: FactoryEvent) {
+  async transitionRelease(
+    id: string,
+    from: ReleaseState,
+    patch: Partial<Release>,
+    audit: FactoryEvent,
+    seen?: string,
+  ) {
     return toRelease(
       await this.prisma.$transaction(async (tx) => {
-        const done = await tx.release.updateMany({ where: { id, state: from }, data: releaseData(patch) });
+        const done = await tx.release.updateMany({
+          where: { id, state: from, ...(seen !== undefined ? { updatedAt: new Date(seen) } : {}) },
+          data: releaseData(patch),
+        });
         const row = await tx.release.findUnique({ where: { id } });
         if (!row) throw new FactoryError('NOT_FOUND', `release ${id}`);
         if (done.count !== 1)
           throw new FactoryError(
             'INVALID_TRANSITION',
-            `release ${row.version} is ${row.state}, expected ${from}`,
+            row.state === from
+              ? editedRelease(row.version)
+              : `release ${row.version} is ${row.state}, expected ${from}`,
           );
         await tx.auditEvent.create({ data: auditData(audit) });
         return row;

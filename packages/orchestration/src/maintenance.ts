@@ -164,7 +164,7 @@ export class MaintenanceWorkflow {
             title: `Fix ${finding.id} in ${finding.subject}`.slice(0, 200),
             objective: `Remove the cause of this finding: ${finding.detail}`,
             description: description(`Reported by the ${finding.scan} scan, ${finding.severity}.`),
-            allowedPaths: [...new Set([finding.subject, ...m.allowedPaths])],
+            allowedPaths: [...new Set([...finding.files, ...m.allowedPaths])],
           },
           actor,
           undefined,

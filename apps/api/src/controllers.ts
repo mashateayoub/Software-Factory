@@ -16,7 +16,14 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { z } from 'zod';
-import { FactoryError, ReleaseCreateSchema, ReleaseUpdateSchema, TaskStateSchema } from '@factory/contracts';
+import {
+  FactoryError,
+  OperationalPlanApprovalSchema,
+  ReleaseApprovalSchema,
+  ReleaseCreateSchema,
+  ReleaseUpdateSchema,
+  TaskStateSchema,
+} from '@factory/contracts';
 import type { EventBus, FactoryService } from '@factory/orchestration';
 import { actorOf } from './http.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
@@ -224,8 +231,8 @@ export class TasksController {
     return this.svc.attachOperationalPlan(id, actorOf(h), body);
   }
   @Post(':id/operational-plan/approve')
-  approvePlan(@Param('id') id: string, @Headers() h: H) {
-    return this.svc.approveOperationalPlan(id, actorOf(h));
+  approvePlan(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.approveOperationalPlan(id, actorOf(h), OperationalPlanApprovalSchema.parse(body).plan);
   }
   /** Accept tests this change removed, skipped or weakened. */
   @Post(':id/accept-tests')
@@ -342,8 +349,8 @@ export class DeliveryController {
     return this.c.delivery.edit(id, actorOf(h), ReleaseUpdateSchema.parse(body));
   }
   @Post('releases/:id/approve')
-  approve(@Param('id') id: string, @Headers() h: H) {
-    return this.c.delivery.approve(id, actorOf(h));
+  approve(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.approve(id, actorOf(h), ReleaseApprovalSchema.parse(body).seen);
   }
   @Post('releases/:id/reject')
   reject(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {

@@ -68,4 +68,9 @@ export const ImportedSkillSchema = z.object({
 });
 export type ImportedSkill = z.infer<typeof ImportedSkillSchema>;
 
-export const SkillImportSchema = z.object({ id: z.string().min(1), origin: SkillOriginSchema });
+export const SkillImportSchema = z.object({
+  id: z.string().min(1),
+  origin: SkillOriginSchema,
+  /** Of the text that was read: another one is refused. */
+  checksum: z.string().optional(),
+});
