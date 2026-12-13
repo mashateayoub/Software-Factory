@@ -1,9 +1,8 @@
 /**
  * Acceptance of milestones 6, 7 and 8 against the original roadmap (docs/acceptance/m6-m8.md).
  *
- * - `it` proves something delivered, end to end with the mock provider.
- * - `it.todo` is a required deliverable with nothing to test yet. Replace it with a real test and update
- *   the audit once the gap is closed.
+ * Each test proves one deliverable of the roadmap, end to end with the mock provider. The details are in the
+ * test files the audit names.
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -11,16 +10,28 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { architectureViolations, indexCommit } from '@factory/code-index';
 import { ArchitecturePolicySchema, DEFAULT_QUALITY, NO_EXTRA } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
-import { riskRequirement } from '@factory/domain';
-import { JobWorker, makeEvent } from '@factory/orchestration';
-import { buildPrompt } from '@factory/provider-sdk';
+import { componentDiagram, entityDiagram, openApi, riskRequirement } from '@factory/domain';
+import { JobWorker, MaintenanceWorkflow, ProjectMemory, makeEvent } from '@factory/orchestration';
+import { CodexProvider } from '@factory/codex-provider';
+import { ContainerLauncher, buildPrompt } from '@factory/provider-sdk';
+import type { PullRequestHost } from '@factory/workspace-manager';
+import { agentLauncher } from '../../apps/api/src/container.js';
 import { architectureGate, runGates, scanInfrastructure, scannerGate } from '@factory/quality-gates';
 import { repository } from '../../packages/code-index/test/support.js';
-import { CORRECT_MATH, approve, createHarness, implReport, multiplyTask } from '../support/harness.js';
+import {
+  CORRECT_MATH,
+  approve,
+  createHarness,
+  implReport,
+  multiplyTask,
+  type Harness,
+} from '../support/harness.js';
+import { makeRequest } from '../support/request.js';
+import { richDesign, richProduct } from '../support/rich-design.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -32,6 +43,9 @@ const harness = () =>
     }),
     review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
   });
+
+const memoryOf = (h: Harness) =>
+  new ProjectMemory({ store: h.store, service: h.service, bus: h.bus, skillsDir: join(root, 'skills') });
 
 /** A fresh rule pack, so that the test does not download one. */
 function rulesCache(): string {
@@ -109,9 +123,62 @@ describe('M6 knowledge and skills', () => {
     }
   });
 
-  it.todo('skills registry: input/output contract, tool needs, validation, version, starter skills');
-  it.todo('project memory: versions of an entry, expiry, stale detection, deletion');
-  it.todo('context retrieval: repository symbol search and file dependency analysis');
+  it('skills registry: a contract, a version and validation; starter skills a project can use', async () => {
+    const h = await harness();
+    const memory = memoryOf(h);
+    const { skills, invalid } = await memory.skills(h.projectId);
+    expect(invalid).toEqual([]);
+    expect(skills.length).toBeGreaterThanOrEqual(8);
+    for (const s of skills)
+      for (const part of [s.inputs, s.outputs, s.tools, s.validation, s.checksum])
+        expect(part.length).toBeGreaterThan(0);
+    const k = await memory.importSkill(h.projectId, { id: 'unit-tests', origin: 'factory' }, 'lead');
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    await h.service.runNow(t.id);
+    const { executions } = await h.service.taskDetail(t.id);
+    for (const e of executions)
+      expect(e.contextManifest!.find((m) => m.id === k.id)).toMatchObject({ kind: 'skill', version: 1 });
+  });
+
+  it('project memory: what an agent was told stays known; outdated, expired and deleted text is not used', async () => {
+    const h = await harness();
+    const memory = memoryOf(h);
+    const k = await h.service.createKnowledge(
+      h.projectId,
+      { kind: 'convention', title: 'Rounding', body: 'Round up.', appliesTo: ['src/**'] },
+      'lead',
+    );
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    await h.service.runNow(t.id);
+    const used = (await h.service.taskDetail(t.id)).executions[0]!;
+    await h.service.updateKnowledge(
+      k.id,
+      { body: 'Round down.', appliesTo: ['gone/**'], expiresAt: new Date(0).toISOString() },
+      'lead',
+    );
+    expect(await memory.givenTo(used.id)).toMatchObject([{ version: 1, body: 'Round up.' }]);
+    expect((await memory.review(h.projectId))[0]!.reasons).toEqual([
+      expect.stringContaining('expired'),
+      'no file matches gone/** any more',
+    ]);
+    expect((await h.service.contextPreview(t.id)).manifest.filter((m) => m.source === 'knowledge')).toEqual(
+      [],
+    );
+    await memory.remove(k.id, 'lead');
+    expect(await memory.givenTo(used.id)).toMatchObject([{ title: 'Rounding', body: null }]);
+  });
+
+  it('context retrieval: the symbols a task names, who uses them and their tests, with the reason', async () => {
+    const h = await harness();
+    const t = await h.service.createTask(multiplyTask(h.projectId, { title: 'Change add' }), 'me');
+    const { manifest, items } = await h.service.contextPreview(t.id);
+    expect(manifest.filter((m) => m.source === 'code').map((m) => [m.title, m.reason])).toEqual([
+      ['src/math.js add', 'defines add, which the task names'],
+      ['test/add.test.js', 'tests add'],
+    ]);
+    expect(items.find((i) => i.kind === 'code')).toMatchObject({ trusted: false });
+  });
+
   it('prompts are versioned, and every execution names the exact versions it was given', async () => {
     const h = await harness();
     const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
@@ -124,7 +191,21 @@ describe('M6 knowledge and skills', () => {
     }
   });
 
-  it.todo('provider-specific instruction files (AGENTS.md, CLAUDE.md) generated from one source');
+  it('AGENTS.md and CLAUDE.md come from one source, as a reviewed change', async () => {
+    const h = await harness();
+    const memory = memoryOf(h);
+    await h.service.createKnowledge(
+      h.projectId,
+      { kind: 'convention', title: 'Named exports', body: 'No default exports.' },
+      'lead',
+    );
+    const { files } = await memory.instructions(h.projectId);
+    expect(files[0]!.content).toContain('No default exports.');
+    expect(files[1]!.content).toContain('@AGENTS.md');
+    expect(files[1]!.content).not.toContain('No default exports.');
+    const t = await memory.proposeInstructions(h.projectId, 'me');
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
+  });
 });
 
 describe('M7 quality and security', () => {
@@ -257,14 +338,220 @@ describe('M7 quality and security', () => {
     await prisma.$disconnect();
   });
 
-  it.todo('agent CLIs run in a dedicated container rather than on the host');
+  // What a hostile agent can reach from there is tested with real containers in agent-sandbox.test.ts.
+  it('agent CLIs can run in a container of their own, and then never on the host instead', async () => {
+    const h = await harness();
+    const launch = (mode: string) =>
+      agentLauncher({ FACTORY_AGENT_SANDBOX: mode } as NodeJS.ProcessEnv, h.store, h.bus);
+    expect(launch('host')).toBeNull();
+    expect(() => launch('contaner')).toThrow(/must be host or container/);
+    expect(launch('container')!.description).toContain('software-factory-agent');
+    const broken = new ContainerLauncher({
+      image: 'x',
+      seccompProfile: 'x',
+      home: mkdtempSync(join(tmpdir(), 'acceptance-agent-')),
+      docker: '/nonexistent/docker',
+    });
+    const codex = new CodexProvider({ launcher: broken });
+    expect(await codex.healthCheck()).toMatchObject({ status: 'unavailable' });
+    await expect(broken.open({ provider: 'codex', request: makeRequest(), env: {} })).rejects.toThrow(
+      /agent sandbox could not start/,
+    );
+  });
 });
 
 describe('M8 complete lifecycle', () => {
-  it.todo('architecture output: diagrams, data model, API contracts, threat model');
-  it.todo('product backlog: epics and user stories above tasks, with estimated complexity');
-  it.todo('CI/CD: generate a pipeline for a project and require its result before merging');
-  it.todo('release preparation: version, changelog, SBOM, evidence, rollback plan, readiness report');
-  it.todo('staging deployment behind an approval, with health checks and rollback (gate G)');
-  it.todo('maintenance workflows: bug reproduction, dependency updates, security patches');
+  const designed = async () => {
+    const h = await createHarness({
+      implement: () => ({}),
+      review: () => ({}),
+      specify: (req) => ({
+        structuredOutput:
+          req.role === 'product-manager'
+            ? richProduct
+            : req.role === 'solution-architect'
+              ? richDesign()
+              : { verdict: 'sound', summary: 'ok', findings: [], edgeCases: [] },
+      }),
+    });
+    const spec = await h.service.createSpecification(
+      { projectId: h.projectId, title: 'Notes', idea: 'Notes' },
+      'owner',
+    );
+    expect((await h.specifications.run(spec.id)).state).toBe('REVIEW_PENDING');
+    return { h, spec, design: (await h.service.specificationDetail(spec.id)).design! };
+  };
+
+  it('architecture output: diagrams, data model, API contracts, threat model', async () => {
+    const { design } = await designed();
+    expect(componentDiagram(design, 'containers', 'Notes')).toContain('flowchart');
+    expect(entityDiagram(design.dataModel)).toContain('erDiagram');
+    expect(openApi('Notes', design.api, design.dataModel)).toMatchObject({
+      openapi: expect.stringMatching(/^3\./),
+    });
+    expect(design.threats.length).toBeGreaterThan(0);
+    expect(design.testing).not.toBe('');
+  });
+
+  it('product backlog: epics and user stories above tasks, with estimated complexity', async () => {
+    const { h, spec, design } = await designed();
+    expect(design.stories.length).toBeGreaterThan(0);
+    for (const t of design.tasks) {
+      expect(design.stories.map((s) => s.id)).toContain(t.storyId);
+      expect(t.complexity).toMatchObject({ size: expect.any(String), reason: expect.any(String) });
+    }
+    const { tasks } = await h.service.approveSpecification(spec.id, 'owner');
+    expect(tasks.map((t) => t.task.planRef).sort()).toEqual(design.tasks.map((t) => t.ref).sort());
+  });
+
+  it('CI/CD: a pipeline is generated for a project, and a failing one keeps a task from completing', async () => {
+    const h = await harness();
+    const t = await h.service.proposePipeline(h.projectId, 'me', { system: 'github-actions' });
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
+
+    // Merged on the host, but its required check has not passed: the task is not complete.
+    let state: 'pending' | 'success' = 'pending';
+    const pr = { number: 1, url: 'https://x/1', headSha: null };
+    let mergeCommit: string | null = null;
+    const now = () => ({ ...pr, mergeCommit, state: mergeCommit ? ('MERGED' as const) : ('OPEN' as const) });
+    const host: PullRequestHost = {
+      findOpen: async () => null,
+      create: async () => now(),
+      view: async () => now(),
+      checks: async () => [{ name: 'ci', state, url: null }],
+      failureLog: async () => null,
+    };
+    const p = await createHarness({
+      implement: () => ({
+        edits: [{ path: 'src/math.js', content: CORRECT_MATH }],
+        structuredOutput: implReport(),
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      withRemote: true,
+      integration: { mode: 'pull-request' },
+      pullRequests: host,
+    });
+    const integration = { mode: 'pull-request', remote: 'origin', draft: true, requiredChecks: ['ci'] };
+    await p.service.updateProject(p.projectId, { integration }, 'me');
+    const task = await p.service.createTask(multiplyTask(p.projectId), 'me');
+    await p.service.runNow(task.id);
+    const [a] = await p.service.listApprovals({ taskId: task.id, status: 'pending' });
+    await p.service.decideApproval(a!.id, 'approve', 'me', null);
+    await p.service.mergeNow(task.id, 'me');
+    mergeCommit = execFileSync('git', ['-C', p.repo, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    await p.service.syncPullRequests();
+    expect((await p.service.getTask(task.id)).state).toBe('MERGING');
+    state = 'success';
+    await p.service.syncPullRequests();
+    expect((await p.service.getTask(task.id)).state).toBe('COMPLETED');
+  });
+
+  it('release and staging: evidence, approval, health check and automatic way back (gate G)', async () => {
+    // The stand-in host keeps what it runs in a file; the second version never becomes healthy.
+    const tmp = mkdtempSync(join(tmpdir(), 'acceptance-host-'));
+    vi.stubEnv('TMPDIR', tmp);
+    let bad = 'none';
+    const running = () =>
+      (
+        JSON.parse(readFileSync(join(tmp, `factory-${h.projectId.slice(0, 8)}-staging.json`), 'utf8')) as {
+          running: { version: string } | null;
+        }
+      ).running?.version;
+    const h: Harness = await createHarness({
+      implement: () => ({}),
+      review: () => ({}),
+      delivery: {
+        docker: join(root, 'tests/fixtures/scanner-bin/docker'),
+        probeEveryMs: 10,
+        probe: async () => running() !== bad,
+      },
+    });
+    const commit = (files: Record<string, string>, message: string) => {
+      for (const [p, text] of Object.entries(files)) writeFileSync(join(h.repo, p), text);
+      const who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+      execFileSync('git', ['-C', h.repo, 'add', '-A']);
+      execFileSync('git', ['-C', h.repo, ...who, 'commit', '-qm', message]);
+    };
+    commit({ 'compose.yml': 'services:\n  app:\n    image: app:1\n' }, 'feat: compose');
+    await h.service.updateProject(
+      h.projectId,
+      {
+        delivery: {
+          build: [],
+          artifacts: [],
+          environments: [
+            {
+              name: 'staging',
+              kind: 'compose',
+              composeFile: 'compose.yml',
+              healthUrl: 'http://127.0.0.1:1/health',
+              healthTimeoutMs: 1_000,
+              dockerContext: '',
+              envFile: '',
+            },
+          ],
+        },
+      },
+      'me',
+    );
+    const worker = new JobWorker(h.store, h.orchestrator, { owner: 'w', delivery: h.delivery });
+    const work = async () => worker.process((await h.store.claimJob('w', 60_000))!);
+    const release = async () => {
+      const r = await h.delivery.create(h.projectId, 'lead');
+      await work();
+      const prepared = (await h.store.getRelease(r.id))!;
+      expect(prepared.state).toBe('REVIEW_PENDING'); // a person decides
+      expect(prepared.changelog).toContain(prepared.version);
+      expect(prepared.evidence).toBeTruthy();
+      expect(prepared.rollback).not.toBe('');
+      expect(JSON.parse(await h.delivery.sbom(r.id))).toMatchObject({ bomFormat: 'CycloneDX' });
+      return h.delivery.approve(r.id, 'lead');
+    };
+    const deploy = async (id: string) => {
+      const d = await h.delivery.requestDeployment(id, 'staging', 'lead');
+      expect(d.state).toBe('APPROVAL_PENDING');
+      await h.delivery.decideDeployment(d.id, 'approve', 'lead', null);
+      await work();
+      return (await h.store.getDeployment(d.id))!.state;
+    };
+    const first = await release();
+    expect(await deploy(first.id)).toBe('HEALTHY');
+    commit({ 'b.txt': 'b' }, 'fix: b');
+    const second = await release();
+    bad = second.version;
+    expect(await deploy(second.id)).toBe('ROLLED_BACK');
+    expect(running()).toBe(first.version);
+    vi.unstubAllEnvs();
+  });
+
+  it('maintenance: a bug fix whose test passes on the old code is refused; workflows have versions', async () => {
+    const h = await createHarness({
+      implement: (_r, i) => ({
+        edits: [
+          { path: 'src/math.js', content: `${CORRECT_MATH}// ${i}\n` },
+          {
+            path: 'test/new.test.js',
+            content:
+              "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../src/math.js';\ntest('already right', () => assert.equal(add(1, 2), 3));\n",
+          },
+        ],
+        structuredOutput: { ...implReport(), rootCause: 'unknown' },
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      config: { maxRepairCycles: 0 },
+    });
+    const maintenance = new MaintenanceWorkflow({
+      store: h.store,
+      service: h.service,
+      artifactRoot: h.artifactRoot,
+    });
+    const t = await maintenance.start(
+      h.projectId,
+      { workflow: 'bug-fix', title: 'Add is wrong', description: 'x', allowedPaths: ['src/**', 'test/**'] },
+      'me',
+    );
+    expect(t.workflow).toEqual({ id: 'bug-fix', version: 1 });
+    expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
+    expect(JSON.stringify((await h.service.taskDetail(t.id)).gates)).toContain('do not show the bug');
+  });
 });

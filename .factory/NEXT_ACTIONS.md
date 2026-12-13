@@ -1,19 +1,15 @@
 # Next actions (highest value first)
 
-**Start here:** close the M6–M8 gaps in the order listed in [docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md). All remaining work is in GitHub issues: #60 tracks M6–M8, #13 tracks M9 and #33 tracks M10. The numbered list below is older and kept for its follow-ups.
+1. **Build the reference application with the factory (#82).** Live providers, small specifications, a record of every point where a person had to step in.
+2. **One signed-in run of both CLIs in the agent container (#45):** `npm run agent:image`, set `FACTORY_AGENT_SANDBOX=container`, sign both in with the commands `factory doctor` prints, then run one small task. When it works, make it the default.
+3. **M9** (#13): evaluation, comparison of prompts and skills, and improvement from outcomes.
+4. **M10** (#33).
 
-1. ~~Register the Jenkins job.~~ Done: job `software-factory` builds `main`. Kept for reference: Put `JENKINS_USER`, `JENKINS_API_TOKEN`, `GITHUB_USER` and `GITHUB_TOKEN` (fine-grained, read-only Contents on this repository) in `~/.config/software-factory/jenkins.env` (mode 600), then run `ci/jenkins-setup.sh`. It stores the GitHub credential in Jenkins, creates the job for `main` (polled every 5 minutes) and queues a build. Secrets never appear on the command line or in output.
-2. ~~Reduce provider run cost (R5).~~ Done (ADR 0008).
-3. ~~Findings verification.~~ Done (ADR 0012).
-4. ~~M4 scheduling.~~ Done (ADR 0009). Follow-ups: per-provider concurrency limits, priority ordering of READY tasks.
-5. ~~Gate E.~~ Secret scan done (ADR 0012). Dependency (OSV) and code (Semgrep) scans done (ADR 0018).
-6. ~~M5 dashboard~~, ~~M6 knowledge and context~~ and ~~M8 specification agents~~ done (ADR 0010/0011/0013/0015). M8 follow-ups: independent architecture review on a second provider, editing a specification before approval, a requirement → task → commit traceability view. The live run of the specification pipeline is done (2026-12-11, see PROJECT_STATE).
-7. **Workspace and artifact retention policy** plus an approval-expiry sweeper.
-8. **Bundle the CLI** (esbuild) so `factory` installs without tsx.
+Smaller follow-ups: limits per provider and priorities in scheduling; updates for package managers other than npm; resolving merge conflicts on the code host.
 
 ## How to resume
 
 ```bash
-docker compose up -d db && npx prisma migrate deploy && npm test   # expect 249 passed, 2 skipped; npm run test:e2e   # 6 passed
+docker compose up -d db && npx prisma migrate deploy && npm test   # npm run test:e2e for the dashboard
 npm run api & ./apps/cli/bin/factory.mjs doctor
 ```

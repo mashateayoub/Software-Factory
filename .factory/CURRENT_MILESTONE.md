@@ -1,17 +1,16 @@
 # Current milestone
 
-**Completed:** M0–M5. **In progress:** M6, M7 and M8. An audit against the original roadmap ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-12) found 4 of their 20 deliverables delivered, 9 partial and 7 missing. Since then versioned prompts were delivered (ADR 0019): now 5, 9 and 6.
+**Built and tested:** M0–M8. Every deliverable of M6, M7 and M8 in the roadmap has a test ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-13).
 
-Delivered so far:
+**Still open before M8 is proven in practice:**
 
-- **M0–M5:** foundation, dual-provider execution, isolated execution with independent review, the autonomous loop (merge, pull requests, planning), scheduling, and the dashboard.
-- **M7, security and isolation (ADR 0012):** container gates, the secret scan, verified findings, sandboxed agent shells.
-- **M6, knowledge and context (ADR 0013):** targeted project knowledge, budgeted context assembly, lessons learned from outcomes after human approval.
-- **M8, specification agents (ADR 0015):**
-  1. An agent organization: every role with a charter, modes, sandbox, output contract and escalation (`GET /roles`, `factory roles`).
-  2. An idea goes through the product manager, then an independent business analyst on the other provider (one bounded revision), then a solution architect. The architect's decisions and task graph are validated deterministically (one bounded repair).
-  3. A human approval creates tasks traced to requirement ids and activates the decisions as knowledge; the tasks are then scheduled as usual.
-  4. Durable `run_specification` jobs with stage checkpoints, read-only snapshots of the default branch, project budgets, cancellation and reruns with feedback.
-  5. A dashboard Specifications view, `factory spec` commands, and REST endpoints documented in OpenAPI.
+- #82: build the reference application with live providers. It needs quota and a person's approvals.
+- #45: one signed-in run of both CLIs in the agent container, then make it the default.
 
-**Next:** close the M6–M8 gaps in the order given in the audit, tracked in #60 (security scanners are done, ADR 0018). M9 and M10 are planned as GitHub issues.
+What was added on 2026-12-13, with its decision record:
+
+- **M7:** test matrix and results, architecture rules, risk policy, infrastructure scans, append-only audit (ADR 0021); agents in containers as an option (ADR 0026).
+- **M8:** detailed designs with diagrams and contracts, stories, design review, traceability (ADR 0022); pipelines, releases and staging (ADR 0023); maintenance workflows and intake (ADR 0024).
+- **M6:** skills, knowledge versions and expiry, code context by symbol, generated instruction files (ADR 0025).
+
+**Next:** #82, then M9 (#13) and M10 (#33).
