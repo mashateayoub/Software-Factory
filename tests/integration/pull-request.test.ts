@@ -227,6 +227,11 @@ describe('pull-request integration', () => {
     const repair = h.implementer.requests.filter((r) => r.mode === 'implement').at(-1)!;
     expect(JSON.stringify(repair.context)).toContain('log of job 42: expected 6 got 5');
 
+    // A person sees the same log, also after the run that repairs it.
+    expect((await h.service.taskDetail(task.id)).pipelineFailures).toMatchObject([
+      { runNumber: 1, checks: 'quality', log: expect.stringContaining('expected 6 got 5') },
+    ]);
+
     const [again] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
     await h.service.decideApproval(again!.id, 'approve', 'alice', null);
     await h.service.mergeNow(task.id, 'alice');

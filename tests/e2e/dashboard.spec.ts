@@ -701,3 +701,31 @@ test('add an existing repository, start a bug fix and a specification from a doc
   await dialog.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
 });
+
+test('a check that failed on the pull request is shown with the end of its log', async ({ page }) => {
+  const task = (await (
+    await page.request.post('/tasks', {
+      data: { projectId: await projectId(page), ...spec('Pipeline log', 'pipeline-log') },
+    })
+  ).json()) as { id: string };
+  // The end-to-end project has no code host; everything but the failure is the real answer.
+  await page.route(`**/tasks/${task.id}`, async (route) => {
+    const response = await route.fetch();
+    const pipelineFailures = [
+      {
+        runNumber: 1,
+        checks: 'quality',
+        pullRequest: 'https://github.com/o/r/pull/1',
+        log: 'Check "quality" failed\n<b>expected 6 got 5</b>',
+      },
+    ];
+    await route.fulfill({ response, json: { ...(await response.json()), pipelineFailures } });
+  });
+  await card(page, 'Backlog', 'Pipeline log').click();
+  const sheet = page.getByRole('dialog', { name: 'Pipeline log' });
+  await sheet.getByRole('tab', { name: 'Review' }).click();
+  const log = sheet.getByText('<b>expected 6 got 5</b>');
+  await expect(log).toBeHidden();
+  await sheet.getByText('Run 1 failed on the pull request: quality').click();
+  await expect(log).toBeVisible();
+});

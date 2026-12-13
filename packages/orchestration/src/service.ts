@@ -1038,7 +1038,30 @@ export class FactoryService {
       this.store.listApprovals({ taskId: id }),
       this.store.listAudit({ taskId: id, limit: 500 }),
     ]);
-    return { task, executions, gates, reviews, approvals, audit, running: this.orchestrator.isRunning(id) };
+    const runs = Array.from({ length: task.runNumber }, (_, i) => i + 1);
+    const failures = await Promise.all(runs.map((run) => this.store.getStep(id, run, 'pipeline-failure', 0)));
+    return {
+      task,
+      executions,
+      gates,
+      reviews,
+      approvals,
+      audit,
+      /** What failed on the code host, with the end of the log. */
+      pipelineFailures: failures.flatMap((f, i) =>
+        f
+          ? [
+              {
+                runNumber: runs[i]!,
+                checks: String(f.output.checks),
+                pullRequest: String(f.output.pullRequest),
+                log: String(f.output.log),
+              },
+            ]
+          : [],
+      ),
+      running: this.orchestrator.isRunning(id),
+    };
   }
 
   /** Enqueue a durable run (idempotent per task run). */
