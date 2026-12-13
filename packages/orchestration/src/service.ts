@@ -55,6 +55,7 @@ import type { ProviderRegistry } from './providers.js';
 import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
+import { toMaterials } from './materials.js';
 import { currentSpecification } from './specification-view.js';
 import { traceDocument, traceSource, traceSpecification } from './trace.js';
 import {
@@ -107,6 +108,7 @@ export class FactoryService {
     private readonly providers: ProviderRegistry,
     private readonly bus: EventBus,
     private readonly specifications?: SpecificationWorkflow,
+    private readonly readIssue?: (url: string) => Promise<{ title: string; content: string; origin: string }>,
   ) {}
 
   private async publishAudit(e: ReturnType<typeof makeEvent>) {
@@ -303,7 +305,7 @@ export class FactoryService {
     input: unknown,
     actor: string,
     trace?: TaskTrace,
-    generated?: GeneratedFile[],
+    origin: Partial<Pick<TaskRecord, 'generated' | 'workflow' | 'materials'>> = {},
   ): Promise<TaskRecord> {
     const parsed = TaskCreateSchema.parse(input);
     // A dependency listed twice is one dependency (and would violate the dependency table's key).
@@ -336,7 +338,7 @@ export class FactoryService {
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
         planning: t.planning,
-        ...(generated ? { generated } : {}),
+        ...origin,
         ...(trace
           ? {
               specificationId: trace.specificationId,
@@ -351,6 +353,17 @@ export class FactoryService {
         ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
         risk: risk.level,
         riskReasons: risk.reasons,
+        ...(origin.workflow ? { workflow: origin.workflow } : {}),
+        ...(origin.materials?.length
+          ? {
+              materials: origin.materials.map(({ id, title, origin: o, sha256 }) => ({
+                id,
+                title,
+                origin: o,
+                sha256,
+              })),
+            }
+          : {}),
       }),
     );
     let task = created;
@@ -402,6 +415,10 @@ export class FactoryService {
     for (const p of [s.authorProvider, s.criticProvider])
       if (p && !this.providers.ids().includes(p))
         throw new FactoryError('VALIDATION_FAILED', `provider ${p} is not registered`);
+    if (s.issues.length && !this.readIssue)
+      throw new FactoryError('VALIDATION_FAILED', 'reading issues is not set up in this factory');
+    // Read before anything is stored: an issue that cannot be read stops here.
+    const issues = await Promise.all(s.issues.map((url) => this.readIssue!(url)));
     const id = randomUUID();
     const key = await this.store.nextSpecificationKey(project.id);
     const created = makeEvent(
@@ -416,7 +433,12 @@ export class FactoryService {
         projectId: project.id,
         key,
         title: s.title,
-        idea: s.idea,
+        idea: s.idea.trim(),
+        sources: toMaterials([
+          ...s.documents.map((d) => ({ ...d, origin: 'document supplied by a person' })),
+          ...issues,
+        ]),
+        intake: s.intake ?? null,
         authorProvider: s.authorProvider ?? null,
         criticProvider: s.criticProvider ?? null,
         designReview: s.designReview,
@@ -1093,6 +1115,7 @@ export class FactoryService {
       files: GeneratedFile[];
     },
     actor: string,
+    origin: Partial<Pick<TaskRecord, 'workflow' | 'materials'>> = {},
   ): Promise<TaskRecord> {
     const project = await this.getProject(projectId);
     const tree = await readTree(project.repositoryPath, project.defaultBranch);
@@ -1119,7 +1142,7 @@ export class FactoryService {
       },
       actor,
       undefined,
-      files,
+      { ...origin, generated: files },
     );
   }
 

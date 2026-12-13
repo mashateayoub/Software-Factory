@@ -3,15 +3,19 @@ ALTER TABLE "Project" ADD COLUMN     "delivery" JSONB NOT NULL DEFAULT '{"build"
 ADD COLUMN     "quality" JSONB NOT NULL DEFAULT '{"architecture":{"mode":"off","rules":[]},"tests":{"matrix":[],"weakened":"warn"},"risk":{"mode":"advise","extra":{"low":{"tests":[],"scans":[],"operationalPlan":false},"medium":{"tests":[],"scans":[],"operationalPlan":false},"high":{"tests":[],"scans":[],"operationalPlan":false},"critical":{"tests":[],"scans":[],"operationalPlan":false}}}}';
 
 -- AlterTable
-ALTER TABLE "Specification" ADD COLUMN     "designReview" TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE "Specification" ADD COLUMN     "designReview" TEXT NOT NULL DEFAULT 'auto',
+ADD COLUMN     "intake" JSONB,
+ADD COLUMN     "sources" JSONB NOT NULL DEFAULT '[]';
 
 -- AlterTable
 ALTER TABLE "Task" ADD COLUMN     "acceptedTests" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "checks" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "generated" JSONB,
+ADD COLUMN     "materials" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "operationalPlan" JSONB,
 ADD COLUMN     "planRef" TEXT,
-ADD COLUMN     "weakenedTests" JSONB NOT NULL DEFAULT '[]';
+ADD COLUMN     "weakenedTests" JSONB NOT NULL DEFAULT '[]',
+ADD COLUMN     "workflow" JSONB;
 
 -- AlterTable
 ALTER TABLE "Job" ADD COLUMN     "subjectId" UUID;

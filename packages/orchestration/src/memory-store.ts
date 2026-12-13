@@ -108,6 +108,8 @@ export class InMemoryFactoryStore implements FactoryStore {
       pullRequestNumber: null,
       checks: [],
       generated: clone(t.generated ?? null),
+      workflow: clone(t.workflow ?? null),
+      materials: clone(t.materials ?? []),
       operationalPlan: null,
       weakenedTests: [],
       acceptedTests: [],
@@ -226,6 +228,8 @@ export class InMemoryFactoryStore implements FactoryStore {
     const rec: SpecificationRecord = {
       ...clone(s),
       designReview: s.designReview ?? 'auto',
+      sources: clone(s.sources ?? []),
+      intake: clone(s.intake ?? null),
       state: 'DRAFTING',
       runNumber: 1,
       stages: {},

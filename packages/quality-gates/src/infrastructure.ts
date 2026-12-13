@@ -53,6 +53,7 @@ export function composeFindings(path: string, text: string): Located[] {
       const found = (id: string, severity: ScannerSeverity, what: string) =>
         out.push({
           id,
+          subject: path,
           severity,
           key: `${id}\0${name}`,
           detail: `${id}, ${severity}: service ${name} ${what}, in ${path}`,
@@ -142,7 +143,7 @@ function introduced(base: readonly Located[], head: readonly Located[]): ScanFin
       left.set(f.key, n - 1);
       return n <= 0;
     })
-    .map(({ id, severity, detail }) => ({ id, severity, detail }));
+    .map(({ id, subject, severity, detail }) => ({ id, subject, severity, detail }));
 }
 
 /**
@@ -245,6 +246,7 @@ export async function scanInfrastructure(
         const line = m.CauseMetadata?.StartLine;
         found[side as 'base' | 'head'].push({
           id: m.ID,
+          subject: path!,
           severity: level,
           key: `${m.ID}\0${m.Message.replaceAll(path!, '')}`,
           detail: `${m.ID}, ${level}, at ${path}${line ? `:${line}` : ''}: ${m.Title}`,
@@ -286,6 +288,7 @@ export async function scanInfrastructure(
           const level = severity(v.Severity);
           return {
             id: v.VulnerabilityID,
+            subject: image,
             severity: level,
             key: `${v.VulnerabilityID}\0${v.PkgName}`,
             detail: `${image} has ${v.VulnerabilityID}, ${level}, in ${v.PkgName} ${v.InstalledVersion}${v.FixedVersion ? ` (fixed in ${v.FixedVersion})` : ''}`,
@@ -312,7 +315,7 @@ export async function scanInfrastructure(
       news.push(
         ...now
           .filter((v) => !known.has(v.key) && !seen.has(v.key) && seen.add(v.key))
-          .map(({ id, severity: s, detail }) => ({ id, severity: s, detail })),
+          .map(({ id, subject, severity: s, detail }) => ({ id, subject, severity: s, detail })),
       );
     }
     config.evidence.stdoutTail = redactSecrets(

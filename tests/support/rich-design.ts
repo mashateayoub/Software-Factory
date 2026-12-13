@@ -131,6 +131,7 @@ export const richProduct = {
       priority: 'must' as const,
       acceptanceCriteria: ['c'],
       rationale: 'r',
+      sources: [],
     },
     {
       id: 'FR-2',
@@ -139,6 +140,7 @@ export const richProduct = {
       priority: 'should' as const,
       acceptanceCriteria: ['c'],
       rationale: 'r',
+      sources: [],
     },
   ],
   successMetrics: [],

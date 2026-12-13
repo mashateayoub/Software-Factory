@@ -155,6 +155,21 @@ export function specificationCheckJob(key: string): { runNumber: number; revisio
   return m ? { runNumber: Number(m[1]), revision: Number(m[2]) } : null;
 }
 
+/** The idea with what the requester already knows about it. */
+export function describeIdea(spec: Pick<SpecificationRecord, 'idea' | 'intake' | 'sources'>): string {
+  const list = (title: string, items: readonly string[] = []) =>
+    items.length ? `\n\n${title}:\n${items.map((i) => `- ${i}`).join('\n')}` : '';
+  return [
+    spec.idea.trim() || 'See the supplied documents in the context.',
+    list('Constraints that must be respected', spec.intake?.constraints),
+    list('Assumptions made by the requester', spec.intake?.assumptions),
+    list('Questions the requester already has', spec.intake?.openQuestions),
+    spec.sources.length
+      ? `\n\nSupplied documents in the context: ${spec.sources.map((s) => `${s.id} ${s.title}`).join('; ')}`
+      : '',
+  ].join('');
+}
+
 /** Blocking critique triggers the one bounded revision. */
 const needsRevision = (a: RequirementsAnalysis) =>
   a.verdict === 'needs_revision' && a.findings.some((f) => f.severity === 'blocking');
@@ -602,7 +617,7 @@ class SpecRun {
         key: this.spec.key,
         title: this.spec.title,
         project: this.project.name,
-        idea: this.spec.idea,
+        idea: describeIdea(this.spec),
         // The critics judge the document alone.
         ...(role === 'business-analyst' || role === 'architecture-reviewer' ? {} : { feedback }),
       }),
@@ -655,6 +670,8 @@ class SpecRun {
       objective: this.spec.idea,
       acceptanceCriteria: [],
       allowedPaths: ['**'],
+      // Those who write and judge the requirements read the sources; the design follows the requirements.
+      materials: role === 'product-manager' || role === 'business-analyst' ? this.spec.sources : [],
     } as unknown as TaskRecord;
     const assembled = await assembleContext(this.deps.store, this.project, pseudoTask, 'specify', role);
     const executionId = randomUUID();

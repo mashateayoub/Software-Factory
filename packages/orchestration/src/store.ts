@@ -2,6 +2,7 @@ import type {
   AgentExecutionResult,
   Budget,
   Integration,
+  IntakeNotes,
   Sandbox,
   Scheduling,
   PlanningMode,
@@ -30,8 +31,10 @@ import type {
   Scanners,
   Quality,
   OperationalPlan,
+  SourceMaterial,
   TaskKind,
   TaskState,
+  TaskWorkflow,
 } from '@factory/contracts';
 import type { GeneratedFile } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
@@ -116,6 +119,10 @@ export interface TaskRecord {
   checks: PullRequestCheck[];
   /** Files the factory itself wrote for this task (a pipeline, instructions): no agent implements it. */
   generated: GeneratedFile[] | null;
+  /** The maintenance workflow that made this task, with its version. */
+  workflow: TaskWorkflow | null;
+  /** Documents and logs a person supplied: agents get them as untrusted context. */
+  materials: SourceMaterial[];
   /** Traceability: the approved specification this task came from, and the requirements it implements. */
   specificationId: string | null;
   requirementIds: string[];
@@ -149,6 +156,10 @@ export interface SpecificationRecord {
   authorProvider: ProviderId | null;
   criticProvider: ProviderId | null;
   designReview: 'auto' | 'always' | 'never';
+  /** Documents and issues it started from, as they were then. */
+  sources: SourceMaterial[];
+  /** Assumptions, constraints and questions the requester gave. */
+  intake: IntakeNotes | null;
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
   /**
    * A person's edited version of this run's output, if any. `revision` grows with every edit and every new
@@ -317,17 +328,24 @@ export type NewTask = Omit<
   | 'planRef'
   | 'checks'
   | 'generated'
+  | 'workflow'
+  | 'materials'
   | 'operationalPlan'
   | 'weakenedTests'
   | 'acceptedTests'
 > &
-  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds' | 'planRef' | 'generated'>>;
+  Partial<
+    Pick<
+      TaskRecord,
+      'specificationId' | 'requirementIds' | 'planRef' | 'generated' | 'workflow' | 'materials'
+    >
+  >;
 
 export type NewSpecification = Pick<
   SpecificationRecord,
   'id' | 'projectId' | 'key' | 'title' | 'idea' | 'authorProvider' | 'criticProvider' | 'createdBy'
 > &
-  Partial<Pick<SpecificationRecord, 'designReview'>>;
+  Partial<Pick<SpecificationRecord, 'designReview' | 'sources' | 'intake'>>;
 
 /**
  * Persistence port for the control plane. Implementations must make `transitionTask`

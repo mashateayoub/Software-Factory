@@ -80,6 +80,7 @@ describe('gate E: dependency scan', () => {
     expect(scan.introduced).toEqual([
       {
         id: 'GHSA-35jh-r3h4-6jhm',
+        subject: 'lodash',
         severity: 'high',
         detail: 'lodash 4.17.15 has GHSA-35jh-r3h4-6jhm (CVE-2021-23337), high 7.2, in package-lock.json',
       },

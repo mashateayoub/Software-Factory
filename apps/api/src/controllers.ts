@@ -336,6 +336,39 @@ export class DeliveryController {
   }
 }
 
+/** Repositories before they are projects (ADR 0024). */
+@Controller('repositories')
+export class RepositoriesController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  /** Reads the last commit; changes nothing. */
+  @Post('inspect')
+  inspect(@Body() body: unknown) {
+    return this.c.intake.inspect(body);
+  }
+  @Post()
+  create(@Body() body: unknown, @Headers() h: H) {
+    return this.c.intake.createRepository(body, actorOf(h));
+  }
+}
+
+/** Looking after existing software (ADR 0024). Scans and look-ups read; `start` makes a task. */
+@Controller('projects/:id')
+export class MaintenanceController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('dependencies/outdated')
+  outdated(@Param('id') id: string) {
+    return this.c.maintenance.outdated(id);
+  }
+  @Post('scan')
+  scan(@Param('id') id: string) {
+    return this.c.maintenance.scan(id);
+  }
+  @Post('maintenance')
+  start(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.maintenance.start(id, body, actorOf(h));
+  }
+}
+
 @Controller('prompts')
 export class PromptsController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -446,5 +479,7 @@ export const CONTROLLERS = [
   RolesController,
   PromptsController,
   DeliveryController,
+  MaintenanceController,
+  RepositoriesController,
   EventsController,
 ];

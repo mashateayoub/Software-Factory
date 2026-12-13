@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, ProviderIdSchema } from './common.js';
+import { DocumentInputSchema } from './maintenance.js';
 import { ArchitectureRuleSchema, TestTypeSchema } from './quality.js';
 import { TaskKindSchema } from './task.js';
 
@@ -22,6 +23,10 @@ export const RequirementSchema = z.object({
   priority: z.enum(['must', 'should', 'could']),
   acceptanceCriteria: z.array(z.string().min(1)).min(1),
   rationale: z.string(),
+  sources: z
+    .array(z.string())
+    .default([])
+    .describe('where it comes from: S1, S2, … for a supplied document, or "idea"; empty when you derived it'),
 });
 export type Requirement = z.infer<typeof RequirementSchema>;
 
@@ -284,17 +289,39 @@ export const SpecificationStageSchema = z.enum([
 ]);
 export type SpecificationStage = z.infer<typeof SpecificationStageSchema>;
 
-export const SpecificationCreateSchema = z.object({
-  projectId: IdSchema,
-  title: z.string().min(1).max(200),
-  idea: z.string().min(1).max(20_000).describe('The business idea or problem, in plain words'),
-  /** Writes the specification and the design (default: the implementer preference, Claude Code first). */
-  authorProvider: ProviderIdSchema.optional(),
-  /** Critiques it independently (default: the reviewer preference, Codex first, never the author when another is healthy). */
-  criticProvider: ProviderIdSchema.optional(),
-  /** A second provider reviews the design. auto: only when the plan is more than a few tasks. */
-  designReview: z.enum(['auto', 'always', 'never']).default('auto'),
-});
+const Notes = z.array(z.string().trim().min(1).max(1_000)).max(50).default([]);
+export const IntakeNotesSchema = z.object({ assumptions: Notes, constraints: Notes, openQuestions: Notes });
+export type IntakeNotes = z.infer<typeof IntakeNotesSchema>;
+export const IssueUrlSchema = z
+  .string()
+  .regex(
+    /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/,
+    'an address like https://github.com/owner/repo/issues/1',
+  );
+
+export const SpecificationCreateSchema = z
+  .object({
+    projectId: IdSchema,
+    title: z.string().min(1).max(200),
+    /** May be left out when documents or issues describe it. */
+    idea: z.string().max(20_000).default('').describe('The business idea or problem, in plain words'),
+    /** Markdown or plain text. Kept with its checksum; agents get it as untrusted data. */
+    documents: z.array(DocumentInputSchema).max(10).default([]),
+    /** GitHub issues to start from, read once with the user's own login. */
+    issues: z.array(IssueUrlSchema).max(5).default([]),
+    /** What the requester already knows. */
+    intake: IntakeNotesSchema.optional(),
+    /** Writes the specification and the design (default: the implementer preference, Claude Code first). */
+    authorProvider: ProviderIdSchema.optional(),
+    /** Critiques it independently (default: the reviewer preference, Codex first, never the author when another is healthy). */
+    criticProvider: ProviderIdSchema.optional(),
+    /** A second provider reviews the design. auto: only when the plan is more than a few tasks. */
+    designReview: z.enum(['auto', 'always', 'never']).default('auto'),
+  })
+  .refine((s) => s.idea.trim() || s.documents.length || s.issues.length, {
+    message: 'describe the idea, or give a document or an issue that does',
+    path: ['idea'],
+  });
 export type SpecificationCreate = z.infer<typeof SpecificationCreateSchema>;
 
 export const SpecificationDecisionSchema = z.object({ note: z.string().max(2000).optional() });

@@ -21,6 +21,7 @@ const req = (id: string, priority: 'must' | 'should' = 'must') => ({
   priority,
   acceptanceCriteria: ['x'],
   rationale: '',
+  sources: [],
 });
 const spec = (ids: Array<[string, 'must' | 'should']>): ProductSpec => ({
   title: 't',

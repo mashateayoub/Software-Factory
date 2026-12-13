@@ -1,4 +1,5 @@
-import { FactoryError } from '@factory/contracts';
+import { tmpdir } from 'node:os';
+import { FactoryError, MAX_MATERIAL_CHARS } from '@factory/contracts';
 import { minimalEnv, redactSecrets, runProcess } from '@factory/provider-sdk';
 
 /**
@@ -157,6 +158,30 @@ export class GhCliPullRequestHost implements PullRequestHost {
         `gh ${args.slice(0, 2).join(' ')} failed: ${redactSecrets((r.stderr || r.stdout).trim()).slice(-1000)}`,
       );
     return r.stdout;
+  }
+
+  /** A GitHub issue as text, read with the user's own login. Names of people are left out. */
+  async readIssue(url: string): Promise<{ title: string; content: string; origin: string }> {
+    if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(url))
+      throw new FactoryError('VALIDATION_FAILED', `not a GitHub issue address: ${url}`);
+    const o = JSON.parse(
+      await this.gh(tmpdir(), ['issue', 'view', url, '--json', 'title,body,comments']),
+    ) as { title?: unknown; body?: unknown; comments?: Array<{ body?: unknown }> };
+    if (typeof o.title !== 'string')
+      throw new FactoryError('PROVIDER_INVALID_OUTPUT', 'unexpected gh output for an issue');
+    const text = [
+      `# ${o.title}`,
+      String(o.body ?? ''),
+      ...(o.comments ?? []).map((c, i) => `## Comment ${i + 1}\n\n${String(c.body ?? '')}`),
+    ].join('\n\n');
+    return {
+      title: o.title.slice(0, 200),
+      content:
+        text.length > MAX_MATERIAL_CHARS
+          ? `${text.slice(0, MAX_MATERIAL_CHARS - 40)}\n\n(shortened by the factory)`
+          : text,
+      origin: url,
+    };
   }
 
   async findOpen(repoPath: string, head: string): Promise<PullRequest | null> {

@@ -12,6 +12,8 @@ import {
   Orchestrator,
   ProviderRegistry,
   DeliveryWorkflow,
+  MaintenanceWorkflow,
+  IntakeWorkflow,
   SpecificationWorkflow,
   type FactoryStore,
   type OrchestratorConfig,
@@ -29,6 +31,8 @@ export interface Container {
   orchestrator: Orchestrator;
   service: FactoryService;
   delivery: DeliveryWorkflow;
+  maintenance: MaintenanceWorkflow;
+  intake: IntakeWorkflow;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -99,15 +103,16 @@ export function createContainer(
     ...(env.FACTORY_MAX_BUDGET_USD ? { maxBudgetUsdPerExecution: Number(env.FACTORY_MAX_BUDGET_USD) } : {}),
     modelSettings: modelSettingsFromEnv(env),
   };
+  const github = new GhCliPullRequestHost({
+    ...(env.FACTORY_GH_PATH ? { ghPath: env.FACTORY_GH_PATH } : {}),
+  });
   const orchestrator = new Orchestrator({
     store,
     providers,
     workspaces,
     bus,
     artifactRoot,
-    pullRequests:
-      overrides.pullRequests ??
-      new GhCliPullRequestHost({ ...(env.FACTORY_GH_PATH ? { ghPath: env.FACTORY_GH_PATH } : {}) }),
+    pullRequests: overrides.pullRequests ?? github,
     config,
   });
   const specifications = new SpecificationWorkflow({
@@ -118,8 +123,12 @@ export function createContainer(
     artifactRoot,
     config,
   });
-  const service = new FactoryService(store, orchestrator, providers, bus, specifications);
+  const service = new FactoryService(store, orchestrator, providers, bus, specifications, (url) =>
+    github.readIssue(url),
+  );
   const delivery = new DeliveryWorkflow({ store, workspaces, bus, artifactRoot });
+  const intake = new IntakeWorkflow({ service, artifactRoot });
+  const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
     concurrency: num(env.FACTORY_MAX_PARALLEL_EXECUTIONS, 2),
     specifications,
@@ -134,6 +143,8 @@ export function createContainer(
     orchestrator,
     service,
     delivery,
+    maintenance,
+    intake,
     worker,
     async close() {
       await worker.stop();

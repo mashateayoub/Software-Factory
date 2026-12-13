@@ -33,6 +33,8 @@ export interface TracedRequirement {
   priority: string;
   statement: string;
   acceptanceCriteria: string[];
+  /** The documents or issues it comes from; `idea` for the typed idea. Empty: derived by the author. */
+  sources: Array<{ id: string; title: string; origin: string }>;
   tasks: string[];
   /** done: every task merged; partly: some; open: none; missing: no task at all. */
   status: 'done' | 'partly' | 'open' | 'missing';
@@ -154,6 +156,14 @@ export async function traceSpecification(
         priority: r.priority,
         statement: r.statement,
         acceptanceCriteria: r.acceptanceCriteria,
+        sources: (r.sources ?? []).map((id) => {
+          const s = spec.sources.find((x) => x.id === id);
+          return s
+            ? { id, title: s.title, origin: s.origin }
+            : id.toLowerCase() === 'idea'
+              ? { id: 'idea', title: 'The idea', origin: spec.createdBy }
+              : { id, title: 'unknown source', origin: 'not among the supplied documents' };
+        }),
         tasks: own.map((t) => t.key),
         status: !own.length
           ? 'missing'
@@ -231,6 +241,14 @@ export function traceDocument(t: Trace): string {
         );
       }),
     ].join('\n'),
+    ...(t.requirements.some((r) => r.sources.length)
+      ? [
+          `## Sources\n\n${t.requirements
+            .filter((r) => r.sources.length)
+            .map((r) => `- ${r.id}: ${r.sources.map((s) => `${s.title} (${s.origin})`).join('; ')}`)
+            .join('\n')}`,
+        ]
+      : []),
     ...(t.requirements.some((r) => r.gaps.length)
       ? [
           `## Gaps\n\n${t.requirements

@@ -145,6 +145,18 @@ export function countsFromOutput(output: string): TestCounts | null {
   return null;
 }
 
+/** Names of failed tests in the output of common runners: TAP, Vitest, Jest, Playwright, pytest, go test. */
+export function failuresFromOutput(output: string): string[] {
+  const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+  const names = [
+    ...plain.matchAll(/^\s*not ok \d+ - (.+?)(?:\s+#.*)?$/gm),
+    ...plain.matchAll(/^\s*[×✕✖✘]\s+(.+?)(?:\s+\(?[\d.]+\s?m?s\)?)?$/gm),
+    ...plain.matchAll(/^FAILED \S+::(\w+)/gm),
+    ...plain.matchAll(/^\s*--- FAIL: (\w+)/gm),
+  ].map((m) => m[1]!.trim());
+  return [...new Set(names)].slice(0, 200);
+}
+
 /** Lines added by a patch, by file. */
 export type AddedLines = ReadonlyMap<string, ReadonlySet<number>>;
 

@@ -93,6 +93,7 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'Every requirement is one testable statement with at least one acceptance criterion',
       'Priorities use must for what the idea cannot do without, should and could otherwise',
       'Anything uncertain is an assumption or an open question, never an invented fact',
+      'sources says where each requirement comes from: the ids of supplied documents (S1, S2, …) or idea; empty when you derived it yourself',
     ],
   },
   'business-analyst': {

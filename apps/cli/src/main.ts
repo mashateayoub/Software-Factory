@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import { lineDiff } from './line-diff.js';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
@@ -35,6 +36,8 @@ const out = (data: unknown, human: () => void) =>
 const table = (rows: Array<Record<string, unknown>>) =>
   rows.length ? console.table(rows) : console.log('(none)');
 const collect = (v: string, prev: string[]) => [...prev, v];
+const documents = (paths: string[]) =>
+  paths.map((p) => ({ title: p.split('/').pop()!, content: readFileSync(p, 'utf8') }));
 
 /** "D:unit:node --test" → { gate, name, argv } (argv is split on spaces; no shell is ever used). */
 function parseGate(spec: string) {
@@ -363,6 +366,34 @@ project
       ? await client().patch<Json>(`/projects/${id}`, { delivery: JSON.parse(readFileSync(o.file, 'utf8')) })
       : await client().get<Json>(`/projects/${id}`);
     console.log(JSON.stringify(p.delivery, null, 2));
+  });
+project
+  .command('inspect <path>')
+  .description('Describe an existing repository and how to work on it; changes nothing')
+  .option('--branch <branch>')
+  .action(async (path: string, o: { branch?: string }) => {
+    const r = await client().post<Json>('/repositories/inspect', { path: resolve(path), ...o });
+    out(r, () => {
+      console.log(`${r.path} at ${r.branch} ${r.commit.slice(0, 10)}: ${r.files} files`);
+      console.log([...r.languages.map((l: Json) => `${l.name} ${l.files}`), ...r.frameworks].join(', '));
+      console.log('\nCommands found (not run):');
+      table(r.project.gates.map((g: Json) => ({ gate: g.gate, name: g.name, command: g.argv.join(' ') })));
+      console.log('\nSuggested improvements:');
+      for (const i of r.improvements) console.log(`  ${i.priority.padEnd(6)} ${i.title}: ${i.why}`);
+    });
+  });
+project
+  .command('new <path>')
+  .description('Create a repository with a working baseline and register it')
+  .requiredOption('--name <name>')
+  .option('--description <text>', '', '')
+  .addOption(new Option('--template <name>').choices(['typescript', 'node']).default('typescript'))
+  .action(async (path: string, o: Json) => {
+    const r = await client().post<Json>('/repositories', { path: resolve(path), ...o });
+    out(r, () => {
+      console.log(`${r.project.name} created at ${r.project.repositoryPath} (${r.project.id})`);
+      for (const g of r.gates) console.log(`  ${g.gate} ${g.status}: ${g.summary}`);
+    });
   });
 project.command('usage <id>').action(async (id: string) => {
   const u = await client().get<Json>(`/projects/${id}/usage`);
@@ -714,6 +745,105 @@ approvals
   });
 
 // ---------- specifications (M8) ----------
+const maintain = program
+  .command('maintain')
+  .description('Look after existing software: fixes, refactorings, updates, security patches, incidents');
+const started = (t: Json) =>
+  out(t, () => console.log(`${t.key} ${t.title} (${t.id})\nRun it with: factory task run ${t.id}`));
+const start = async (id: string, body: object) =>
+  started(await client().post<Json>(`/projects/${id}/maintenance`, body));
+for (const [name, workflow, description] of [
+  ['bug <project>', 'bug-fix', 'Fix a bug; its test has to fail on the old code'],
+  ['refactor <project>', 'refactoring', 'Change the structure; the same tests have to pass on the old code'],
+] as const) {
+  const c = maintain
+    .command(name)
+    .description(description)
+    .requiredOption('--title <text>')
+    .requiredOption('--description <text>')
+    .option('--allow <glob>', 'allowed file glob (repeatable, at least one)', collect, []);
+  if (workflow === 'bug-fix')
+    c.option('--document <path>', 'log, stack trace or report (repeatable)', collect, []);
+  c.action((id: string, o: Json) =>
+    start(id, {
+      workflow,
+      title: o.title,
+      description: o.description,
+      allowedPaths: o.allow,
+      ...(workflow === 'bug-fix' ? { documents: documents(o.document) } : {}),
+    }),
+  );
+}
+maintain
+  .command('incident <project>')
+  .description('Write an incident report from logs you supply')
+  .requiredOption('--title <text>')
+  .requiredOption('--description <text>', 'what you know: when, what was noticed, what was done')
+  .option('--log <path>', 'log file (repeatable, at least one)', collect, [])
+  .action((id: string, o: Json) =>
+    start(id, {
+      workflow: 'incident-report',
+      title: o.title,
+      description: o.description,
+      documents: documents(o.log),
+    }),
+  );
+maintain
+  .command('outdated <project>')
+  .description('Newer versions of the direct dependencies (asks registry.npmjs.org)')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`/projects/${id}/dependencies/outdated`);
+    out(r, () => {
+      table(r.packages);
+      for (const n of r.notes) console.log(n);
+    });
+  });
+const updates = (list: string[]) =>
+  list.map((p) => {
+    const at = p.lastIndexOf('@');
+    return { name: p.slice(0, at), to: p.slice(at + 1) };
+  });
+maintain
+  .command('update <project> <package@version...>')
+  .description('Update packages that belong together, as one change')
+  .action((id: string, packages: string[]) =>
+    start(id, { workflow: 'dependency-update', packages: updates(packages) }),
+  );
+maintain
+  .command('scan <project>')
+  .description('Run every scanner on the base branch (package names go to api.osv.dev)')
+  .action(async (id: string) => {
+    const r = await client().post<Json>(`/projects/${id}/scan`);
+    out(r, () => {
+      table(
+        r.findings.map(({ scan, severity, id: f, subject }: Json) => ({ scan, severity, id: f, subject })),
+      );
+      for (const p of r.problems) console.log(`${p.scan} did not run: ${p.reason}`);
+      for (const n of r.notes) console.log(n);
+    });
+    if (r.problems.length) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+maintain
+  .command('patch <project>')
+  .description('Fix one finding of `maintain scan`')
+  .addOption(
+    new Option('--scan <kind>')
+      .choices(['dependencies', 'staticAnalysis', 'infrastructure'])
+      .makeOptionMandatory(),
+  )
+  .requiredOption('--finding <id>')
+  .requiredOption('--in <subject>', 'the package or file')
+  .option('--to <version>', 'for a package: the version that fixes it')
+  .option('--allow <glob>', 'further files the fix may touch (repeatable)', collect, [])
+  .action((id: string, o: Json) =>
+    start(id, {
+      workflow: 'security-patch',
+      finding: { scan: o.scan, id: o.finding, subject: o.in },
+      ...(o.to ? { to: o.to } : {}),
+      allowedPaths: o.allow,
+    }),
+  );
+
 const spec = program
   .command('spec')
   .description('Specifications: an idea turned into requirements, decisions and a task graph by agents');
@@ -774,6 +904,11 @@ spec
   .requiredOption('--title <text>')
   .option('--idea <text>', 'the idea, in plain words')
   .option('--idea-file <path>', 'read the idea from a file')
+  .option('--document <path>', 'Markdown or text to start from (repeatable)', collect, [])
+  .option('--issue <url>', 'GitHub issue to start from (repeatable)', collect, [])
+  .option('--constraint <text>', 'something that must be respected (repeatable)', collect, [])
+  .option('--assumption <text>', 'something taken as given (repeatable)', collect, [])
+  .option('--question <text>', 'something still open (repeatable)', collect, [])
   .addOption(new Option('--author <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(new Option('--critic <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(
@@ -793,15 +928,22 @@ spec
       ideaFile?: string;
       author?: string;
       critic?: string;
+      document: string[];
+      issue: string[];
+      assumption: string[];
+      constraint: string[];
+      question: string[];
       designReview: string;
       wait: boolean;
     }) => {
       const idea = o.ideaFile ? readFileSync(o.ideaFile, 'utf8') : o.idea;
-      if (!idea) throw new ApiError(400, 'VALIDATION_FAILED', 'give --idea or --idea-file');
       const s = await client().post<Json>('/specifications', {
         projectId: o.project,
         title: o.title,
-        idea,
+        ...(idea ? { idea } : {}),
+        documents: documents(o.document),
+        issues: o.issue,
+        intake: { assumptions: o.assumption, constraints: o.constraint, openQuestions: o.question },
         ...(o.author ? { authorProvider: o.author } : {}),
         ...(o.critic ? { criticProvider: o.critic } : {}),
         designReview: o.designReview,

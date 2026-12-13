@@ -81,6 +81,8 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     specificationId: r.specificationId,
     requirementIds: r.requirementIds as string[],
     planRef: r.planRef,
+    workflow: (r.workflow as TaskRecord['workflow']) ?? null,
+    materials: r.materials as unknown as TaskRecord['materials'],
     checks: r.checks as unknown as TaskRecord['checks'],
     generated: (r.generated as unknown as TaskRecord['generated']) ?? null,
     operationalPlan: (r.operationalPlan as TaskRecord['operationalPlan']) ?? null,
@@ -103,6 +105,8 @@ const toSpecification = (r: SpecRow): SpecificationRecord => ({
   authorProvider: r.authorProvider as SpecificationRecord['authorProvider'],
   criticProvider: r.criticProvider as SpecificationRecord['criticProvider'],
   designReview: r.designReview as SpecificationRecord['designReview'],
+  sources: r.sources as unknown as SpecificationRecord['sources'],
+  intake: (r.intake as SpecificationRecord['intake']) ?? null,
   stages: r.stages as SpecificationRecord['stages'],
   edit: (r.edit as SpecificationRecord['edit']) ?? null,
   revision: r.revision,
@@ -434,6 +438,8 @@ export class PrismaFactoryStore implements FactoryStore {
           specificationId: t.specificationId ?? null,
           requirementIds: json(t.requirementIds ?? []),
           planRef: t.planRef ?? null,
+          ...(t.workflow ? { workflow: json(t.workflow) } : {}),
+          materials: json(t.materials ?? []),
           generated: t.generated ? json(t.generated) : Prisma.DbNull,
           dependsOn: { create: t.dependsOn.map((d) => ({ dependsOnId: d })) },
         },
@@ -620,7 +626,10 @@ export class PrismaFactoryStore implements FactoryStore {
 
   async createSpecification(s: NewSpecification, audit: FactoryEvent) {
     const row = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.specification.create({ data: { ...s } });
+      const { sources, intake, ...fields } = s;
+      const created = await tx.specification.create({
+        data: { ...fields, sources: json(sources ?? []), ...(intake ? { intake: json(intake) } : {}) },
+      });
       await tx.auditEvent.create({ data: auditData(audit) });
       return created;
     });

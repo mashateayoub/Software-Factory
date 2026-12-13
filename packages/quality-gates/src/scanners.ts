@@ -27,6 +27,8 @@ export interface ChangeRange {
 
 export interface ScanFinding {
   id: string;
+  /** The package, file or image it is in. */
+  subject: string;
   severity: ScannerSeverity;
   /** Where and what, for a person and for the repairing agent. */
   detail: string;
@@ -229,6 +231,7 @@ export function introducedVulnerabilities(report: OsvReport): ScanFinding[] {
           const id = g.ids?.[0] ?? ids[0] ?? 'unknown';
           head.set(`${where} ${ids.join(' ')}`, {
             id,
+            subject: p.package?.name ?? path ?? 'unknown',
             severity,
             detail: `${p.package?.name} ${p.package?.version} has ${id}${cve && cve !== id ? ` (${cve})` : ''}, ${severity}${g.max_severity ? ` ${g.max_severity}` : ''}, in ${path}`,
           });
@@ -390,7 +393,12 @@ export function introducedCodeFindings(
     const id = x.r.check_id.split('.').pop() ?? x.r.check_id;
     const severity = SEMGREP_SEVERITY[x.r.extra.severity ?? ''] ?? 'high';
     const message = (x.r.extra.message ?? '').replace(/\s+/g, ' ').slice(0, 300);
-    out.push({ id, severity, detail: `${id}, ${severity}, at ${x.path}:${x.r.start.line}: ${message}` });
+    out.push({
+      id,
+      subject: x.path!,
+      severity,
+      detail: `${id}, ${severity}, at ${x.path}:${x.r.start.line}: ${message}`,
+    });
   }
   return out;
 }

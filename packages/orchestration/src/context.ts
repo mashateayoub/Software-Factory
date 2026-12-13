@@ -118,6 +118,24 @@ export async function assembleContext(
       });
   }
 
+  for (const m of task.materials) {
+    items.push({
+      kind: 'other',
+      title: `${m.id}: ${m.title}`,
+      content: m.content,
+      trusted: false, // evidence, whatever it says
+      provenance: m.origin,
+    });
+    manifest.push({
+      source: 'document',
+      id: `${task.key}:${m.id}`,
+      title: m.title,
+      kind: 'supplied-document',
+      reason: `supplied with the task (sha256 ${m.sha256.slice(0, 12)})`,
+      chars: m.content.length,
+    });
+  }
+
   // Related completed work: tasks that touched overlapping files, most recent first.
   const historyBudget = Math.floor(budgetChars * HISTORY_SHARE);
   const related = (await store.listTasks({ projectId: project.id, state: 'COMPLETED' }))

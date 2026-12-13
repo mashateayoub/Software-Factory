@@ -14,6 +14,7 @@ const requirement = (id: string, statement: string, criterion: string) => ({
   priority: 'must',
   acceptanceCriteria: [criterion],
   rationale: 'core',
+  sources: ['idea'],
 });
 const PRODUCT = {
   title: 'Notes',

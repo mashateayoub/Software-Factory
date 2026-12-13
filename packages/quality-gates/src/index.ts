@@ -18,6 +18,8 @@ export * from './scanners.js';
 export * from './infrastructure.js';
 export * from './code-gates.js';
 export * from './reports.js';
+export * from './old-code.js';
+export * from './dependencies.js';
 
 export type GateCommand = GateCommandSpec;
 
@@ -301,7 +303,7 @@ async function runCommandGates(
 }
 
 /** What a test command did: from its report file when it has one, else from its output. */
-async function readTests(cmd: GateCommand, stdout: string, executor: GateExecutor) {
+export async function readTests(cmd: GateCommand, stdout: string, executor: GateExecutor) {
   if (!cmd.report) return { counts: countsFromOutput(stdout) };
   const text = await executor.read(cmd.report.path);
   if (text === null)

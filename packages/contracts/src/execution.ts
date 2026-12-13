@@ -164,6 +164,7 @@ export const ImplementationReportSchema = z.object({
     )
     .default([])
     .describe('which tests check each acceptance criterion; leave out a criterion no test checks'),
+  rootCause: z.string().default('').describe('bug fixes only: why the bug happened; empty for other work'),
   remainingIssues: z.array(z.string()),
 });
 export type ImplementationReport = z.infer<typeof ImplementationReportSchema>;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
   FactoryError,
   ImplementationPlanSchema,
@@ -21,6 +21,7 @@ import {
   type FindingVerification,
   type GateResult,
   type ImplementationPlan,
+  type ImplementationReport,
   type ModelChoice,
   type ModelSettings,
   type ProviderId,
@@ -30,15 +31,18 @@ import {
 } from '@factory/contracts';
 import {
   ACTIVE_STATES,
+  WORKFLOWS,
   transition,
   uncoveredTestTypes,
   unmetRequirements,
   type GeneratedFile,
 } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
-import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
+import { redactDeep, redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import {
+  findingGoneGate,
   gatesPassed,
+  oldCodeGate,
   renderGateEvidence,
   runGates,
   secretDetected,
@@ -128,6 +132,8 @@ export interface OrchestratorDeps {
   bus: EventBus;
   artifactRoot: string;
   config: OrchestratorConfig;
+  /** Docker binary (tests). */
+  docker?: string;
   /** Required only for projects in pull-request integration mode. */
   pullRequests?: PullRequestHost;
 }
@@ -504,6 +510,54 @@ class TaskRun {
         ? [warning('D', `testing — required for this project but not configured: ${types.join(', ')}`)]
         : []),
     ];
+  }
+
+  /** What a maintenance workflow has to prove beyond the ordinary gates (ADR 0024). */
+  private async workflowGates(cycle: number, head: string): Promise<GateResult[]> {
+    const w = this.task.workflow;
+    if (!w) return [];
+    const results: GateResult[] = [];
+    const scratchRoot = this.artifactDir(cycle);
+    const { onOldCode } = WORKFLOWS[w.id];
+    if (onOldCode)
+      results.push(
+        await oldCodeGate({
+          change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head },
+          commands: this.project.gates,
+          sandbox: this.project.sandbox,
+          expect: onOldCode,
+          scratchRoot: resolve(scratchRoot),
+        }),
+      );
+    if (w.finding)
+      results.push(
+        await findingGoneGate(
+          w.finding,
+          { repoPath: this.ws!.path, sha: head },
+          {
+            scratchRoot,
+            cacheDir: join(this.deps.artifactRoot, '_scanners'),
+            ...(this.deps.docker ? { docker: this.deps.docker } : {}),
+          },
+        ),
+      );
+    if (w.id === 'bug-fix') {
+      let cause = '';
+      for (let c = cycle; c >= 0 && !cause; c--) {
+        const step = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'implement', c);
+        cause = String((step?.output.report as ImplementationReport | null)?.rootCause ?? '').trim();
+      }
+      results.push({
+        gate: 'A',
+        status: cause ? 'PASSED' : 'FAILED',
+        summary: cause
+          ? `root cause, as stated by the implementer: ${redactSecrets(cause).slice(0, 1000)}`
+          : 'the report does not state the root cause of the bug (rootCause)',
+        blocking: !cause,
+        evidence: [],
+      });
+    }
+    return results;
   }
 
   private async route() {
@@ -1162,11 +1216,18 @@ class TaskRun {
         scanners: this.project.scanners,
         change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head: headSha },
         scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
-        quality: this.project.quality,
+        // A refactoring keeps every test, whatever the project's setting is.
+        quality:
+          this.task.workflow?.id === 'refactoring'
+            ? {
+                ...this.project.quality,
+                tests: { ...this.project.quality.tests, weakened: 'block' as const },
+              }
+            : this.project.quality,
         acceptedTests: this.task.acceptedTests,
         onWeakenedTests: (open) => (weakened = open.map((w) => w.id)),
       });
-      results.push(...this.policyWarnings());
+      results.push(...this.policyWarnings(), ...(await this.workflowGates(cycle, headSha)));
       if (JSON.stringify(weakened) !== JSON.stringify(this.task.weakenedTests))
         this.task = await this.deps.store.updateTask(this.task.id, { weakenedTests: weakened });
       // A required scanner that could not run says nothing about the code: no agent can repair it and
