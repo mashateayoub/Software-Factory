@@ -216,6 +216,16 @@ export class SpecificationsController {
   get(@Param('id') id: string) {
     return this.svc.specificationDetail(id);
   }
+  /** Save a person's edited version while the specification waits for approval. */
+  @Put(':id/edit')
+  edit(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.editSpecification(id, actorOf(h), body);
+  }
+  /** Ask the analyst to check the edited version. */
+  @Post(':id/check')
+  check(@Param('id') id: string, @Headers() h: H) {
+    return this.svc.checkSpecification(id, actorOf(h));
+  }
   /** Human approval: creates the traced tasks and activates the decisions. */
   @Post(':id/approve')
   approve(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {

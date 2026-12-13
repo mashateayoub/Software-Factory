@@ -15,7 +15,9 @@ import {
   ArchitectureDesignSchema,
   ProductSpecSchema,
   RequirementsAnalysisSchema,
+  SpecificationApprovalSchema,
   SpecificationCreateSchema,
+  SpecificationEditInputSchema,
   SpecificationStateSchema,
   TaskCreateSchema,
   TaskStateSchema,
@@ -229,11 +231,33 @@ export function openApiDocument() {
     request: { params: id },
     responses: returns(SpecDetail),
   });
+  r.registerPath({
+    method: 'post',
+    path: '/specifications/{id}/approve',
+    description:
+      'Human approval: creates the traced tasks and activates the decisions. Once edited, `revision` must name the current edit.',
+    request: {
+      params: id,
+      body: json(SpecificationApprovalSchema.meta({ id: 'SpecificationApproval' })),
+    },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'put',
+    path: '/specifications/{id}/edit',
+    description:
+      'Save an edited version while the specification waits for approval. `revision` is the one it starts from; an older one is refused (409). Validation issues are returned and block approval.',
+    request: {
+      params: id,
+      body: json(SpecificationEditInputSchema.meta({ id: 'SpecificationEdit' })),
+    },
+    responses: returns(SpecDetail),
+  });
   for (const [verb, description] of [
-    ['approve', 'Human approval: creates the traced tasks and activates the decisions'],
     ['reject', 'Reject the specification'],
     ['rerun', 'Run again; the note is passed to the agents as feedback'],
     ['cancel', 'Cancel a drafting or pending specification'],
+    ['check', 'Ask the analyst to check the edited version'],
   ] as const)
     r.registerPath({
       method: 'post',

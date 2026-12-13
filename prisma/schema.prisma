@@ -94,6 +94,12 @@ model Specification {
   criticProvider String?
   /// { [stage]: { executionId, provider, output } } for the current run
   stages         Json      @default("{}")
+  /// SpecificationEdit: a person's edited version of this run (the agents' version stays in stages)
+  edit           Json?
+  /// Grows with every edit and every new run; saving and approving are compare-and-set on it
+  revision       Int       @default(0)
+  /// SpecificationCheck: the analyst's optional check of an edited revision
+  editCheck      Json?
   /// Validation issues, failure reason and other evidence of the current run
   outcome        Json      @default("{}")
   createdTaskIds Json      @default("[]")

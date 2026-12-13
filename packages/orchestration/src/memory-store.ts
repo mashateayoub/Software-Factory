@@ -3,6 +3,8 @@ import {
   FactoryError,
   type FactoryEvent,
   type PromptVersion,
+  type SpecificationCheck,
+  type SpecificationEdit,
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
@@ -29,7 +31,7 @@ import type {
   TaskRecord,
 } from './store.js';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
-import { nextKeyAfter, nextSpecKeyAfter } from './store.js';
+import { editedSince, nextKeyAfter, nextSpecKeyAfter } from './store.js';
 
 const iso = () => new Date().toISOString();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -216,6 +218,9 @@ export class InMemoryFactoryStore implements FactoryStore {
       state: 'DRAFTING',
       runNumber: 1,
       stages: {},
+      edit: null,
+      revision: 0,
+      check: null,
       outcome: {},
       createdTaskIds: [],
       decidedBy: null,
@@ -253,7 +258,7 @@ export class InMemoryFactoryStore implements FactoryStore {
     to: SpecificationState,
     audit: FactoryEvent,
     patch: Partial<SpecificationRecord> = {},
-    guard?: { runNumber: number },
+    guard?: { runNumber: number; revision?: number },
   ) {
     const x = this.specifications.get(id);
     if (!x) throw new FactoryError('NOT_FOUND', `specification ${id}`);
@@ -264,8 +269,34 @@ export class InMemoryFactoryStore implements FactoryStore {
         'INVALID_TRANSITION',
         `specification ${x.key} is in run ${x.runNumber}, not run ${guard.runNumber}`,
       );
+    if (guard?.revision !== undefined && x.revision !== guard.revision)
+      throw new FactoryError('INVALID_TRANSITION', editedSince(x.key, x.revision, guard.revision));
     Object.assign(x, clone(patch), { state: to, updatedAt: iso() });
     this.audit.push(clone(audit));
+    return clone(x);
+  }
+  async saveSpecificationEdit(
+    id: string,
+    runNumber: number,
+    expected: number,
+    edit: SpecificationEdit,
+    audit: FactoryEvent,
+  ) {
+    return this.transitionSpecification(
+      id,
+      'REVIEW_PENDING',
+      'REVIEW_PENDING',
+      audit,
+      { edit, revision: expected + 1, check: null },
+      { runNumber, revision: expected },
+    );
+  }
+  async saveSpecificationCheck(id: string, runNumber: number, check: SpecificationCheck) {
+    const x = this.specifications.get(id);
+    if (!x || x.state !== 'REVIEW_PENDING' || x.runNumber !== runNumber || x.revision !== check.revision)
+      return null;
+    x.check = clone(check);
+    x.updatedAt = iso();
     return clone(x);
   }
   async saveSpecificationStage(

@@ -134,6 +134,56 @@ export type SpecificationCreate = z.infer<typeof SpecificationCreateSchema>;
 
 export const SpecificationDecisionSchema = z.object({ note: z.string().max(2000).optional() });
 
+/** Approving names the edit being approved, so nobody approves text they have not seen. */
+export const SpecificationApprovalSchema = SpecificationDecisionSchema.extend({
+  revision: z.number().int().nonnegative().optional(),
+});
+
+/** A person's answer to one of the specification's open questions. */
+export const OpenQuestionAnswerSchema = z.object({
+  question: z.string().min(1),
+  answer: z.string().trim().min(1).max(4000),
+});
+export type OpenQuestionAnswer = z.infer<typeof OpenQuestionAnswerSchema>;
+
+/** Changes a person makes while the specification waits for review. Both documents are sent whole. */
+export const SpecificationEditInputSchema = z.object({
+  /** The specification's revision this edit starts from. An edit of an older one is refused. */
+  revision: z.number().int().nonnegative(),
+  product: ProductSpecSchema,
+  design: ArchitectureDesignSchema,
+  answers: z.array(OpenQuestionAnswerSchema).max(100).default([]),
+});
+
+/** The edited version. The agents' own output stays untouched in the stages. */
+export interface SpecificationEdit {
+  product: ProductSpec;
+  design: ArchitectureDesign;
+  answers: OpenQuestionAnswer[];
+  editedBy: string;
+  editedAt: string;
+}
+
+/** The analyst's optional check of an edited version. It applies to that revision only. */
+export interface SpecificationCheck {
+  revision: number;
+  status: 'queued' | 'done' | 'failed';
+  provider?: string;
+  executionId?: string;
+  output?: RequirementsAnalysis;
+  reason?: string;
+}
+
+export interface SpecificationChange {
+  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'answer';
+  /** Requirement id, task ref, decision id or question; empty for the documents themselves. */
+  id: string;
+  /** null when the whole item was added or removed. */
+  field: string | null;
+  from: unknown;
+  to: unknown;
+}
+
 /** A problem found by the deterministic validation of an architect's plan. */
 export interface PlanIssue {
   code:
