@@ -1,11 +1,10 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { changedPaths, isTestFile, readBlobs, readTree, testCases } from '@factory/code-index';
-import type { CommandEvidence, GateResult, ScannerFinding } from '@factory/contracts';
+import type { CommandEvidence, GateCommandSpec, GateResult, ScannerFinding } from '@factory/contracts';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
-import { readTests, type GateCommand } from './index.js';
-import { failuresFromOutput } from './reports.js';
+import { failuresFromOutput, readTests } from './reports.js';
 import { scanInfrastructure } from './infrastructure.js';
 import { containerExecutor, hostExecutor, type GateSandbox } from './sandbox.js';
 import {
@@ -21,7 +20,7 @@ export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 export interface OldCodeOptions {
   change: ChangeRange;
-  commands: readonly GateCommand[];
+  commands: readonly GateCommandSpec[];
   sandbox: GateSandbox;
   /** fails: the tests must show a bug. passes: they must record behaviour that was already there. */
   expect: 'fails' | 'passes';

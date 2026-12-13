@@ -20,6 +20,26 @@ ADD COLUMN     "workflow" JSONB;
 -- AlterTable
 ALTER TABLE "Job" ADD COLUMN     "subjectId" UUID;
 
+-- AlterTable
+ALTER TABLE "KnowledgeEntry" ADD COLUMN     "confirmedAt" TEXT,
+ADD COLUMN     "expiresAt" TIMESTAMP(3),
+ADD COLUMN     "reviewAt" TIMESTAMP(3),
+ADD COLUMN     "skill" JSONB,
+ADD COLUMN     "version" INTEGER NOT NULL DEFAULT 1;
+
+-- CreateTable
+CREATE TABLE "KnowledgeVersion" (
+    "entryId" UUID NOT NULL,
+    "version" INTEGER NOT NULL,
+    "content" JSONB,
+    "checksum" TEXT NOT NULL,
+    "author" TEXT NOT NULL,
+    "reason" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "KnowledgeVersion_pkey" PRIMARY KEY ("entryId","version")
+);
+
 -- CreateTable
 CREATE TABLE "Release" (
     "id" UUID NOT NULL,
@@ -72,6 +92,9 @@ CREATE INDEX "Release_projectId_createdAt_idx" ON "Release"("projectId", "create
 CREATE INDEX "Deployment_projectId_environment_createdAt_idx" ON "Deployment"("projectId", "environment", "createdAt");
 
 -- AddForeignKey
+ALTER TABLE "KnowledgeVersion" ADD CONSTRAINT "KnowledgeVersion_entryId_fkey" FOREIGN KEY ("entryId") REFERENCES "KnowledgeEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "Release" ADD CONSTRAINT "Release_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -103,3 +126,12 @@ ALTER TABLE "Job" ADD CONSTRAINT "Job_owner_check"
 
 -- One running deployment per environment.
 CREATE UNIQUE INDEX "Deployment_one_running" ON "Deployment"("projectId", "environment") WHERE "state" = 'DEPLOYING';
+
+
+-- Entries from before versions existed: what they say now is version 1.
+INSERT INTO "KnowledgeVersion" ("entryId", "version", "content", "checksum", "author", "reason", "createdAt")
+SELECT "id", 1,
+  jsonb_build_object('kind', "kind", 'title', "title", 'body', "body", 'appliesTo', "appliesTo", 'roles', "roles",
+    'taskKinds', "taskKinds", 'tags', "tags", 'skill', NULL),
+  encode(sha256(convert_to("body", 'UTF8')), 'hex'), "createdBy", 'text when versions were introduced', "updatedAt"
+FROM "KnowledgeEntry";

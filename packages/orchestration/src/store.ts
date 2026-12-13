@@ -3,6 +3,7 @@ import type {
   Budget,
   Integration,
   IntakeNotes,
+  ImportedSkill,
   Sandbox,
   Scheduling,
   PlanningMode,
@@ -36,6 +37,7 @@ import type {
   TaskState,
   TaskWorkflow,
 } from '@factory/contracts';
+import { FactoryError } from '@factory/contracts';
 import type { GeneratedFile } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
 import type { PullRequestCheck } from '@factory/workspace-manager';
@@ -215,12 +217,90 @@ export interface KnowledgeRecord {
   taskKinds: TaskKind[];
   tags: string[];
   status: KnowledgeStatus;
+  expiresAt: string | null;
+  reviewAt: string | null;
   source: 'human' | 'factory';
   provenance: Record<string, unknown>;
+  /** The skill it was imported from. */
+  skill: ImportedSkill | null;
+  /** Grows with every change of what agents read. */
+  version: number;
+  /** Commit at which a person last wrote or confirmed it, to notice that the code moved on. */
+  confirmedAt: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
 }
+
+/** What of an entry is versioned: everything that decides what agents read. */
+export const VERSIONED_KNOWLEDGE = [
+  'kind',
+  'title',
+  'body',
+  'appliesTo',
+  'roles',
+  'taskKinds',
+  'tags',
+  'skill',
+] as const;
+export type KnowledgeContent = Pick<KnowledgeRecord, (typeof VERSIONED_KNOWLEDGE)[number]>;
+export interface KnowledgeVersionRecord {
+  entryId: string;
+  version: number;
+  /** Null once the entry is deleted. */
+  content: KnowledgeContent | null;
+  /** SHA-256 of the body. */
+  checksum: string;
+  author: string;
+  reason: string | null;
+  createdAt: string;
+}
+export type NewKnowledge = Omit<
+  KnowledgeRecord,
+  'id' | 'createdAt' | 'updatedAt' | 'version' | 'expiresAt' | 'reviewAt' | 'skill' | 'confirmedAt'
+> &
+  Partial<Pick<KnowledgeRecord, 'expiresAt' | 'reviewAt' | 'skill' | 'confirmedAt'>>;
+
+export type KnowledgePatch = Partial<
+  Omit<
+    KnowledgeRecord,
+    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy' | 'version' | 'status'
+  >
+> & { status?: Exclude<KnowledgeStatus, 'deleted'> };
+
+/** PostgreSQL's jsonb does not keep the order of keys, so it must not matter. */
+const ordered = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(ordered)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, ordered(x)]),
+        )
+      : v;
+export const sameContent = (a: KnowledgeContent, b: KnowledgeContent) =>
+  JSON.stringify(ordered(knowledgeContent(a))) === JSON.stringify(ordered(knowledgeContent(b)));
+/** Refuse a change of a deleted entry, or of one that changed since it was read. */
+export function assertChangeable(k: KnowledgeRecord, expected?: number) {
+  if (k.status === 'deleted') throw new FactoryError('INVALID_TRANSITION', 'this entry was deleted');
+  if (expected !== undefined && expected !== k.version)
+    throw new FactoryError(
+      'INVALID_TRANSITION',
+      `this entry was changed meanwhile (version ${k.version}, you have ${expected}): reload it`,
+    );
+}
+
+export const knowledgeContent = (k: KnowledgeContent): KnowledgeContent => ({
+  kind: k.kind,
+  title: k.title,
+  body: k.body,
+  appliesTo: k.appliesTo,
+  roles: k.roles,
+  taskKinds: k.taskKinds,
+  tags: k.tags,
+  skill: k.skill,
+});
 
 export interface StepRecord {
   taskId: string;
@@ -471,19 +551,26 @@ export interface FactoryStore {
     effects?: ApprovalEffects,
   ): Promise<ApprovalRecord>;
 
-  createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<KnowledgeRecord>;
+  /** Creates version 1. */
+  createKnowledge(k: NewKnowledge): Promise<KnowledgeRecord>;
   getKnowledge(id: string): Promise<KnowledgeRecord | null>;
   listKnowledge(filter: {
     projectId: string;
     status?: KnowledgeStatus;
     kind?: KnowledgeKind;
   }): Promise<KnowledgeRecord[]>;
+  /**
+   * Change an entry. When that changes what agents read, a new version is kept with its author and
+   * reason. With `expected`, an entry changed meanwhile is refused. A deleted entry cannot be changed.
+   */
   updateKnowledge(
     id: string,
-    patch: Partial<
-      Omit<KnowledgeRecord, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy'>
-    >,
+    patch: KnowledgePatch,
+    by: { author: string; reason?: string | null; expected?: number },
   ): Promise<KnowledgeRecord>;
+  listKnowledgeVersions(entryId: string): Promise<KnowledgeVersionRecord[]>;
+  /** Remove the text of every version and mark the entry as deleted, with its audit event. */
+  deleteKnowledge(id: string, audit: FactoryEvent): Promise<KnowledgeRecord>;
 
   /** A factory-wide setting (e.g. model settings), or null when it was never saved. */
   getSetting(key: string): Promise<SettingRecord | null>;

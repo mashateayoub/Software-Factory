@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   FactoryError,
   type Deployment,
@@ -20,7 +20,10 @@ import type {
   FactoryStore,
   GateRecord,
   JobRecord,
+  KnowledgePatch,
   KnowledgeRecord,
+  KnowledgeVersionRecord,
+  NewKnowledge,
   JobType,
   NewSpecification,
   NewTask,
@@ -36,7 +39,14 @@ import type {
   TaskRecord,
 } from './store.js';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
-import { editedSince, nextKeyAfter, nextSpecKeyAfter } from './store.js';
+import {
+  assertChangeable,
+  editedSince,
+  knowledgeContent,
+  nextKeyAfter,
+  nextSpecKeyAfter,
+  sameContent,
+} from './store.js';
 
 const iso = () => new Date().toISOString();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -48,6 +58,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   steps = new Map<string, StepRecord>();
   executions = new Map<string, ExecutionRecord>();
   knowledge = new Map<string, KnowledgeRecord>();
+  knowledgeVersions: KnowledgeVersionRecord[] = [];
   gates: GateRecord[] = [];
   reviews: ReviewRecord[] = [];
   approvals = new Map<string, ApprovalRecord>();
@@ -171,10 +182,44 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone(rec);
   }
 
-  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
-    const rec: KnowledgeRecord = { ...clone(k), id: randomUUID(), createdAt: iso(), updatedAt: iso() };
+  async createKnowledge(k: NewKnowledge) {
+    const rec: KnowledgeRecord = {
+      expiresAt: null,
+      reviewAt: null,
+      skill: null,
+      confirmedAt: null,
+      ...clone(k),
+      version: 1,
+      id: randomUUID(),
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
     this.knowledge.set(rec.id, rec);
+    this.keepVersion(rec, k.createdBy, null);
     return clone(rec);
+  }
+  private keepVersion(k: KnowledgeRecord, author: string, reason: string | null) {
+    this.knowledgeVersions.push({
+      entryId: k.id,
+      version: k.version,
+      content: clone(knowledgeContent(k)),
+      checksum: createHash('sha256').update(k.body).digest('hex'),
+      author,
+      reason,
+      createdAt: iso(),
+    });
+  }
+  async listKnowledgeVersions(entryId: string) {
+    return clone(this.knowledgeVersions.filter((v) => v.entryId === entryId));
+  }
+  async deleteKnowledge(id: string, audit: FactoryEvent) {
+    const k = this.knowledge.get(id);
+    if (!k) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+    assertChangeable(k);
+    Object.assign(k, { body: '', skill: null, status: 'deleted', updatedAt: iso() });
+    for (const v of this.knowledgeVersions) if (v.entryId === id) v.content = null;
+    this.audit.push(clone(audit));
+    return clone(k);
   }
   async getKnowledge(id: string) {
     return clone(this.knowledge.get(id) ?? null);
@@ -195,10 +240,20 @@ export class InMemoryFactoryStore implements FactoryStore {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     );
   }
-  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+  async updateKnowledge(
+    id: string,
+    patch: KnowledgePatch,
+    by: { author: string; reason?: string | null; expected?: number },
+  ) {
     const k = this.knowledge.get(id);
     if (!k) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+    assertChangeable(k, by.expected);
+    const before = clone(k);
     Object.assign(k, clone(patch), { updatedAt: iso() });
+    if (!sameContent(before, k)) {
+      k.version++;
+      this.keepVersion(k, by.author, by.reason ?? null);
+    }
     return clone(k);
   }
   async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {

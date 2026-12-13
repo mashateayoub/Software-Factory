@@ -1,4 +1,5 @@
-import type { TestReport } from '@factory/contracts';
+import type { GateCommandSpec, TestReport } from '@factory/contracts';
+import type { GateExecutor } from './sandbox.js';
 
 /** What a test run actually did. `null` totals mean it could not be told. */
 export interface TestCounts {
@@ -181,4 +182,20 @@ export function changedLineCoverage(
       }
   }
   return { covered, total };
+}
+
+/** What a test command did: from its report file when it has one, else from its output. */
+export async function readTests(cmd: GateCommandSpec, stdout: string, executor: GateExecutor) {
+  if (!cmd.report) return { counts: countsFromOutput(stdout) };
+  const text = await executor.read(cmd.report.path);
+  if (text === null)
+    return { counts: countsFromOutput(stdout), unreadable: `no test report at ${cmd.report.path}` };
+  try {
+    return { counts: parseTestReport(cmd.report.format, text) };
+  } catch {
+    return {
+      counts: countsFromOutput(stdout),
+      unreadable: `the test report at ${cmd.report.path} is not readable as ${cmd.report.format}`,
+    };
+  }
 }

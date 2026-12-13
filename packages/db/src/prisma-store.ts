@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient, type Task as TaskRow } from '@prisma/client';
 import {
   BudgetSchema,
@@ -24,7 +24,14 @@ import {
   type TaskState,
 } from '@factory/contracts';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
-import { editedSince, nextKeyAfter, nextSpecKeyAfter } from '@factory/orchestration';
+import {
+  assertChangeable,
+  editedSince,
+  knowledgeContent,
+  nextKeyAfter,
+  nextSpecKeyAfter,
+  sameContent,
+} from '@factory/orchestration';
 import type {
   ApprovalEffects,
   ApprovalRecord,
@@ -32,7 +39,10 @@ import type {
   FactoryStore,
   GateRecord,
   JobRecord,
+  KnowledgePatch,
   KnowledgeRecord,
+  KnowledgeVersionRecord,
+  NewKnowledge,
   JobType,
   NewSpecification,
   NewTask,
@@ -202,12 +212,41 @@ const toKnowledge = (r: KnowledgeRow): KnowledgeRecord => ({
   taskKinds: r.taskKinds as KnowledgeRecord['taskKinds'],
   tags: r.tags as string[],
   status: r.status as KnowledgeRecord['status'],
+  expiresAt: iso(r.expiresAt),
+  reviewAt: iso(r.reviewAt),
   source: r.source as KnowledgeRecord['source'],
   provenance: r.provenance as Record<string, unknown>,
+  skill: (r.skill as unknown as KnowledgeRecord['skill']) ?? null,
+  version: r.version,
+  confirmedAt: r.confirmedAt,
   createdBy: r.createdBy,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
 });
+
+async function lockKnowledge(tx: Prisma.TransactionClient, id: string): Promise<KnowledgeRow> {
+  await tx.$queryRaw`SELECT 1 FROM "KnowledgeEntry" WHERE "id" = ${id}::uuid FOR UPDATE`;
+  const row = await tx.knowledgeEntry.findUnique({ where: { id } });
+  if (!row) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+  return row;
+}
+async function keepVersion(
+  tx: Prisma.TransactionClient,
+  k: KnowledgeRecord,
+  author: string,
+  reason: string | null,
+) {
+  await tx.knowledgeVersion.create({
+    data: {
+      entryId: k.id,
+      version: k.version,
+      content: json(knowledgeContent(k)),
+      checksum: createHash('sha256').update(k.body).digest('hex'),
+      author,
+      reason,
+    },
+  });
+}
 
 type ApprovalRow = Prisma.ApprovalGetPayload<object>;
 const toApproval = (r: ApprovalRow): ApprovalRecord => ({
@@ -542,18 +581,55 @@ export class PrismaFactoryStore implements FactoryStore {
       }),
     );
   }
-  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+  async createKnowledge(k: NewKnowledge) {
     return toKnowledge(
-      await this.prisma.knowledgeEntry.create({
-        data: {
-          ...k,
-          id: randomUUID(),
-          appliesTo: json(k.appliesTo),
-          roles: json(k.roles),
-          taskKinds: json(k.taskKinds),
-          tags: json(k.tags),
-          provenance: json(k.provenance),
-        },
+      await this.prisma.$transaction(async (tx) => {
+        const { skill, expiresAt, reviewAt, ...fields } = k;
+        const row = await tx.knowledgeEntry.create({
+          data: {
+            ...fields,
+            id: randomUUID(),
+            appliesTo: json(k.appliesTo),
+            roles: json(k.roles),
+            taskKinds: json(k.taskKinds),
+            tags: json(k.tags),
+            provenance: json(k.provenance),
+            expiresAt: expiresAt ? new Date(expiresAt) : null,
+            reviewAt: reviewAt ? new Date(reviewAt) : null,
+            ...(skill ? { skill: json(skill) } : {}),
+          },
+        });
+        await keepVersion(tx, toKnowledge(row), k.createdBy, null);
+        return row;
+      }),
+    );
+  }
+  async listKnowledgeVersions(entryId: string): Promise<KnowledgeVersionRecord[]> {
+    const rows = await this.prisma.knowledgeVersion.findMany({
+      where: { entryId },
+      orderBy: { version: 'asc' },
+    });
+    return rows.map((r) => ({
+      entryId: r.entryId,
+      version: r.version,
+      content: (r.content as unknown as KnowledgeVersionRecord['content']) ?? null,
+      checksum: r.checksum,
+      author: r.author,
+      reason: r.reason,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+  async deleteKnowledge(id: string, audit: FactoryEvent) {
+    return toKnowledge(
+      await this.prisma.$transaction(async (tx) => {
+        const row = await lockKnowledge(tx, id);
+        assertChangeable(toKnowledge(row));
+        await tx.knowledgeVersion.updateMany({ where: { entryId: id }, data: { content: Prisma.DbNull } });
+        await tx.auditEvent.create({ data: auditData(audit) });
+        return tx.knowledgeEntry.update({
+          where: { id },
+          data: { body: '', skill: Prisma.DbNull, status: 'deleted' },
+        });
       }),
     );
   }
@@ -576,7 +652,11 @@ export class PrismaFactoryStore implements FactoryStore {
     });
     return rows.map(toKnowledge);
   }
-  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+  async updateKnowledge(
+    id: string,
+    patch: KnowledgePatch,
+    by: { author: string; reason?: string | null; expected?: number },
+  ) {
     const data: Prisma.KnowledgeEntryUpdateInput = {};
     if (patch.kind !== undefined) data.kind = patch.kind;
     if (patch.title !== undefined) data.title = patch.title;
@@ -587,7 +667,25 @@ export class PrismaFactoryStore implements FactoryStore {
     if (patch.taskKinds !== undefined) data.taskKinds = json(patch.taskKinds);
     if (patch.tags !== undefined) data.tags = json(patch.tags);
     if (patch.provenance !== undefined) data.provenance = json(patch.provenance);
-    return toKnowledge(await this.prisma.knowledgeEntry.update({ where: { id }, data }));
+    if (patch.expiresAt !== undefined) data.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
+    if (patch.reviewAt !== undefined) data.reviewAt = patch.reviewAt ? new Date(patch.reviewAt) : null;
+    if (patch.confirmedAt !== undefined) data.confirmedAt = patch.confirmedAt;
+    if (patch.skill !== undefined) data.skill = patch.skill ? json(patch.skill) : Prisma.DbNull;
+    return toKnowledge(
+      await this.prisma.$transaction(async (tx) => {
+        // Locked, so two edits at the same time get two versions instead of one overwriting the other.
+        const before = toKnowledge(await lockKnowledge(tx, id));
+        assertChangeable(before, by.expected);
+        const row = await tx.knowledgeEntry.update({ where: { id }, data });
+        if (sameContent(before, toKnowledge(row))) return row;
+        const next = await tx.knowledgeEntry.update({
+          where: { id },
+          data: { version: { increment: 1 } },
+        });
+        await keepVersion(tx, toKnowledge(next), by.author, by.reason ?? null);
+        return next;
+      }),
+    );
   }
   async finishExecution(id: string, result: AgentExecutionResult) {
     const u = result.usage;

@@ -9,7 +9,7 @@ import { containerExecutor, hostExecutor, type GateExecutor, type GateSandbox } 
 import { addedLines, scanPatchForSecrets } from './secrets.js';
 import { architectureGate, weakenedTestsGate } from './code-gates.js';
 import { scanInfrastructure } from './infrastructure.js';
-import { changedLineCoverage, countsFromOutput, parseTestReport } from './reports.js';
+import { changedLineCoverage, readTests } from './reports.js';
 import { scanCode, scanDependencies, scannerGate, type ChangeRange } from './scanners.js';
 
 export * from './sandbox.js';
@@ -19,6 +19,7 @@ export * from './infrastructure.js';
 export * from './code-gates.js';
 export * from './reports.js';
 export * from './old-code.js';
+export * from './skill-scripts.js';
 export * from './dependencies.js';
 
 export type GateCommand = GateCommandSpec;
@@ -300,22 +301,6 @@ async function runCommandGates(
     });
   }
   return results;
-}
-
-/** What a test command did: from its report file when it has one, else from its output. */
-export async function readTests(cmd: GateCommand, stdout: string, executor: GateExecutor) {
-  if (!cmd.report) return { counts: countsFromOutput(stdout) };
-  const text = await executor.read(cmd.report.path);
-  if (text === null)
-    return { counts: countsFromOutput(stdout), unreadable: `no test report at ${cmd.report.path}` };
-  try {
-    return { counts: parseTestReport(cmd.report.format, text) };
-  } catch {
-    return {
-      counts: countsFromOutput(stdout),
-      unreadable: `the test report at ${cmd.report.path} is not readable as ${cmd.report.format}`,
-    };
-  }
 }
 
 function patchLines(patch: string): Map<string, Set<number>> {

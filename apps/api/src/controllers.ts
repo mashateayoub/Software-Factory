@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Inject,
@@ -336,6 +337,49 @@ export class DeliveryController {
   }
 }
 
+/** Project memory: history, review, deletion, skills and instruction files (ADR 0025). */
+@Controller()
+export class MemoryController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('knowledge/:id/versions')
+  versions(@Param('id') id: string) {
+    return this.c.memory.versions(id);
+  }
+  @Post('knowledge/:id/confirm')
+  confirm(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const input = z.object({ reviewAt: z.iso.datetime().nullish() }).parse(body ?? {});
+    return this.c.memory.confirm(id, actorOf(h), { reviewAt: input.reviewAt ?? null });
+  }
+  @Delete('knowledge/:id')
+  remove(@Param('id') id: string, @Headers() h: H) {
+    return this.c.memory.remove(id, actorOf(h));
+  }
+  @Get('projects/:id/knowledge-review')
+  review(@Param('id') id: string) {
+    return this.c.memory.review(id);
+  }
+  @Get('executions/:id/knowledge')
+  given(@Param('id') id: string) {
+    return this.c.memory.givenTo(id);
+  }
+  @Get('projects/:id/skills')
+  skills(@Param('id') id: string) {
+    return this.c.memory.skills(id);
+  }
+  @Post('projects/:id/skills')
+  importSkill(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.memory.importSkill(id, body, actorOf(h));
+  }
+  @Get('projects/:id/instructions')
+  instructions(@Param('id') id: string) {
+    return this.c.memory.instructions(id);
+  }
+  @Post('projects/:id/instructions')
+  proposeInstructions(@Param('id') id: string, @Headers() h: H) {
+    return this.c.memory.proposeInstructions(id, actorOf(h));
+  }
+}
+
 /** Repositories before they are projects (ADR 0024). */
 @Controller('repositories')
 export class RepositoriesController {
@@ -481,5 +525,6 @@ export const CONTROLLERS = [
   DeliveryController,
   MaintenanceController,
   RepositoriesController,
+  MemoryController,
   EventsController,
 ];

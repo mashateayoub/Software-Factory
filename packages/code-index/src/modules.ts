@@ -6,6 +6,10 @@ export interface ImportRef {
   /** Imported names; '*' for a namespace, 'default', or empty for a side-effect import. */
   names: string[];
   typeOnly: boolean;
+  /** `export … from`: the module passes the names on instead of using them. */
+  reexport: boolean;
+  /** For a re-export: the names others import, in the order of `names`. */
+  exportedAs?: string[];
 }
 export interface SymbolInfo {
   name: string;
@@ -49,8 +53,15 @@ export function parseModule(path: string, text: string): ModuleInfo {
   const reexported = new Set<string>();
   const add = (n: ts.Node, name: string, kind: SymbolInfo['kind'], exported: boolean) =>
     symbols.push({ name, kind, line: line(n.getStart(sf)), endLine: line(n.getEnd()), exported });
-  const ref = (n: ts.Node, specifier: string, names: string[], typeOnly = false) =>
-    imports.push({ specifier, line: line(n.getStart(sf)), names, typeOnly });
+  const ref = (n: ts.Node, specifier: string, names: string[], typeOnly = false, exportedAs?: string[]) =>
+    imports.push({
+      specifier,
+      line: line(n.getStart(sf)),
+      names,
+      typeOnly,
+      reexport: !!exportedAs,
+      ...(exportedAs ? { exportedAs } : {}),
+    });
 
   for (const s of sf.statements) {
     if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
@@ -74,6 +85,7 @@ export function parseModule(path: string, text: string): ModuleInfo {
           s.moduleSpecifier.text,
           named.length ? [...named].map((e) => (e.propertyName ?? e.name).text) : ['*'],
           s.isTypeOnly,
+          named.length ? [...named].map((e) => e.name.text) : ['*'],
         );
       else for (const e of named) reexported.add((e.propertyName ?? e.name).text);
     } else if (ts.isFunctionDeclaration(s) && s.name) add(s, s.name.text, 'function', isExported(s));

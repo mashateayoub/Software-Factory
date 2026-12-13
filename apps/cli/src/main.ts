@@ -36,6 +36,9 @@ const out = (data: unknown, human: () => void) =>
 const table = (rows: Array<Record<string, unknown>>) =>
   rows.length ? console.table(rows) : console.log('(none)');
 const collect = (v: string, prev: string[]) => [...prev, v];
+function started(t: Json) {
+  out(t, () => console.log(`${t.key} ${t.title} (${t.id})\nRun it with: factory task run ${t.id}`));
+}
 const documents = (paths: string[]) =>
   paths.map((p) => ({ title: p.split('/').pop()!, content: readFileSync(p, 'utf8') }));
 
@@ -647,6 +650,90 @@ for (const [verb, status] of [
       out(k, () => console.log(`${k.title}: ${k.status}`));
     });
 
+knowledge
+  .command('history <id>')
+  .description('Every version of an entry, newest first')
+  .action(async (id: string) => {
+    const vs = await client().get<Json[]>(`/knowledge/${id}/versions`);
+    out(vs, () => {
+      for (const v of vs)
+        console.log(
+          `v${v.version}  ${v.createdAt}  ${v.author}${v.reason ? `  (${v.reason})` : ''}\n${v.content?.body ?? '(deleted)'}\n`,
+        );
+    });
+  });
+knowledge
+  .command('review <project>')
+  .description('Entries that may no longer be right, with the reason')
+  .action(async (id: string) => {
+    const items = await client().get<Json[]>(`/projects/${id}/knowledge-review`);
+    out(items, () => {
+      if (!items.length) console.log('nothing to review');
+      for (const i of items) console.log(`${i.entry.title} (${i.entry.id}): ${i.reasons.join('; ')}`);
+    });
+  });
+knowledge
+  .command('confirm <id>')
+  .description('Say that an entry is still right')
+  .action(async (id: string) => {
+    const k = await client().post<Json>(`/knowledge/${id}/confirm`);
+    out(k, () => console.log(`${k.title}: confirmed`));
+  });
+knowledge
+  .command('delete <id>')
+  .description('Remove an entry and the text of all its versions, for good')
+  .requiredOption('--yes', 'confirm: this cannot be undone')
+  .action(async (id: string) => {
+    const k = await client().delete<Json>(`/knowledge/${id}`);
+    out(k, () => console.log(`${k.title}: deleted`));
+  });
+knowledge
+  .command('given <executionId>')
+  .description('The exact knowledge an execution was given')
+  .action(async (id: string) => {
+    const items = await client().get<Json[]>(`/executions/${id}/knowledge`);
+    out(items, () => {
+      for (const i of items) console.log(`${i.title} v${i.version ?? '?'}\n${i.body ?? `(${i.note})`}\n`);
+    });
+  });
+
+const skill = program.command('skill').description('Checked know-how for a kind of work');
+skill.command('list <project>').action(async (id: string) => {
+  const r = await client().get<Json>(`/projects/${id}/skills`);
+  out(r, () => {
+    table(
+      r.skills.map((s: Json) => ({
+        id: s.id,
+        origin: s.origin,
+        version: s.version,
+        used: s.used ? `v${s.used.version} ${s.used.status}${s.update ? ' (newer available)' : ''}` : '',
+        description: s.description,
+      })),
+    );
+    for (const i of r.invalid) console.log(`not usable: ${i.reason}`);
+  });
+});
+skill
+  .command('use <project> <id>')
+  .description('Give a skill to agents, or move to its newer version')
+  .addOption(new Option('--origin <where>').choices(['factory', 'project']).default('factory'))
+  .action(async (project: string, id: string, o: { origin: string }) => {
+    const k = await client().post<Json>(`/projects/${project}/skills`, { id, origin: o.origin });
+    out(k, () => console.log(`${k.title} v${k.skill.manifest.version} is in use (${k.id})`));
+  });
+
+project
+  .command('instructions <id>')
+  .description('Whether AGENTS.md and CLAUDE.md match the project knowledge')
+  .option('--propose', 'create a task that brings them up to date', false)
+  .action(async (id: string, o: { propose: boolean }) => {
+    if (o.propose) return started(await client().post<Json>(`/projects/${id}/instructions`));
+    const r = await client().get<Json>(`/projects/${id}/instructions`);
+    out(r, () => {
+      for (const f of r.files) console.log(`${f.path}: ${f.state}`);
+    });
+  });
+
 program
   .command('prs')
   .description('Pull-request integration')
@@ -748,8 +835,6 @@ approvals
 const maintain = program
   .command('maintain')
   .description('Look after existing software: fixes, refactorings, updates, security patches, incidents');
-const started = (t: Json) =>
-  out(t, () => console.log(`${t.key} ${t.title} (${t.id})\nRun it with: factory task run ${t.id}`));
 const start = async (id: string, body: object) =>
   started(await client().post<Json>(`/projects/${id}/maintenance`, body));
 for (const [name, workflow, description] of [

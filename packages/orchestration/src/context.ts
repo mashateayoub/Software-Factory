@@ -7,11 +7,14 @@ import type {
 } from '@factory/contracts';
 import { scopeOverlaps } from '@factory/policy-engine';
 import { taskContract } from '@factory/domain';
+import { git } from '@factory/workspace-manager';
+import { codeContext } from './code-context.js';
 import { currentSpecification } from './specification-view.js';
 import type { FactoryStore, KnowledgeRecord, ProjectRecord, TaskRecord } from './store.js';
 
 export const CONTEXT_BUDGET_CHARS = 12_000;
 const HISTORY_SHARE = 0.25;
+const CODE_SHARE = 0.35;
 const KIND_WEIGHT: Record<KnowledgeKind, number> = { decision: 4, convention: 3, skill: 3, lesson: 2 };
 const STOP = new Set(
   'the a an and or of to in on for with by is are be this that it as at from into use add make should must not no when then than'.split(
@@ -37,9 +40,12 @@ interface Candidate {
   reason: string;
 }
 
+export const isExpired = (k: Pick<KnowledgeRecord, 'expiresAt'>, now = Date.now()) =>
+  k.expiresAt !== null && Date.parse(k.expiresAt) <= now;
+
 /** Why (and how strongly) an active entry applies to this task and role; null when it does not apply. */
 export function scoreKnowledge(entry: KnowledgeRecord, task: TaskRecord, role: AgentRole): Candidate | null {
-  if (entry.status !== 'active') return null;
+  if (entry.status !== 'active' || isExpired(entry)) return null;
   if (entry.roles.length && !entry.roles.includes(role)) return null;
   if (entry.taskKinds.length && !entry.taskKinds.includes(task.kind)) return null;
   const reasons: string[] = [];
@@ -61,6 +67,19 @@ export function scoreKnowledge(entry: KnowledgeRecord, task: TaskRecord, role: A
     reasons.push(`shares ${shared.slice(0, 4).join(', ')}`);
   }
   return { entry, score, reason: reasons.join('; ') };
+}
+
+async function codeAt(project: ProjectRecord, task: TaskRecord, budget: number) {
+  const sha =
+    task.baselineSha ??
+    (
+      await git(project.repositoryPath, [
+        'rev-parse',
+        '--verify',
+        `refs/heads/${project.defaultBranch}^{commit}`,
+      ])
+    ).stdout.trim();
+  return { sha, ...(await codeContext(project.repositoryPath, sha, task, budget)) };
 }
 
 const MAX_CONTRACT_CHARS = 40_000;
@@ -162,7 +181,12 @@ export async function assembleContext(
     .filter((c): c is Candidate => c !== null)
     .sort((a, b) => b.score - a.score || a.entry.createdAt.localeCompare(b.entry.createdAt));
   let knowledgeText = '';
-  const remaining = budgetChars - historyText.length;
+  // The code the task is about. Without a readable repository there is none, and the agent looks itself.
+  const code =
+    mode === 'specify'
+      ? null
+      : await codeAt(project, task, Math.floor(budgetChars * CODE_SHARE)).catch(() => null);
+  const remaining = budgetChars - historyText.length - (code?.text.length ?? 0);
   for (const c of candidates) {
     const block = `### ${c.entry.kind}: ${c.entry.title}\n${c.entry.body.trim()}\n\n`;
     if (knowledgeText.length + block.length > remaining) continue; // try smaller entries
@@ -174,8 +198,10 @@ export async function assembleContext(
       kind: c.entry.kind,
       reason: c.reason,
       chars: block.length,
+      version: c.entry.version,
     });
   }
+  if (code) manifest.push(...code.manifest);
 
   if (knowledgeText)
     items.push({
@@ -184,6 +210,14 @@ export async function assembleContext(
       content: knowledgeText.trim(),
       trusted: true, // only human-written or human-approved entries are active
       provenance: `knowledge base of ${project.name}`,
+    });
+  if (code?.text)
+    items.push({
+      kind: 'code',
+      title: `Code this task is about, as of commit ${code.sha.slice(0, 12)} (definitions, callers, tests)`,
+      content: code.text,
+      trusted: false, // files can contain anything
+      provenance: `repository of ${project.name}`,
     });
   if (historyText)
     items.push({

@@ -30,6 +30,7 @@ function stable(prompts: string[]): string {
       // Results depend on the machine (is Docker available?); they are data, not prompt text.
       .replace(/(Deterministic quality gate results[^\n]*\n```text\n)[\s\S]*?(\n```)/g, '$1<gate results>$2')
       .replace(/Diff [0-9a-f]{10}\.\.[0-9a-f]{10}/g, 'Diff <base>..<head>')
+      .replace(/as of commit [0-9a-f]{12}/g, 'as of commit <base>')
   );
 }
 const sent = (h: Harness, mode: AgentExecutionRequest['mode']) =>

@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ProviderId } from '@factory/contracts';
 import { ClaudeCodeProvider } from '@factory/claude-provider';
 import { CodexProvider } from '@factory/codex-provider';
@@ -14,6 +15,7 @@ import {
   DeliveryWorkflow,
   MaintenanceWorkflow,
   IntakeWorkflow,
+  ProjectMemory,
   SpecificationWorkflow,
   type FactoryStore,
   type OrchestratorConfig,
@@ -33,6 +35,7 @@ export interface Container {
   delivery: DeliveryWorkflow;
   maintenance: MaintenanceWorkflow;
   intake: IntakeWorkflow;
+  memory: ProjectMemory;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -127,6 +130,12 @@ export function createContainer(
     github.readIssue(url),
   );
   const delivery = new DeliveryWorkflow({ store, workspaces, bus, artifactRoot });
+  const memory = new ProjectMemory({
+    store,
+    service,
+    bus,
+    skillsDir: resolve(env.FACTORY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))),
+  });
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -145,6 +154,7 @@ export function createContainer(
     delivery,
     maintenance,
     intake,
+    memory,
     worker,
     async close() {
       await worker.stop();

@@ -70,9 +70,9 @@ describe('vertical slice: project → task → implement → gates → independe
     // Reviewer independence: read-only, gets the diff and gate evidence, never the author's self-assessment.
     const reviewReq = h.reviewer.requests[0]!;
     expect(reviewReq.policy.sandbox).toBe('read-only');
-    expect(reviewReq.context.map((c) => c.kind)).toEqual(['diff', 'test-evidence']);
+    expect(reviewReq.context.map((c) => c.kind)).toEqual(['code', 'diff', 'test-evidence']);
     expect(JSON.stringify(reviewReq)).not.toContain('SECRET-SELF-ASSESSMENT');
-    expect(reviewReq.context[0]?.content).toContain('+export function multiply');
+    expect(reviewReq.context.find((c) => c.kind === 'diff')?.content).toContain('+export function multiply');
 
     // Audit trail of validated transitions.
     const transitions = d.audit.filter((e) => e.type === 'task.transitioned').map((e) => e.payload.to);

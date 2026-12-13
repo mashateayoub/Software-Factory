@@ -79,6 +79,9 @@ export class FactoryClient {
   patch<T>(path: string, body: unknown) {
     return this.request<T>('PATCH', path, body);
   }
+  delete<T>(path: string) {
+    return this.request<T>('DELETE', path);
+  }
 
   /** Follow the SSE stream, invoking `onEvent` for each event until `signal` aborts. */
   async follow(

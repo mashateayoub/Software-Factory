@@ -10,3 +10,4 @@ export * from './pipelines.js';
 export * from './release.js';
 export * from './maintenance.js';
 export * from './baseline.js';
+export * from './instructions.js';

@@ -90,7 +90,9 @@ export async function containerExecutor(
   workspacePath: string,
   sandbox: GateSandbox,
   opts: { docker?: string; signal?: AbortSignal; setupTimeoutMs?: number } = {},
-): Promise<GateExecutor & { setup: ProcessOutcome | null }> {
+): Promise<
+  GateExecutor & { setup: ProcessOutcome | null; put(path: string, content: string): Promise<void> }
+> {
   const docker = opts.docker ?? 'docker';
   const name = `factory-gates-${randomUUID().slice(0, 12)}`;
   const env = minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']);
@@ -167,6 +169,14 @@ export async function containerExecutor(
       description: `container ${sandbox.image} (no network, read-only source)`,
       setup,
       exec: (argv, o) => d(['exec', '-w', WORKDIR, ...envArgs(), name, ...argv], o.timeoutMs, o.signal),
+      put: async (path, content) => {
+        const r = await runProcess(
+          [docker, 'exec', '-i', name, 'sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', path],
+          { env, timeoutMs: 60_000, input: content },
+        );
+        if (r.exitCode !== 0)
+          throw new FactoryError('WORKSPACE_ERROR', `gate sandbox: could not write ${path}: ${r.stderr}`);
+      },
       read: async (path, max = MAX_REPORT_BYTES) => {
         const r = await d(['exec', '-w', WORKDIR, name, 'head', '-c', String(max + 1), '--', path]);
         return r.exitCode === 0 && Buffer.byteLength(r.stdout) <= max ? r.stdout : null;

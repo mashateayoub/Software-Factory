@@ -13,6 +13,7 @@
     "@factory/policy-engine": "*",
     "@factory/provider-sdk": "*",
     "@factory/quality-gates": "*",
-    "@factory/workspace-manager": "*"
+    "@factory/workspace-manager": "*",
+    "yaml": "^2.8.1"
   }
 }

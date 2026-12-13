@@ -1,15 +1,17 @@
 // Real npm, Docker and the registry; no AI quota: FACTORY_SCANNER_TESTS=1 npx vitest run tests/live/maintenance.test.ts
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { IntakeWorkflow } from '@factory/orchestration';
+import { IntakeWorkflow, factorySkills } from '@factory/orchestration';
 import {
   DEFAULT_GATE_SANDBOX,
   oldCodeGate,
   outdatedPackages,
   readNpmProject,
   releaseNotes,
+  skillScriptsGate,
   updatePackages,
 } from '@factory/quality-gates';
 import { git } from '@factory/workspace-manager';
@@ -66,6 +68,23 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
       }).createRepository({ name: 'App', path }, 'me');
       expect(gates.filter((g) => g.gate !== 'E').map((g) => g.status)).toEqual(['PASSED', 'PASSED']);
       expect(existsSync(join(path, 'package-lock.json'))).toBe(true);
+    });
+
+    it('the check of a skill runs in a container and sees the change', async () => {
+      const { skills } = await factorySkills(fileURLToPath(new URL('../../skills', import.meta.url)));
+      const skill = skills.find((s) => s.manifest.id === 'migration-validation')!;
+      const { repoPath } = repository({ 'db/migrations/1.sql': 'DROP TABLE a;\n' });
+      const run = () =>
+        skillScriptsGate([skill], { workspacePath: repoPath, changed: ['db/migrations/1.sql'] });
+      expect(await run()).toMatchObject([
+        {
+          status: 'FAILED',
+          blocking: true,
+          evidence: [{ stderrTail: expect.stringContaining('db/migrations/1.sql:1: DROP TABLE a;') }],
+        },
+      ]);
+      writeFileSync(join(repoPath, 'db/migrations/1.sql'), '-- destructive: unused\nDROP TABLE a;\n');
+      expect(await run()).toMatchObject([{ status: 'PASSED' }]);
     });
 
     it('the old code is tested in the container as well', async () => {

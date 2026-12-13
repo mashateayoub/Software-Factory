@@ -69,7 +69,8 @@ describe('M6–M8 together: from an idea to an approvable change', () => {
       content: expect.stringContaining('SPEC-001 ADR-1'),
     });
     const d = await h.service.taskDetail(task.id);
-    expect(d.executions.find((e) => e.mode === 'implement')!.contextManifest).toEqual([
+    const given = d.executions.find((e) => e.mode === 'implement')!.contextManifest!;
+    expect(given.filter((m) => m.source === 'knowledge')).toEqual([
       expect.objectContaining({ kind: 'decision', title: expect.stringContaining('SPEC-001 ADR-1') }),
     ]);
 

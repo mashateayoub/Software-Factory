@@ -146,3 +146,47 @@ export async function indexCommit(repoPath: string, sha: string): Promise<CodeIn
   }
   return { sha, tree, modules, importers };
 }
+
+const recent = new Map<string, Promise<CodeIndex>>();
+const MAX_RECENT = 4;
+/** The index of a commit, kept for the few commits in use: the same commit never has another content. */
+export function commitIndex(repoPath: string, sha: string): Promise<CodeIndex> {
+  const key = `${repoPath}\0${sha}`;
+  const known = recent.get(key);
+  if (known) {
+    recent.delete(key); // move to the end: the least recently used goes first
+    recent.set(key, known);
+    return known;
+  }
+  const index = indexCommit(repoPath, sha);
+  recent.set(key, index);
+  index.catch(() => recent.delete(key));
+  if (recent.size > MAX_RECENT) recent.delete(recent.keys().next().value!);
+  return index;
+}
+
+export interface SymbolUse {
+  path: string;
+  line: number;
+}
+/** Modules that use an exported symbol of a file, also through files that only pass it on. */
+export function usesOf(index: CodeIndex, path: string, name: string): SymbolUse[] {
+  const out = new Map<string, SymbolUse>();
+  const seen = new Set<string>();
+  const visit = (from: string, symbol: string) => {
+    if (seen.has(`${from}\0${symbol}`)) return; // import cycles
+    seen.add(`${from}\0${symbol}`);
+    for (const importer of index.importers.get(from) ?? []) {
+      const m = index.modules.get(importer)!;
+      for (const i of m.imports.filter((x) => x.path === from)) {
+        if (i.reexport) {
+          if (i.names.includes('*')) visit(importer, symbol);
+          i.names.forEach((n, at) => n === symbol && visit(importer, i.exportedAs![at]!));
+        } else if (i.names.includes(symbol) || (i.names.includes('*') && m.uses.has(symbol)))
+          if (!out.has(importer)) out.set(importer, { path: importer, line: i.line });
+      }
+    }
+  };
+  visit(path, name);
+  return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
+}

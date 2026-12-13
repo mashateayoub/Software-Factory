@@ -398,27 +398,53 @@ model Job {
 /// Project knowledge given to agents as context (ADR 0013). Only `active` entries are used;
 /// factory-captured lessons start as `proposed` and need a human to activate them.
 model KnowledgeEntry {
-  id         String   @id @db.Uuid
-  projectId  String   @db.Uuid
-  kind       String
-  title      String
-  body       String
-  appliesTo  Json     @default("[]")
-  roles      Json     @default("[]")
-  taskKinds  Json     @default("[]")
-  tags       Json     @default("[]")
-  status     String   @default("active")
+  id          String    @id @db.Uuid
+  projectId   String    @db.Uuid
+  kind        String
+  title       String
+  body        String
+  appliesTo   Json      @default("[]")
+  roles       Json      @default("[]")
+  taskKinds   Json      @default("[]")
+  tags        Json      @default("[]")
+  status      String    @default("active")
   /// human | factory
-  source     String
+  source      String
   /// e.g. { taskId, findingId } for factory-captured lessons
-  provenance Json     @default("{}")
-  createdBy  String
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  provenance  Json      @default("{}")
+  /// From then on agents no longer get it
+  expiresAt   DateTime?
+  /// A date to look at it again
+  reviewAt    DateTime?
+  /// ImportedSkill: the skill this entry was imported from
+  skill       Json?
+  version     Int       @default(1)
+  /// Commit at which a person last wrote or confirmed it
+  confirmedAt String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project  Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions KnowledgeVersion[]
 
   @@index([projectId, status])
+}
+
+/// What an entry said at each version: an execution's manifest names the version it was given.
+model KnowledgeVersion {
+  entryId   String   @db.Uuid
+  version   Int
+  /// KnowledgeContent; null once the entry is deleted
+  content   Json?
+  checksum  String
+  author    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  entry KnowledgeEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@id([entryId, version])
 }
 
 /// A named text given to agents (ADR 0019). Its content lives in PromptVersion.

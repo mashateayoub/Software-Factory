@@ -759,7 +759,8 @@ export class FactoryService {
       // Nothing was created: undo the approval (and its decisions) so it can be retried.
       // Otherwise keep it and say so.
       if (!made.length) {
-        for (const k of decisionIds) await this.store.updateKnowledge(k, { status: 'archived' });
+        for (const k of decisionIds)
+          await this.store.updateKnowledge(k, { status: 'archived' }, { author: actor });
         await this.moveSpecification(
           current,
           'REVIEW_PENDING',
@@ -1234,6 +1235,17 @@ export class FactoryService {
     });
   }
 
+  /** The commit of the default branch, or null when it cannot be read. */
+  async targetHead(projectId: string): Promise<string | null> {
+    const p = await this.getProject(projectId);
+    const r = await git(
+      p.repositoryPath,
+      ['rev-parse', '--verify', '--quiet', `refs/heads/${p.defaultBranch}^{commit}`],
+      { allowFailure: true },
+    ).catch(() => null);
+    return r?.exitCode === 0 ? r.stdout.trim() : null;
+  }
+
   /** Human-written knowledge is active immediately. */
   async createKnowledge(projectId: string, input: unknown, actor: string) {
     const k = KnowledgeCreateSchema.parse(input);
@@ -1245,6 +1257,7 @@ export class FactoryService {
       source: 'human',
       provenance: {},
       createdBy: actor,
+      confirmedAt: await this.targetHead(projectId),
     });
     await this.publishAudit(
       makeEvent('knowledge.created', { projectId, correlationId: randomUUID() }, actor, {
@@ -1258,14 +1271,29 @@ export class FactoryService {
 
   /** Edit, approve (proposed → active) or archive an entry; every change is audited with its actor. */
   async updateKnowledge(id: string, input: unknown, actor: string) {
-    const patch = KnowledgeUpdateSchema.parse(input);
+    const { reason, version, ...patch } = KnowledgeUpdateSchema.parse(input);
     const before = await this.store.getKnowledge(id);
     if (!before) throw new FactoryError('NOT_FOUND', `knowledge ${id} not found`);
-    const entry = await this.store.updateKnowledge(id, patch);
+    if (patch.body !== undefined && before.skill)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'the text of a skill comes from its files: change them, raise the version and import it again',
+      );
+    const entry = await this.store.updateKnowledge(
+      id,
+      {
+        ...patch,
+        // Whoever writes the text has just looked at it.
+        ...(patch.body !== undefined ? { confirmedAt: await this.targetHead(before.projectId) } : {}),
+      },
+      { author: actor, reason: reason ?? null, ...(version ? { expected: version } : {}) },
+    );
     await this.publishAudit(
       makeEvent('knowledge.updated', { projectId: entry.projectId, correlationId: randomUUID() }, actor, {
         knowledgeId: id,
         title: entry.title,
+        version: entry.version,
+        ...(reason ? { reason } : {}),
         ...(patch.status && patch.status !== before.status
           ? { status: { from: before.status, to: patch.status } }
           : {}),

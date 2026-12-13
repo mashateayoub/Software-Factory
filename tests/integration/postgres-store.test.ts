@@ -223,7 +223,7 @@ describe.skipIf(!enabled)('M6 knowledge on PostgreSQL', () => {
     const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
     await h.service.runNow(task.id);
     const impl = (await store.listExecutions(task.id)).find((e) => e.mode === 'implement')!;
-    expect(impl.contextManifest).toEqual([
+    expect(impl.contextManifest!.filter((m) => m.source === 'knowledge')).toEqual([
       expect.objectContaining({ id: k.id, title: 'Pure math', source: 'knowledge' }),
     ]);
   });

@@ -37,6 +37,7 @@ import {
   unmetRequirements,
   type GeneratedFile,
 } from '@factory/domain';
+import { changedPaths, readTree } from '@factory/code-index';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactDeep, redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import {
@@ -47,13 +48,14 @@ import {
   runGates,
   secretDetected,
   sha256,
+  skillScriptsGate,
   unavailableGates,
 } from '@factory/quality-gates';
 import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import { scopeConflicts } from './scheduling.js';
-import { assembleContext } from './context.js';
+import { assembleContext, scoreKnowledge } from './context.js';
 import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
@@ -510,6 +512,26 @@ class TaskRun {
         ? [warning('D', `testing — required for this project but not configured: ${types.join(', ')}`)]
         : []),
     ];
+  }
+
+  /** The checks that come with the skills this task was given (ADR 0025). */
+  private async skillGates(head: string): Promise<GateResult[]> {
+    const skills = (
+      await this.deps.store.listKnowledge({ projectId: this.project.id, status: 'active', kind: 'skill' })
+    ).filter((k) => k.skill?.manifest.scripts.length && scoreKnowledge(k, this.task, this.task.role));
+    if (!skills.length) return [];
+    const [before, after] = await Promise.all([
+      readTree(this.ws!.path, this.ws!.baselineSha),
+      readTree(this.ws!.path, head),
+    ]);
+    return skillScriptsGate(
+      skills.map((k) => k.skill!),
+      {
+        workspacePath: this.ws!.path,
+        changed: changedPaths(before, after).filter((p) => after.has(p)),
+        ...(this.deps.docker ? { docker: this.deps.docker } : {}),
+      },
+    );
   }
 
   /** What a maintenance workflow has to prove beyond the ordinary gates (ADR 0024). */
@@ -1227,7 +1249,11 @@ class TaskRun {
         acceptedTests: this.task.acceptedTests,
         onWeakenedTests: (open) => (weakened = open.map((w) => w.id)),
       });
-      results.push(...this.policyWarnings(), ...(await this.workflowGates(cycle, headSha)));
+      results.push(
+        ...this.policyWarnings(),
+        ...(await this.workflowGates(cycle, headSha)),
+        ...(await this.skillGates(headSha)),
+      );
       if (JSON.stringify(weakened) !== JSON.stringify(this.task.weakenedTests))
         this.task = await this.deps.store.updateTask(this.task.id, { weakenedTests: weakened });
       // A required scanner that could not run says nothing about the code: no agent can repair it and
