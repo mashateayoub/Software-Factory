@@ -1,8 +1,10 @@
 import {
   FactoryError,
   type ArchitectureDesign,
+  type OpenQuestionAnswer,
   type PlanIssue,
   type ProductSpec,
+  type SpecificationChange,
   type SpecificationState,
 } from '@factory/contracts';
 import { topologicalOrder } from './graph.js';
@@ -92,4 +94,87 @@ export function validatePlan(spec: ProductSpec, design: ArchitectureDesign): Pla
         message: `must requirement ${r.id} is not implemented by any task`,
       });
   return issues;
+}
+
+interface SpecificationContent {
+  product: ProductSpec;
+  design: ArchitectureDesign;
+  answers: readonly OpenQuestionAnswer[];
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Every difference between two versions of a specification, item by item and field by field. */
+export function specificationChanges(
+  before: SpecificationContent,
+  after: SpecificationContent,
+): SpecificationChange[] {
+  const out: SpecificationChange[] = [];
+  const fields = (
+    area: SpecificationChange['area'],
+    id: string,
+    a: object,
+    b: object,
+    skip: string[] = [],
+  ) => {
+    const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
+    for (const field of new Set([...Object.keys(x), ...Object.keys(y)]))
+      if (!skip.includes(field) && !same(x[field], y[field]))
+        out.push({ area, id, field, from: x[field], to: y[field] });
+  };
+  const items = <T extends object>(
+    area: SpecificationChange['area'],
+    key: keyof T & string,
+    a: readonly T[],
+    b: readonly T[],
+  ) => {
+    const id = (t: T) => String(t[key]);
+    for (const x of a) {
+      const y = b.find((t) => id(t) === id(x));
+      if (!y) out.push({ area, id: id(x), field: null, from: x, to: null });
+      else fields(area, id(x), x, y, [key]);
+    }
+    for (const y of b)
+      if (!a.some((t) => id(t) === id(y))) out.push({ area, id: id(y), field: null, from: null, to: y });
+  };
+  fields('product', '', before.product, after.product, ['requirements']);
+  items('requirement', 'id', before.product.requirements, after.product.requirements);
+  fields('design', '', before.design, after.design, ['decisions', 'tasks']);
+  items('decision', 'id', before.design.decisions, after.design.decisions);
+  items('task', 'ref', before.design.tasks, after.design.tasks);
+  items('answer', 'question', before.answers, after.answers);
+  return out;
+}
+
+/**
+ * What a person settled before approving, for the tasks created from a specification. A task repeats
+ * only the statement of its requirements, so without this a corrected acceptance criterion, or the
+ * answer to an open question, would never reach the agents.
+ */
+export function humanDecisions(
+  requirementIds: readonly string[],
+  agents: ProductSpec,
+  approved: ProductSpec,
+  answers: readonly OpenQuestionAnswer[],
+): string {
+  const corrected = approved.requirements.filter((r) => {
+    const original = agents.requirements.find((o) => o.id === r.id);
+    return requirementIds.includes(r.id) && !same(original, r);
+  });
+  return [
+    ...(corrected.length
+      ? [
+          'Corrected by a person before approval (where other text about these requirements differs, this is right):',
+          ...corrected.flatMap((r) => [
+            `- ${r.id} (${r.priority}): ${r.statement}`,
+            ...r.acceptanceCriteria.map((c) => `  - ${c}`),
+          ]),
+        ]
+      : []),
+    ...(answers.length
+      ? [
+          'Open questions answered by a person:',
+          ...answers.flatMap((a) => [`- Question: ${a.question}`, `  Answer: ${a.answer}`]),
+        ]
+      : []),
+  ].join('\n');
 }

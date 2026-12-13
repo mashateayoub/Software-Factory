@@ -31,6 +31,18 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       const n = Array.isArray(p.tasks) ? p.tasks.length : 0;
       return `${spec} approved: ${n} task${n === 1 ? '' : 's'} created, ${String(p.decisions)} decision${p.decisions === 1 ? '' : 's'} activated`;
     }
+    case 'specification.edited': {
+      const n = Array.isArray(p.changes) ? p.changes.length : 0;
+      return `${spec} edited: ${n} change${n === 1 ? '' : 's'} (revision ${String(p.revision)})`;
+    }
+    case 'specification.check.completed':
+      return `${spec} analyst check of revision ${String(p.revision)}: ${
+        p.status === 'done'
+          ? p.verdict === 'sound'
+            ? 'sound'
+            : 'needs revision'
+          : `failed, ${String(p.reason)}`
+      }`;
     case 'specification.validated':
       return `${spec} plan ${p.passed ? 'passed' : 'failed'} validation`;
     case 'task.transitioned':

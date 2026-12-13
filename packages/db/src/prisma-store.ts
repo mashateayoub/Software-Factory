@@ -11,12 +11,14 @@ import {
   type FactoryEvent,
   type GateResult,
   type PromptVersion,
+  type SpecificationCheck,
+  type SpecificationEdit,
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
 } from '@factory/contracts';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
-import { nextKeyAfter, nextSpecKeyAfter } from '@factory/orchestration';
+import { editedSince, nextKeyAfter, nextSpecKeyAfter } from '@factory/orchestration';
 import type {
   ApprovalEffects,
   ApprovalRecord,
@@ -88,6 +90,9 @@ const toSpecification = (r: SpecRow): SpecificationRecord => ({
   authorProvider: r.authorProvider as SpecificationRecord['authorProvider'],
   criticProvider: r.criticProvider as SpecificationRecord['criticProvider'],
   stages: r.stages as SpecificationRecord['stages'],
+  edit: (r.edit as SpecificationRecord['edit']) ?? null,
+  revision: r.revision,
+  check: (r.editCheck as SpecificationRecord['check']) ?? null,
   outcome: r.outcome as Record<string, unknown>,
   createdTaskIds: r.createdTaskIds as string[],
   decidedBy: r.decidedBy,
@@ -578,11 +583,14 @@ export class PrismaFactoryStore implements FactoryStore {
     to: SpecificationState,
     audit: FactoryEvent,
     patch: Partial<SpecificationRecord> = {},
-    guard?: { runNumber: number },
+    guard?: { runNumber: number; revision?: number },
   ) {
     const data: Prisma.SpecificationUpdateManyMutationInput = { state: to };
     if (patch.runNumber !== undefined) data.runNumber = patch.runNumber;
     if (patch.stages !== undefined) data.stages = json(patch.stages);
+    if (patch.edit !== undefined) data.edit = patch.edit ? json(patch.edit) : Prisma.DbNull;
+    if (patch.revision !== undefined) data.revision = patch.revision;
+    if (patch.check !== undefined) data.editCheck = patch.check ? json(patch.check) : Prisma.DbNull;
     if (patch.outcome !== undefined) data.outcome = json(patch.outcome);
     if (patch.createdTaskIds !== undefined) data.createdTaskIds = json(patch.createdTaskIds);
     if (patch.decidedBy !== undefined) data.decidedBy = patch.decidedBy;
@@ -590,26 +598,56 @@ export class PrismaFactoryStore implements FactoryStore {
     if (patch.decisionNote !== undefined) data.decisionNote = patch.decisionNote;
     const row = await this.prisma.$transaction(async (tx) => {
       const res = await tx.specification.updateMany({
-        where: { id, state: from, ...(guard ? { runNumber: guard.runNumber } : {}) },
+        where: {
+          id,
+          state: from,
+          ...(guard ? { runNumber: guard.runNumber } : {}),
+          ...(guard?.revision !== undefined ? { revision: guard.revision } : {}),
+        },
         data,
       });
       if (res.count !== 1) {
         const cur = await tx.specification.findUnique({
           where: { id },
-          select: { state: true, key: true, runNumber: true },
+          select: { state: true, key: true, runNumber: true, revision: true },
         });
         if (!cur) throw new FactoryError('NOT_FOUND', `specification ${id}`);
         throw new FactoryError(
           'INVALID_TRANSITION',
           cur.state !== from
             ? `specification ${cur.key} is ${cur.state}, expected ${from}`
-            : `specification ${cur.key} is in run ${cur.runNumber}, not run ${guard?.runNumber}`,
+            : cur.runNumber !== guard?.runNumber
+              ? `specification ${cur.key} is in run ${cur.runNumber}, not run ${guard?.runNumber}`
+              : editedSince(cur.key, cur.revision, guard.revision ?? 0),
         );
       }
       await tx.auditEvent.create({ data: auditData(audit) });
       return tx.specification.findUniqueOrThrow({ where: { id } });
     });
     return toSpecification(row);
+  }
+  async saveSpecificationEdit(
+    id: string,
+    runNumber: number,
+    expected: number,
+    edit: SpecificationEdit,
+    audit: FactoryEvent,
+  ) {
+    return this.transitionSpecification(
+      id,
+      'REVIEW_PENDING',
+      'REVIEW_PENDING',
+      audit,
+      { edit, revision: expected + 1, check: null },
+      { runNumber, revision: expected },
+    );
+  }
+  async saveSpecificationCheck(id: string, runNumber: number, check: SpecificationCheck) {
+    const res = await this.prisma.specification.updateMany({
+      where: { id, state: 'REVIEW_PENDING', runNumber, revision: check.revision },
+      data: { editCheck: json(check) },
+    });
+    return res.count === 1 ? this.getSpecification(id) : null;
   }
   async saveSpecificationStage(
     id: string,

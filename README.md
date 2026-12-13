@@ -76,6 +76,9 @@ F=./apps/cli/bin/factory.mjs
 $F spec create --project $P --title "Expense tracker" \
    --idea "Households want to track shared expenses and settle up monthly" --wait
 $F spec show <spec-id>            # requirements, analysis findings, decisions, planned tasks, validation
+# Optional: correct it before approving. The agents' version is kept next to your changes.
+$F spec export <spec-id> > spec.json && $EDITOR spec.json && $F spec edit <spec-id> --file spec.json
+$F spec check <spec-id>           # optional: the analyst checks your version
 $F spec approve <spec-id>         # creates the traced tasks and activates the decisions
 $F spec rerun <spec-id> --note "Leave out multi-currency"   # after a rejection or failure, with feedback
 $F roles                          # the agent organization: charters, modes, sandbox, outputs

@@ -632,7 +632,12 @@ function printSpecification(d: Json) {
     console.log(`\nValidation issues:\n${d.issues.map((i: Json) => `  - ${i.message}`).join('\n')}`);
   if (d.tasks?.length)
     console.log(`\nCreated tasks: ${d.tasks.map((t: Json) => `${t.key} (${t.state})`).join(', ')}`);
-  if (s.state === 'REVIEW_PENDING') console.log(`\nApprove with: factory spec approve ${s.id}`);
+  if (s.revision)
+    console.log(`\nEdited by ${s.edit.editedBy} (revision ${s.revision}, ${d.changes.length} changes)`);
+  if (s.state === 'REVIEW_PENDING')
+    console.log(
+      `\nApprove with: factory spec approve ${s.id}${s.revision ? ` --revision ${s.revision}` : ''}`,
+    );
 }
 
 const SPEC_DONE = new Set(['REVIEW_PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED']);
@@ -714,13 +719,51 @@ spec
   .command('approve <id>')
   .description('Approve: creates the traced tasks (scheduled as usual) and activates the decisions')
   .option('--note <text>')
-  .action(async (id: string, o: { note?: string }) => {
-    const r = await client().post<Json>(`/specifications/${id}/approve`, o.note ? { note: o.note } : {});
+  .option('--revision <n>', 'the edit you approve; required once the specification was edited', version)
+  .action(async (id: string, o: { note?: string; revision?: number }) => {
+    const r = await client().post<Json>(`/specifications/${id}/approve`, {
+      ...(o.note ? { note: o.note } : {}),
+      ...(o.revision ? { revision: o.revision } : {}),
+    });
     out(r, () =>
       console.log(
         `${r.specification.key} approved; tasks: ${r.tasks.map((t: Json) => `${t.task.key} (${t.task.state})`).join(', ')}`,
       ),
     );
+  });
+spec
+  .command('export <id>')
+  .description('Write the current version as JSON, to change it and load it with `spec edit`')
+  .action(async (id: string) => {
+    const d = await client().get<Json>(`/specifications/${id}`);
+    if (!d.product || !d.design)
+      throw new ApiError(400, 'VALIDATION_FAILED', `${d.specification.key} has no complete plan yet`);
+    const { product, design, answers } = d;
+    console.log(JSON.stringify({ revision: d.specification.revision, product, design, answers }, null, 2));
+  });
+spec
+  .command('edit <id>')
+  .description('Save a changed version (from `spec export`) while the specification waits for approval')
+  .requiredOption('--file <path>')
+  .action(async (id: string, o: { file: string }) => {
+    const d = await client().put<Json>(
+      `/specifications/${id}/edit`,
+      JSON.parse(readFileSync(o.file, 'utf8')),
+    );
+    out(d, () => {
+      const s = d.specification;
+      console.log(`${s.key} revision ${s.revision}; changed from the agents' version:`);
+      for (const c of d.changes) console.log(`  ${[c.area, c.id, c.field].filter(Boolean).join(' ')}`);
+      if (d.issues.length)
+        console.log(`Fix before approval:\n${d.issues.map((i: Json) => `  - ${i.message}`).join('\n')}`);
+    });
+  });
+spec
+  .command('check <id>')
+  .description('Ask the analyst to check the edited version')
+  .action(async (id: string) => {
+    const s = await client().post<Json>(`/specifications/${id}/check`, {});
+    out(s, () => console.log(`${s.key} revision ${s.revision}: check ${s.check.status}`));
   });
 for (const verb of ['reject', 'rerun'] as const)
   spec
@@ -773,11 +816,11 @@ settings
   });
 
 const prompts = program.command('prompts').description('The versioned texts agents are given (read-only)');
-const version = (v: string) => {
+function version(v: string) {
   const n = Number(v.replace(/^v/, ''));
   if (!Number.isInteger(n) || n < 1) throw new Error(`expected a version number, got ${v}`);
   return n;
-};
+}
 const promptVersion = (template: string, v?: number) =>
   client().get<Json>(`/prompts/${encodeURIComponent(template)}${v ? `?version=${v}` : ''}`);
 prompts.command('list').action(async () => {

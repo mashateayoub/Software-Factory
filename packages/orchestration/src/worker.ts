@@ -4,7 +4,7 @@ import { FactoryError, type ErrorCode } from '@factory/contracts';
 import { ACTIVE_STATES, canTransition } from '@factory/domain';
 import { makeEvent } from './events.js';
 import type { Orchestrator } from './run-task.js';
-import { specificationJobRun, type SpecificationWorkflow } from './run-spec.js';
+import { specificationCheckJob, specificationJobRun, type SpecificationWorkflow } from './run-spec.js';
 import type { FactoryStore, JobRecord } from './store.js';
 
 export interface JobWorkerOptions {
@@ -116,6 +116,12 @@ export class JobWorker {
           ...(runNumber !== undefined ? { runNumber } : {}),
         });
         cancelled = spec.state === 'CANCELLED';
+      } else if (job.type === 'check_specification') {
+        const target = specificationCheckJob(job.idempotencyKey);
+        if (!this.opts.specifications || !job.specificationId || !target)
+          throw new FactoryError('VALIDATION_FAILED', 'this worker cannot check specifications');
+        await this.opts.specifications.check(job.specificationId, target, { correlationId: job.id });
+        cancelled = false;
       } else {
         if (!job.taskId) throw new FactoryError('VALIDATION_FAILED', `${job.type} job without a task`);
         const task =
@@ -192,6 +198,15 @@ export class JobWorker {
     await this.store.appendAudit(
       makeEvent('job.failed', ids, 'job-worker', { jobId: job.id, attempts: job.attempts, error: message }),
     );
+    const check = specificationCheckJob(job.idempotencyKey);
+    if (check) {
+      await this.store.saveSpecificationCheck(id, check.runNumber, {
+        revision: check.revision,
+        status: 'failed',
+        reason: message,
+      });
+      return;
+    }
     // Only the run this job was enqueued for may be failed: never a newer run started since.
     const run = specificationJobRun(job.idempotencyKey);
     if (run === null || run !== spec.runNumber) return;

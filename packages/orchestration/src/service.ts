@@ -16,7 +16,9 @@ import {
   ProjectCreateSchema,
   ProjectUpdateSchema,
   SpecificationCreateSchema,
+  SpecificationApprovalSchema,
   SpecificationDecisionSchema,
+  SpecificationEditInputSchema,
   SpecificationStateSchema,
   TaskCreateSchema,
   TaskGraphCreateSchema,
@@ -30,6 +32,8 @@ import {
   ROLES,
   assertSpecificationTransition,
   classifyRisk,
+  humanDecisions,
+  specificationChanges,
   topologicalOrder,
   transition,
 } from '@factory/domain';
@@ -41,8 +45,9 @@ import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
 import {
+  currentSpecification,
+  specificationCheckJobKey,
   specificationJobKey,
-  specificationOutputs,
   validateSpecificationPlan,
   type SpecificationWorkflow,
 } from './run-spec.js';
@@ -53,6 +58,7 @@ import type {
   SpecificationRecord,
   TaskRecord,
 } from './store.js';
+import { editedSince } from './store.js';
 
 /** Traceability carried from an approved specification into the tasks it creates. */
 interface TaskTrace {
@@ -421,14 +427,106 @@ export class FactoryService {
   /** Everything an approver needs: the outputs, the validation result, the executions and the tasks. */
   async specificationDetail(id: string) {
     const spec = await this.getSpecification(id);
-    const outputs = specificationOutputs(spec);
+    const { agents, ...current } = currentSpecification(spec);
     const issues =
-      outputs.product && outputs.design ? validateSpecificationPlan(outputs.product, outputs.design) : [];
+      current.product && current.design ? validateSpecificationPlan(current.product, current.design) : [];
+    const changes =
+      spec.edit && agents.product && agents.design
+        ? specificationChanges({ product: agents.product, design: agents.design, answers: [] }, spec.edit)
+        : [];
     const executions = await this.store.listSpecificationExecutions(id);
     const tasks = (await this.store.listTasks({ projectId: spec.projectId })).filter(
       (t) => t.specificationId === id,
     );
-    return { specification: spec, ...outputs, issues, executions, tasks };
+    // `agents` is their own version, kept as it was; `changes` is what people changed in it.
+    return { specification: spec, ...current, agents, changes, issues, executions, tasks };
+  }
+
+  /**
+   * Save a person's edit while the specification waits for review. An edit that breaks the plan is kept
+   * as work in progress, with its issues; it cannot be approved until they are fixed.
+   */
+  async editSpecification(id: string, actor: string, input: unknown) {
+    const { revision, product, design, answers } = SpecificationEditInputSchema.parse(input);
+    const spec = await this.getSpecification(id);
+    if (spec.state !== 'REVIEW_PENDING')
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `specification ${spec.key} is ${spec.state}: it can be edited only while it waits for approval`,
+      );
+    if (spec.revision !== revision)
+      throw new FactoryError('INVALID_TRANSITION', editedSince(spec.key, spec.revision, revision));
+    const unknown = answers.find((a) => !product.openQuestions.includes(a.question));
+    if (unknown)
+      throw new FactoryError('VALIDATION_FAILED', `not an open question of ${spec.key}: ${unknown.question}`);
+    const before = currentSpecification(spec);
+    if (!before.product || !before.design)
+      throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} has no complete plan`);
+    const changes = specificationChanges(
+      { product: before.product, design: before.design, answers: before.answers },
+      { product, design, answers },
+    );
+    if (!changes.length) return this.specificationDetail(id);
+    const issues = validateSpecificationPlan(product, design);
+    const e = makeEvent(
+      'specification.edited',
+      { projectId: spec.projectId, workflowId: spec.id, correlationId: randomUUID() },
+      actor,
+      { specification: spec.key, revision: revision + 1, changes, issues },
+    );
+    await this.store.saveSpecificationEdit(
+      id,
+      spec.runNumber,
+      revision,
+      { product, design, answers, editedBy: actor, editedAt: new Date().toISOString() },
+      e,
+    );
+    this.bus.publish(e);
+    return this.specificationDetail(id);
+  }
+
+  /** Ask the analyst to check the edited version. Optional: approval does not wait for it. */
+  async checkSpecification(id: string, actor: string) {
+    const spec = await this.getSpecification(id);
+    if (spec.state !== 'REVIEW_PENDING' || !spec.edit)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${spec.key}: only an edited specification waiting for approval can be checked again`,
+      );
+    if (spec.check && spec.check.status !== 'failed')
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${spec.key} revision ${spec.revision} is already checked`,
+      );
+    const queued = await this.store.saveSpecificationCheck(id, spec.runNumber, {
+      revision: spec.revision,
+      status: 'queued',
+    });
+    if (!queued) throw new FactoryError('INVALID_TRANSITION', `${spec.key} changed meanwhile: reload it`);
+    const job = await this.store
+      .enqueueJob({
+        type: 'check_specification',
+        specificationId: id,
+        idempotencyKey: specificationCheckJobKey(id, spec.runNumber, spec.revision),
+      })
+      .catch(async (e: Error) => {
+        // Never leave it waiting for a job that does not exist.
+        await this.store.saveSpecificationCheck(id, spec.runNumber, {
+          revision: spec.revision,
+          status: 'failed',
+          reason: 'could not be queued',
+        });
+        throw e;
+      });
+    await this.publishAudit(
+      makeEvent('job.enqueued', { projectId: spec.projectId, workflowId: id, correlationId: job.id }, actor, {
+        jobId: job.id,
+        type: job.type,
+        specification: spec.key,
+        revision: spec.revision,
+      }),
+    );
+    return queued;
   }
 
   private async moveSpecification(
@@ -454,9 +552,8 @@ export class FactoryService {
       to,
       e,
       { ...patch, outcome },
-      {
-        runNumber: spec.runNumber,
-      },
+      // …and a decision about one edit never applies to a later edit.
+      { runNumber: spec.runNumber, revision: spec.revision },
     );
     this.bus.publish(e);
     return next;
@@ -467,14 +564,21 @@ export class FactoryService {
    * (and scheduled like any other task), and its decisions become active project knowledge.
    */
   async approveSpecification(id: string, actor: string, input: unknown = {}) {
-    const { note } = SpecificationDecisionSchema.parse(input);
+    const { note, revision } = SpecificationApprovalSchema.parse(input);
     const spec = await this.getSpecification(id);
     if (spec.state !== 'REVIEW_PENDING')
       throw new FactoryError(
         'INVALID_TRANSITION',
         `specification ${spec.key} is ${spec.state}, not REVIEW_PENDING`,
       );
-    const { product, design } = specificationOutputs(spec);
+    if (revision === undefined && spec.revision > 0)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `${spec.key} was edited by ${spec.edit?.editedBy}: name the revision you approve (${spec.revision})`,
+      );
+    if (revision !== undefined && revision !== spec.revision)
+      throw new FactoryError('INVALID_TRANSITION', editedSince(spec.key, spec.revision, revision));
+    const { product, design, answers, agents } = currentSpecification(spec);
     if (!product || !design)
       throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} has no complete plan`);
     const issues = validateSpecificationPlan(product, design);
@@ -496,7 +600,10 @@ export class FactoryService {
         description: [
           `From ${spec.key} (${spec.title}). Implements:`,
           ...t.requirementIds.map((r) => `- ${r}: ${requirements.get(r)?.statement ?? ''}`),
-        ].join('\n'),
+          humanDecisions(t.requirementIds, agents.product ?? product, product, answers),
+        ]
+          .filter(Boolean)
+          .join('\n'),
         acceptanceCriteria: t.acceptanceCriteria,
         allowedPaths: t.allowedPaths,
         role: t.role,
@@ -597,6 +704,9 @@ export class FactoryService {
     const next = await this.moveSpecification(spec, 'DRAFTING', actor, 'rerun requested', {
       runNumber: spec.runNumber + 1,
       stages: {},
+      edit: null,
+      revision: 0,
+      check: null,
       outcome: note ? { feedback: note } : {},
       decidedBy: null,
       decidedAt: null,

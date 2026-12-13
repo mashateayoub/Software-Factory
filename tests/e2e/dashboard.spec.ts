@@ -368,3 +368,78 @@ test('specification: idea to approved plan, traced tasks and active decisions', 
   await page.getByRole('tab', { name: 'Knowledge' }).click();
   await expect(page.getByRole('article', { name: /SPEC-\d+ ADR-1: MOCK decision/ })).toBeVisible();
 });
+
+test('specification: edit it before approval, and approve exactly what was edited', async ({ page }) => {
+  const pid = await projectId(page);
+  const created = (await (
+    await page.request.post('/specifications', {
+      data: { projectId: pid, title: 'Editable plan', idea: 'Something small' },
+    })
+  ).json()) as { id: string };
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page
+    .getByRole('navigation', { name: 'Specifications' })
+    .getByRole('button', { name: /Editable plan/ })
+    .click();
+  const panel = page.getByRole('article', { name: /SPEC-\d+ Editable plan/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+  const editor = panel.getByRole('form', { name: /Edit SPEC-/ });
+  await editor.getByLabel('FR-1 acceptance criteria').fill('it works\nit is fast');
+
+  // Someone else saves first: what is typed stays, and saving over their version is impossible.
+  type Detail = {
+    product: { openQuestions: string[] };
+    design: object;
+    specification: { revision: number };
+  };
+  const detail = (await (await page.request.get(`/specifications/${created.id}`)).json()) as Detail;
+  const other = await page.request.put(`/specifications/${created.id}/edit`, {
+    headers: { 'x-factory-actor': 'colleague' },
+    data: {
+      revision: 0,
+      product: { ...detail.product, openQuestions: ['Should it be fast?'] },
+      design: detail.design,
+    },
+  });
+  expect(other.ok()).toBe(true);
+  await expect(editor.getByText(/colleague saved a newer version/)).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await expect(editor.getByLabel('FR-1 acceptance criteria')).toHaveValue('it works\nit is fast');
+  await editor.getByRole('button', { name: 'Cancel editing' }).click();
+
+  // A plan that does not hold together is kept, and cannot be approved.
+  await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.getByLabel('mock-1 file scope').fill('**');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(panel.getByText(/covers the whole repository/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Approve' })).toBeDisabled();
+
+  await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.getByLabel('mock-1 file scope').fill('src/small.js');
+  await editor.getByLabel('FR-1 acceptance criteria').fill('it works\nit is fast');
+  await editor.getByLabel('Should it be fast?').fill('Yes, under a second');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await panel.getByRole('tab', { name: /Changes/ }).click();
+  const changes = panel.getByRole('list', { name: 'Changes' });
+  await expect(changes).toContainText('requirement FR-1: acceptance criteria');
+  await expect(changes).toContainText('it is fast');
+  await expect(changes).toContainText('Yes, under a second');
+
+  await panel.getByRole('button', { name: 'Check with the analyst' }).click();
+  await expect(panel.getByText(/Checked by the analyst \(codex\)/)).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();
+  await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
+  const tasks = (await (await page.request.get(`/tasks?projectId=${pid}`)).json()) as Array<{
+    specificationId: string;
+    allowedPaths: string[];
+    description: string;
+  }>;
+  const task = tasks.find((t) => t.specificationId === created.id)!;
+  expect(task.allowedPaths).toEqual(['src/small.js']);
+  expect(task.description).toContain('it is fast');
+  expect(task.description).toContain('Answer: Yes, under a second');
+});

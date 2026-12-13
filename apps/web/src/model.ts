@@ -245,6 +245,16 @@ export interface Specification {
     /** Plan ref → created task id, once approved. */
     taskRefs?: Record<string, string>;
   };
+  /** Number of edits by people in this run; 0 while it is the agents' version. */
+  revision: number;
+  edit: { editedBy: string; editedAt: string } | null;
+  check: {
+    revision: number;
+    status: 'queued' | 'done' | 'failed';
+    provider?: string;
+    executionId?: string;
+    reason?: string;
+  } | null;
   createdTaskIds: string[];
   decidedBy: string | null;
   decisionNote: string | null;
@@ -264,6 +274,14 @@ export interface Requirement {
 export interface PlanIssue {
   code: string;
   message: string;
+}
+
+export interface SpecificationChange {
+  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'answer';
+  id: string;
+  field: string | null;
+  from: unknown;
+  to: unknown;
 }
 
 export interface SpecificationDetail {
@@ -316,6 +334,9 @@ export interface SpecificationDetail {
       requirementIds: string[];
     }>;
   } | null;
+  answers: Array<{ question: string; answer: string }>;
+  /** What people changed in the agents' version. */
+  changes: SpecificationChange[];
   issues: PlanIssue[];
   executions: Array<Execution & { mode: string }>;
   tasks: Task[];

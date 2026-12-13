@@ -16,6 +16,8 @@ import type {
   ProviderId,
   ReviewResult,
   RiskLevel,
+  SpecificationCheck,
+  SpecificationEdit,
   SpecificationStage,
   SpecificationState,
   PromptRef,
@@ -117,6 +119,11 @@ export interface SpecificationRecord {
   authorProvider: ProviderId | null;
   criticProvider: ProviderId | null;
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
+  /** A person's edited version of this run's output, if any; `revision` counts the edits. */
+  edit: SpecificationEdit | null;
+  revision: number;
+  /** The analyst's check of an edited revision. */
+  check: SpecificationCheck | null;
   outcome: Record<string, unknown>;
   createdTaskIds: string[];
   decidedBy: string | null;
@@ -229,7 +236,7 @@ export interface ApprovalEffects {
   events?: FactoryEvent[];
 }
 
-export type JobType = 'run_task' | 'merge_task' | 'run_specification';
+export type JobType = 'run_task' | 'merge_task' | 'run_specification' | 'check_specification';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
 
@@ -331,11 +338,37 @@ export interface FactoryStore {
     patch?: Partial<
       Pick<
         SpecificationRecord,
-        'runNumber' | 'stages' | 'outcome' | 'createdTaskIds' | 'decidedBy' | 'decidedAt' | 'decisionNote'
+        | 'runNumber'
+        | 'stages'
+        | 'edit'
+        | 'revision'
+        | 'check'
+        | 'outcome'
+        | 'createdTaskIds'
+        | 'decidedBy'
+        | 'decidedAt'
+        | 'decisionNote'
       >
     >,
-    guard?: { runNumber: number },
+    guard?: { runNumber: number; revision?: number },
   ): Promise<SpecificationRecord>;
+  /**
+   * Save a person's edit as revision `expected + 1`, only while the specification waits for review in
+   * this run and nobody saved another edit since. The audit event is written with it.
+   */
+  saveSpecificationEdit(
+    id: string,
+    runNumber: number,
+    expected: number,
+    edit: SpecificationEdit,
+    audit: FactoryEvent,
+  ): Promise<SpecificationRecord>;
+  /** Record the analyst's check, only if the specification still waits for review at that revision. */
+  saveSpecificationCheck(
+    id: string,
+    runNumber: number,
+    check: SpecificationCheck,
+  ): Promise<SpecificationRecord | null>;
   /**
    * Checkpoint one stage, only while the specification is DRAFTING in run `runNumber` (a cancelled
    * or restarted run cannot write into the new one). Returns null when that no longer holds.
@@ -443,3 +476,7 @@ export function nextKeyAfter(keys: readonly string[]): string {
   const max = Math.max(0, ...keys.map((k) => Number(/^TASK-(\d+)$/.exec(k)?.[1] ?? 0)));
   return `TASK-${String(max + 1).padStart(3, '0')}`;
 }
+
+/** Why a decision or edit based on an older revision is refused. */
+export const editedSince = (key: string, current: number, expected: number) =>
+  `${key} was edited since you opened it (now revision ${current}, yours is ${expected}): reload it first`;

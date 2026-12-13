@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, CircleDashed, FileText, Loader2, Plus, RotateCcw, X } from 'lucide-react';
+import { Check, CircleDashed, FileText, Loader2, Pencil, Plus, RotateCcw, ScanSearch, X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { api, type ApiError } from '@/api';
 import { ago, usd } from '@/format';
 import type { Specification, SpecificationDetail, SpecificationStage, SpecificationState } from '@/model';
+import { SpecificationChanges, SpecificationEditor } from './SpecificationEditor';
 import { StatusBadge } from './status';
 
 const STATE: Record<SpecificationState, { label: string; dot: string }> = {
@@ -146,15 +147,20 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
     queryKey: ['spec', props.id],
     queryFn: () => api.get<SpecificationDetail>(`/specifications/${props.id}`),
   });
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<number | null>(null); // the revision being approved
+  const [editing, setEditing] = useState(false);
   const [noteFor, setNoteFor] = useState<'reject' | 'rerun' | null>(null);
   const [note, setNote] = useState('');
   const act = useMutation<
     unknown,
     ApiError,
-    { verb: 'approve' | 'reject' | 'rerun' | 'cancel'; note?: string }
+    { verb: 'approve' | 'reject' | 'rerun' | 'cancel' | 'check'; note?: string; revision?: number }
   >({
-    mutationFn: ({ verb, note }) => api.post(`/specifications/${props.id}/${verb}`, note ? { note } : {}),
+    mutationFn: ({ verb, note, revision }) =>
+      api.post(`/specifications/${props.id}/${verb}`, {
+        ...(note ? { note } : {}),
+        ...(revision !== undefined ? { revision } : {}),
+      }),
     onSuccess: (_, { verb }) => {
       toast.success(
         verb === 'approve'
@@ -163,7 +169,9 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
             ? 'Started a new run'
             : verb === 'reject'
               ? 'Rejected'
-              : 'Cancelled',
+              : verb === 'check'
+                ? 'The analyst is checking your version'
+                : 'Cancelled',
       );
       setNoteFor(null);
       setNote('');
@@ -200,16 +208,24 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
               <>
                 <Button
                   size="sm"
-                  onClick={() => setConfirm(true)}
-                  disabled={act.isPending || d.issues.length > 0}
+                  onClick={() => setConfirm(s.revision)}
+                  disabled={act.isPending || editing || d.issues.length > 0}
                 >
                   <Check /> Approve
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
+                  onClick={() => setEditing(true)}
+                  disabled={editing || !d.product || !d.design}
+                >
+                  <Pencil /> Edit
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
                   onClick={() => setNoteFor('reject')}
-                  disabled={act.isPending}
+                  disabled={act.isPending || editing}
                 >
                   <X /> Reject
                 </Button>
@@ -254,6 +270,33 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
             revision. Review them before approving.
           </p>
         )}
+        {s.edit && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+            <p>
+              Edited by {s.edit.editedBy} {ago(s.edit.editedAt)} ago, {d.changes.length} change
+              {d.changes.length === 1 ? '' : 's'}.{' '}
+              <span className="text-muted-foreground">
+                {s.check?.status === 'queued'
+                  ? 'The analyst is checking this version.'
+                  : s.check?.status === 'done'
+                    ? `Checked by the analyst (${s.check.provider}).`
+                    : s.check?.status === 'failed'
+                      ? `The analyst’s check failed: ${s.check.reason}`
+                      : 'The analysis is about the agents’ version.'}
+              </span>
+            </p>
+            {s.state === 'REVIEW_PENDING' && (!s.check || s.check.status === 'failed') && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={act.isPending || editing}
+                onClick={() => act.mutate({ verb: 'check' })}
+              >
+                <ScanSearch /> Check with the analyst
+              </Button>
+            )}
+          </div>
+        )}
         {d.issues.length > 0 && (
           <ul className="rounded-md border border-status-stopped/40 px-3 py-2 text-sm text-status-stopped">
             {d.issues.map((i) => (
@@ -263,7 +306,9 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
         )}
       </header>
 
-      <Tabs defaultValue="requirements">
+      {editing && <SpecificationEditor detail={d} onClose={() => setEditing(false)} />}
+
+      <Tabs defaultValue="requirements" className={editing ? 'hidden' : undefined}>
         <TabsList>
           <TabsTrigger value="requirements">
             Requirements{d.product ? ` (${d.product.requirements.length})` : ''}
@@ -275,6 +320,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
             Decisions{d.design ? ` (${d.design.decisions.length})` : ''}
           </TabsTrigger>
           <TabsTrigger value="plan">Plan{d.design ? ` (${d.design.tasks.length})` : ''}</TabsTrigger>
+          {s.edit && <TabsTrigger value="changes">Changes ({d.changes.length})</TabsTrigger>}
           <TabsTrigger value="runs">Executions ({d.executions.length})</TabsTrigger>
         </TabsList>
 
@@ -321,9 +367,25 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
                   ))}
                 </TableBody>
               </Table>
+              {d.answers.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-medium text-muted-foreground">Answered questions</h3>
+                  <dl className="mt-1 grid gap-2 text-sm">
+                    {d.answers.map((a) => (
+                      <div key={a.question}>
+                        <dt className="text-muted-foreground">{a.question}</dt>
+                        <dd>{a.answer}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
               <Lists
                 items={[
-                  ['Open questions', d.product.openQuestions],
+                  [
+                    'Open questions',
+                    d.product.openQuestions.filter((q) => !d.answers.some((a) => a.question === q)),
+                  ],
                   ['Assumptions', d.product.assumptions],
                   ['Out of scope', d.product.outOfScope],
                   ['Success metrics', d.product.successMetrics],
@@ -470,6 +532,10 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           )}
         </TabsContent>
 
+        <TabsContent value="changes" className="pt-2">
+          <SpecificationChanges changes={d.changes} />
+        </TabsContent>
+
         <TabsContent value="runs" className="pt-2">
           <Table>
             <TableHeader>
@@ -482,7 +548,9 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
             </TableHeader>
             <TableBody>
               {d.executions.map((e) => {
-                const stage = Object.entries(s.stages).find(([, v]) => v?.executionId === e.id)?.[0];
+                const stage =
+                  Object.entries(s.stages).find(([, v]) => v?.executionId === e.id)?.[0] ??
+                  (s.check?.executionId === e.id ? 'check of your edit' : undefined);
                 return (
                   <TableRow key={e.id}>
                     <TableCell>
@@ -506,7 +574,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
         </TabsContent>
       </Tabs>
 
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+      <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Approve {s.key}?</AlertDialogTitle>
@@ -515,11 +583,19 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
               to their requirements and scheduled like any other task, and activates{' '}
               {d.design?.decisions.length ?? 0} decision{d.design?.decisions.length === 1 ? '' : 's'} as
               project knowledge. Each task still needs its own merge approval.
+              {confirm !== null && confirm !== s.revision && (
+                <span className="mt-2 block text-status-stopped">
+                  Someone edited it since you opened this. Cancel and review the new version first.
+                </span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => act.mutate({ verb: 'approve' })}>
+            <AlertDialogAction
+              disabled={confirm !== s.revision}
+              onClick={() => confirm !== null && act.mutate({ verb: 'approve', revision: confirm })}
+            >
               Approve and create tasks
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -533,7 +609,9 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
             <DialogDescription>
               {noteFor === 'reject'
                 ? 'The reason is recorded in the audit trail.'
-                : 'Optional feedback is given to the product manager and the architect in the new run.'}
+                : `Optional feedback is given to the product manager and the architect in the new run.${
+                    s.edit ? ' The new run does not include your edits: mention what matters.' : ''
+                  }`}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">

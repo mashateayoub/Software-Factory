@@ -19,6 +19,7 @@ import {
   type ProviderHealth,
   type ProviderId,
   type RequirementsAnalysis,
+  type SpecificationCheck,
   type SpecificationStage,
   type SpecificationState,
 } from '@factory/contracts';
@@ -80,6 +81,19 @@ export function specificationOutputs(spec: SpecificationRecord): {
     product: pick(ProductSpecSchema, 'revision', 'product'),
     analysis: pick(RequirementsAnalysisSchema, 're-analysis', 'analysis'),
     design: pick(ArchitectureDesignSchema, 'architecture-repair', 'architecture'),
+  };
+}
+
+/** What a person would approve now: the edited version if there is one, else the agents' version. */
+export function currentSpecification(spec: SpecificationRecord) {
+  const agents = specificationOutputs(spec);
+  const checked = spec.check?.status === 'done' && spec.check.revision === spec.revision;
+  return {
+    product: spec.edit?.product ?? agents.product,
+    design: spec.edit?.design ?? agents.design,
+    answers: spec.edit?.answers ?? [],
+    analysis: (checked && spec.check?.output) || agents.analysis,
+    agents,
   };
 }
 
@@ -156,6 +170,14 @@ export function specificationJobRun(idempotencyKey: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** The job that asks the analyst to check one edited revision. */
+export const specificationCheckJobKey = (id: string, runNumber: number, revision: number) =>
+  `spec-check:${id}:run${runNumber}:rev${revision}:${randomUUID()}`; // a failed check can be asked for again
+export function specificationCheckJob(key: string): { runNumber: number; revision: number } | null {
+  const m = /^spec-check:[^:]+:run(\d+):rev(\d+):[\w-]+$/.exec(key);
+  return m ? { runNumber: Number(m[1]), revision: Number(m[2]) } : null;
+}
+
 /** Blocking critique triggers the one bounded revision. */
 const needsRevision = (a: RequirementsAnalysis) =>
   a.verdict === 'needs_revision' && a.findings.some((f) => f.severity === 'blocking');
@@ -193,6 +215,33 @@ export class SpecificationWorkflow {
     if (!initial) throw new FactoryError('NOT_FOUND', `specification ${id} not found`);
     if (initial.state !== 'DRAFTING') return initial;
     if (opts.runNumber !== undefined && opts.runNumber !== initial.runNumber) return initial;
+    return this.exclusively(initial, opts.correlationId, (run) => run.execute());
+  }
+
+  /** Ask the analyst to check an edited revision. Does nothing if that revision is no longer current. */
+  async check(
+    id: string,
+    target: { runNumber: number; revision: number },
+    opts: { correlationId?: string } = {},
+  ): Promise<void> {
+    const spec = await this.deps.store.getSpecification(id);
+    if (
+      !spec ||
+      spec.state !== 'REVIEW_PENDING' ||
+      spec.runNumber !== target.runNumber ||
+      spec.revision !== target.revision ||
+      spec.check?.status !== 'queued'
+    )
+      return;
+    await this.exclusively(spec, opts.correlationId, (run) => run.checkEdit());
+  }
+
+  private async exclusively<T>(
+    initial: SpecificationRecord,
+    correlationId: string | undefined,
+    work: (run: SpecRun) => Promise<T>,
+  ): Promise<T> {
+    const id = initial.id;
     const project = await this.deps.store.getProject(initial.projectId);
     if (!project) throw new FactoryError('NOT_FOUND', `project ${initial.projectId} not found`);
     // Check and claim with no await in between: two jobs for the same specification never both run.
@@ -202,12 +251,12 @@ export class SpecificationWorkflow {
       });
     this.active.add(id);
     this.cancelRequested.delete(id);
-    const run = new SpecRun(this.deps, project, initial, opts.correlationId ?? randomUUID(), {
+    const run = new SpecRun(this.deps, project, initial, correlationId ?? randomUUID(), {
       running: this.running,
       cancelRequested: this.cancelRequested,
     });
     try {
-      return await run.execute();
+      return await work(run);
     } finally {
       this.active.delete(id);
       this.cancelRequested.delete(id);
@@ -389,6 +438,56 @@ class SpecRun {
     }
   }
 
+  /** The analyst reads the edited specification, as a provider that did not write the original. */
+  async checkEdit(): Promise<void> {
+    const revision = this.spec.revision;
+    const save = async (check: Omit<SpecificationCheck, 'revision'>) => {
+      const saved = await this.deps.store.saveSpecificationCheck(this.spec.id, this.runNumber, {
+        ...check,
+        revision,
+      });
+      // Edited again or decided meanwhile: the result is about a version nobody is looking at.
+      if (saved)
+        await this.emit('specification.check.completed', {
+          revision,
+          status: check.status,
+          ...(check.output ? { verdict: check.output.verdict, findings: check.output.findings.length } : {}),
+          ...(check.reason ? { reason: check.reason } : {}),
+        });
+    };
+    try {
+      const { product, answers } = currentSpecification(this.spec);
+      const route = await this.route();
+      this.prompts = await RunPrompts.forRun(this.deps.store, this.spec.id, this.runNumber);
+      this.snapshot = await this.deps.workspaces.snapshot({
+        projectSlug: this.fsNamespace,
+        repoPath: this.project.repositoryPath,
+        ref: this.project.defaultBranch,
+        name: `${this.spec.key}-run${this.runNumber}-check`,
+        owner: `${this.spec.id}:run${this.runNumber}:check`,
+      });
+      const provider = this.criticOf(this.spec.stages.revision ? 'revision' : 'product', route);
+      const { executionId, output } = await this.perform(
+        're-analysis',
+        'business-analyst',
+        provider,
+        RequirementsAnalysisSchema,
+        [
+          this.item('Product specification under review, edited by a person', product, 'product-manager'),
+          ...(answers.length
+            ? [this.item('Open questions a person answered', answers, 'product-manager')]
+            : []),
+        ],
+      );
+      await save({ status: 'done', provider, executionId, output });
+    } catch (e) {
+      if (!(e instanceof StopSpec)) throw e; // infrastructure failure: the job retries
+      await save({ status: 'failed', reason: e.message });
+    } finally {
+      if (this.snapshot) await this.deps.workspaces.releaseSnapshot(this.snapshot).catch(() => undefined);
+    }
+  }
+
   private get fsNamespace() {
     return `${this.project.slug}-${this.project.id.slice(0, 8)}`;
   }
@@ -483,6 +582,29 @@ class SpecRun {
       const parsed = schema.safeParse(done.output);
       if (parsed.success) return parsed.data;
     }
+    const { executionId, output } = await this.perform(stage, role, provider, schema, context);
+    const saved = await this.deps.store.saveSpecificationStage(this.spec.id, this.runNumber, stage, {
+      executionId,
+      provider,
+      output,
+      completedAt: new Date().toISOString(),
+    });
+    // The record returned must be the one this run checkpointed: never adopt a newer run's.
+    if (!saved || saved.runNumber !== this.runNumber || saved.state !== 'DRAFTING')
+      await this.stop('the specification left DRAFTING during the run');
+    this.spec = saved!;
+    await this.emit('specification.stage.completed', { stage, role, provider }, executionId);
+    return output;
+  }
+
+  /** One provider execution in a specification role: budget, context, prompt, result and its schema. */
+  private async perform<T>(
+    stage: SpecificationStage,
+    role: SpecificationRole,
+    provider: ProviderId,
+    schema: z.ZodType<T>,
+    context: ContextItem[],
+  ): Promise<{ executionId: string; output: T }> {
     if (this.shared.cancelRequested.has(this.spec.id)) await this.stop('cancelled');
     const remainingBudgetUsd = await this.enforceBudget(stage);
     const pseudoTask = {
@@ -643,18 +765,7 @@ class SpecRun {
         executionId,
         schemaIssues: parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`),
       });
-    const saved = await this.deps.store.saveSpecificationStage(this.spec.id, this.runNumber, stage, {
-      executionId,
-      provider,
-      output: parsed.data,
-      completedAt: new Date().toISOString(),
-    });
-    // The record returned must be the one this run checkpointed: never adopt a newer run's.
-    if (!saved || saved.runNumber !== this.runNumber || saved.state !== 'DRAFTING')
-      await this.stop('the specification left DRAFTING during the run');
-    this.spec = saved!;
-    await this.emit('specification.stage.completed', { stage, role, provider }, executionId);
-    return parsed.data!;
+    return { executionId, output: parsed.data! };
   }
 
   /** Same project budget as task work: no stage starts once it is spent. */
