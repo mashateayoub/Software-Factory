@@ -120,6 +120,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       pullRequestNumber: null,
       checks: [],
       generated: clone(t.generated ?? null),
+      generatedFrom: clone(t.generatedFrom ?? null),
       workflow: clone(t.workflow ?? null),
       materials: clone(t.materials ?? []),
       operationalPlan: null,

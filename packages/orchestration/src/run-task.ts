@@ -1216,6 +1216,17 @@ class TaskRun {
       );
       throw new StopRun();
     }
+    // Whole files were written from what the branch had then. Over something newer they would undo it.
+    const tree = await readTree(this.ws!.path, this.ws!.baselineSha);
+    const changed = (this.task.generatedFrom ?? []).filter((f) => (tree.get(f.path)?.oid ?? null) !== f.oid);
+    if (changed.length) {
+      await this.to(
+        'FAILED',
+        `${changed.map((f) => f.path).join(', ')} changed since this was generated: cancel this task and generate it again`,
+        { changed: changed.map((f) => f.path) },
+      );
+      throw new StopRun();
+    }
     try {
       for (const f of files) await this.deps.workspaces.writeFile(this.ws!, f.path, f.content);
     } catch (e) {

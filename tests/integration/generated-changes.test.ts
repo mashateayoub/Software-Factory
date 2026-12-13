@@ -41,6 +41,32 @@ describe.each(stores)('a pipeline proposed by the factory: %s', (_n, make) => {
     );
   });
 
+  it('is not written over files that changed since it was generated', async () => {
+    const h = await createHarness({
+      store: make(),
+      implement: () => ({}),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const commit = async (file: string, text: string) => {
+      writeFileSync(join(h.repo, file), text);
+      await git(h.repo, ['add', '-A']);
+      await git(h.repo, ['-c', 'user.name=h', '-c', 'user.email=h@h', 'commit', '-qm', file]);
+    };
+    const stale = await h.service.proposePipeline(h.projectId, 'me', { system: 'jenkins' });
+    await commit('unrelated.txt', 'x'); // other work goes on and does not matter
+    const t = await h.service.proposePipeline(h.projectId, 'me', { system: 'jenkins' });
+    expect(t.generatedFrom).toEqual([{ path: 'Jenkinsfile', oid: null }]);
+    await commit('Jenkinsfile', '// written by hand meanwhile\n');
+    for (const id of [stale.id, t.id]) {
+      const done = await h.service.runNow(id);
+      expect(done.state).toBe('FAILED');
+      const { audit } = await h.service.taskDetail(id);
+      expect(JSON.stringify(audit)).toContain('Jenkinsfile changed since this was generated');
+    }
+    const again = await h.service.proposePipeline(h.projectId, 'me', { system: 'jenkins' });
+    expect((await h.service.runNow(again.id)).state).toBe('APPROVAL_PENDING');
+  });
+
   it('never writes through a link in the repository', async () => {
     for (const link of ['Jenkinsfile', '.github']) {
       const h = await createHarness({

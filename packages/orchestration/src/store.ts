@@ -138,6 +138,8 @@ export interface TaskRecord {
   checks: PullRequestCheck[];
   /** Files the factory itself wrote for this task (a pipeline, instructions): no agent implements it. */
   generated: GeneratedFile[] | null;
+  /** The files they were made from, as git object ids (null: did not exist). Others make them outdated. */
+  generatedFrom: Array<{ path: string; oid: string | null }> | null;
   /** The maintenance workflow that made this task, with its version. */
   workflow: TaskWorkflow | null;
   /** Documents and logs a person supplied: agents get them as untrusted context. */
@@ -425,6 +427,7 @@ export type NewTask = Omit<
   | 'planRef'
   | 'checks'
   | 'generated'
+  | 'generatedFrom'
   | 'workflow'
   | 'materials'
   | 'operationalPlan'
@@ -434,7 +437,13 @@ export type NewTask = Omit<
   Partial<
     Pick<
       TaskRecord,
-      'specificationId' | 'requirementIds' | 'planRef' | 'generated' | 'workflow' | 'materials'
+      | 'specificationId'
+      | 'requirementIds'
+      | 'planRef'
+      | 'generated'
+      | 'generatedFrom'
+      | 'workflow'
+      | 'materials'
     >
   >;
 

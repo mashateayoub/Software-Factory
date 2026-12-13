@@ -290,7 +290,8 @@ export class ProjectMemory {
   /** AGENTS.md and CLAUDE.md as they should be, next to what the default branch has. */
   private async instructionFiles(projectId: string) {
     const project = await this.deps.service.getProject(projectId);
-    const tree = await readTree(project.repositoryPath, project.defaultBranch);
+    const sha = (await this.deps.service.targetHead(projectId)) ?? project.defaultBranch;
+    const tree = await readTree(project.repositoryPath, sha);
     const present = INSTRUCTION_FILES.flatMap((f) => tree.get(f) ?? []);
     const contents = await readBlobs(
       project.repositoryPath,
@@ -311,7 +312,7 @@ export class ProjectMemory {
       }),
       project,
     );
-    return INSTRUCTION_FILES.map((path) => {
+    const files = INSTRUCTION_FILES.map((path) => {
       const file = tree.get(path);
       const now = file ? contents.get(file.oid)! : null;
       const content = withManagedSection(now, sectionFor(path, text), path);
@@ -328,20 +329,19 @@ export class ProjectMemory {
                 : ('unmanaged' as const),
       };
     });
+    return { sha, files };
   }
 
   /** Whether the files still say what the project knowledge says. Changes nothing. */
   async instructions(projectId: string) {
-    const files = await this.instructionFiles(projectId);
+    const { files } = await this.instructionFiles(projectId);
     return { upToDate: files.every((f) => f.state === 'current'), files };
   }
 
   /** Bring the files up to date as a task: checked, reviewed and approved like any change. */
   async proposeInstructions(projectId: string, actor: string): Promise<TaskRecord> {
-    const files: GeneratedFile[] = (await this.instructionFiles(projectId)).map(({ path, content }) => ({
-      path,
-      content,
-    }));
+    const made = await this.instructionFiles(projectId);
+    const files: GeneratedFile[] = made.files.map(({ path, content }) => ({ path, content }));
     return this.deps.service.proposeGeneratedChange(
       projectId,
       {
@@ -354,6 +354,7 @@ export class ProjectMemory {
           'Nothing outside the markers changed, and there is no credential or local path',
         ],
         files,
+        from: { sha: made.sha },
       },
       actor,
     );

@@ -9,9 +9,11 @@ import {
   changedLineCoverage,
   composeFindings,
   countsFromOutput,
+  findingGoneGate,
   imageReferences,
   parseTestReport,
   runGates,
+  scanCommit,
   scanInfrastructure,
   scannerGate,
   weakenedTestsGate,
@@ -72,6 +74,11 @@ describe('test results', () => {
     expect(c('===== no tests ran in 0.01s =====\n')).toEqual([0, 0, 0, 0]);
     expect(c('--- PASS: TestA (0.0s)\n--- SKIP: TestB (0.0s)\n')).toEqual([2, 1, 0, 1]);
     expect(c('built in 2s\n')).toBeNull();
+    // As Go 1.23 prints it.
+    expect(c('?   \tm/a\t[no test files]\nok  \tm/c\t0.002s [no tests to run]\n')).toEqual([0, 0, 0, 0]);
+    expect(c('\tm/a\t\tcoverage: 0.0% of statements\n')).toEqual([0, 0, 0, 0]);
+    expect(c('?   \tm/a\t[no test files]\nok  \tm/b\t0.002s\n')).toBeNull(); // some ran: how many is not said
+    expect(c('FAIL\tm/b\t0.002s\n')).toBeNull();
   });
 
   it('coverage counts only changed lines the report knows', () => {
@@ -142,6 +149,44 @@ describe('code gates', () => {
       'architecture — a.ts:2 must not import db/y.ts [rule no-db: use the repository]; 1 older violation not counted',
     );
     expect(await architectureGate(DEFAULT_QUALITY.architecture, change)).toBeNull();
+  });
+
+  it('a finding that only moved is not gone', async () => {
+    const opts = () => ({
+      docker,
+      scratchRoot: mkdtempSync(join(tmpdir(), 'gone-')),
+      cacheDir: mkdtempSync(join(tmpdir(), 'gone-')),
+    });
+    const compose = (...images: string[]) =>
+      `services:\n${images.map((x, i) => `  s${i}:\n    image: ${x}\n`).join('')}`;
+    const { repoPath, shas } = repository(
+      { 'compose.yml': compose('app:old', 'db:1') },
+      { 'compose.yml': compose('app:bad', 'db:1') }, // another tag with the same problem
+      { 'compose.yml': compose('other:old', 'db:1') }, // another image with it
+      { 'compose.yml': compose('app:fixed', 'db:1') },
+    );
+    const source = (n: number) => ({ repoPath, sha: shas[n]! });
+    const { findings } = await scanCommit(source(0), opts(), 'infrastructure');
+    const finding = findings.find((f) => f.id === 'CVE-1')!;
+    expect(finding).toMatchObject({ subject: 'app:old', elsewhere: [], total: 1 });
+    for (const [n, image] of [
+      [1, 'app:bad'],
+      [2, 'other:old'],
+    ] as const)
+      expect(await findingGoneGate(finding, source(n), opts())).toMatchObject({
+        blocking: true,
+        summary: `security — CVE-1 is still reported in ${image}, which did not have it before`,
+      });
+    expect(await findingGoneGate(finding, source(3), opts())).toMatchObject({ status: 'PASSED' });
+
+    // A file that is renamed takes its problem with it.
+    const bad = 'services:\n  a:\n    image: a:1\n    privileged: true\n';
+    const moved = repository({ 'compose.yml': bad }, { 'compose.yml': null, 'compose.new.yml': bad });
+    const at = (n: number) => ({ repoPath: moved.repoPath, sha: moved.shas[n]! });
+    const found = (await scanCommit(at(0), opts(), 'infrastructure')).findings.find(
+      (f) => f.id === 'compose-privileged',
+    )!;
+    expect(await findingGoneGate(found, at(1), opts())).toMatchObject({ blocking: true });
   });
 
   it('accepting one weakening does not accept a further one', async () => {

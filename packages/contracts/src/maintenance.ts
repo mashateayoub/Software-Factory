@@ -47,6 +47,9 @@ export const ScannerFindingSchema = z.object({
   detail: z.string().max(2_000),
   /** How many times it occurs; a fix has to bring this down. */
   count: z.number().int().positive(),
+  /** Other packages, images or files with the same problem, and how often it occurs in all of them. */
+  elsewhere: z.array(z.string()),
+  total: z.number().int().positive(),
 });
 export type ScannerFinding = z.infer<typeof ScannerFindingSchema>;
 

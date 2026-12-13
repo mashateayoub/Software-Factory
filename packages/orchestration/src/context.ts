@@ -137,6 +137,31 @@ export async function assembleContext(
       });
   }
 
+  // The procedure a person approved for a critical change: to follow, and to review against.
+  const plan = task.operationalPlan;
+  if (plan?.approvedAt) {
+    const content = [
+      `Steps:\n${plan.steps}`,
+      `How it is verified:\n${plan.verification}`,
+      `How it is undone:\n${plan.rollback}`,
+    ].join('\n\n');
+    items.push({
+      kind: 'requirement',
+      title: 'Approved operational plan (the change must fit it; report where it does not)',
+      content,
+      trusted: true,
+      provenance: `approved by ${plan.approvedBy}`,
+    });
+    manifest.push({
+      source: 'operational-plan',
+      id: `${task.key}:operational-plan`,
+      title: 'Operational plan',
+      kind: 'operational-plan',
+      reason: `approved by ${plan.approvedBy}`,
+      chars: content.length,
+    });
+  }
+
   for (const m of task.materials) {
     items.push({
       kind: 'other',

@@ -163,6 +163,8 @@ model Task {
   checks              Json      @default("[]")
   /// GeneratedFile[]: written by the factory itself, not by an agent
   generated           Json?
+  /// { path, oid }[]: the files they were made from
+  generatedFrom       Json?
   /// TaskWorkflow: the maintenance workflow and its version
   workflow            Json?
   /// SourceMaterial[]: documents and logs a person supplied (untrusted)

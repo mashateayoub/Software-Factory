@@ -193,7 +193,8 @@ export class MaintenanceWorkflow {
         'VALIDATION_FAILED',
         `one update at a time: ${open.key} (${open.title}) is still ${open.state}. Finish or cancel it first`,
       );
-    const npm = await readNpmProject(project.repositoryPath, await this.head(project));
+    const sha = await this.head(project);
+    const npm = await readNpmProject(project.repositoryPath, sha);
     const { files, from, to } = await (this.deps.updatePackages ?? updatePackages)(npm, asked, {
       ...this.scanOptions(project),
       image: /(?:^|\/)node:/.test(project.sandbox.image) ? project.sandbox.image : NPM_IMAGE,
@@ -223,6 +224,8 @@ export class MaintenanceWorkflow {
         kind: def.kind,
         criteria: def.criteria,
         files,
+        // The lockfile was made from every manifest, also from those that did not change.
+        from: { sha, inputs: ['package-lock.json', ...npm.manifests.map((m) => m.path)] },
       },
       actor,
       {

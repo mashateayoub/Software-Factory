@@ -12,6 +12,7 @@ ADD COLUMN     "sources" JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE "Task" ADD COLUMN     "acceptedTests" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "checks" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "generated" JSONB,
+ADD COLUMN     "generatedFrom" JSONB,
 ADD COLUMN     "materials" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "operationalPlan" JSONB,
 ADD COLUMN     "planRef" TEXT,

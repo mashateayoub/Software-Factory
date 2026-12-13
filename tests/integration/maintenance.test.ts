@@ -246,6 +246,25 @@ describe.each(stores)('maintenance workflows: %s', (_n, make) => {
     expect(h.implementer.requests.filter((r) => r.mode === 'implement')).toHaveLength(0);
   });
 
+  it('dependency update: a manifest that changed meanwhile makes the lockfile outdated', async () => {
+    const h = await setup(make, () => ({}));
+    await commit(h.repo, { 'package-lock.json': LOCK });
+    const t = await h.maintenance.start(
+      h.projectId,
+      { workflow: 'dependency-update', packages: [{ name: 'lodash', to: '4.17.21' }] },
+      'me',
+    );
+    expect(t.generated!.map((f) => f.path)).toEqual(['package-lock.json']);
+    expect(t.generatedFrom!.map((f) => f.path).sort()).toEqual(['package-lock.json', 'package.json']);
+    await commit(h.repo, {
+      'package.json': '{"name":"tiny","type":"module","dependencies":{"new":"^1.0.0"}}',
+    });
+    expect((await h.service.runNow(t.id)).state).toBe('FAILED');
+    expect(JSON.stringify((await h.service.taskDetail(t.id)).audit)).toContain(
+      'package.json changed since this was generated',
+    );
+  });
+
   it('incident report: logs are redacted, untrusted, and the task may write only the report', async () => {
     const h = await setup(make, (req) => ({
       edits: [{ path: req.taskSpecification.match(/docs\/incidents\/\S+\.md/)![0], content: '# Summary\n' }],

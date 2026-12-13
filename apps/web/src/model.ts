@@ -359,7 +359,7 @@ export interface RepositoryReport {
 export interface ContextPreview {
   items: Array<{ kind: string; title: string; content: string; trusted: boolean }>;
   manifest: Array<{
-    source: 'knowledge' | 'history' | 'specification' | 'code' | 'document';
+    source: 'knowledge' | 'history' | 'specification' | 'code' | 'document' | 'operational-plan';
     id: string;
     title: string;
     kind: string;

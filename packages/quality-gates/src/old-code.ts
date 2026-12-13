@@ -226,13 +226,25 @@ export async function scanCommit(
       if (seen) seen.count++;
       else grouped.set(key, { ...f, count: 1 });
     }
-    for (const f of grouped.values())
-      out.findings.push({ ...f, scan, detail: redactSecrets(f.detail).slice(0, 2_000) });
+    for (const f of grouped.values()) {
+      const same = [...grouped.values()].filter((x) => x.id === f.id);
+      out.findings.push({
+        ...f,
+        scan,
+        detail: redactSecrets(f.detail).slice(0, 2_000),
+        elsewhere: same.filter((x) => x !== f).map((x) => x.subject),
+        total: same.reduce((n, x) => n + x.count, 0),
+      });
+    }
   }
   return out;
 }
 
-/** Gate E for a security patch: the finding it was made for is gone (or, in a file with several, fewer). */
+/**
+ * Gate E for a security patch: the finding it was made for is gone (or, in a file with several, fewer).
+ * It must not only have moved: another tag of the image, another file, another package with the same
+ * problem is the same problem.
+ */
 export async function findingGoneGate(
   finding: ScannerFinding,
   source: { repoPath: string; sha: string },
@@ -249,14 +261,25 @@ export async function findingGoneGate(
       unavailable: true,
       summary: `security — could not check that ${finding.id} is gone: ${problem.reason}`,
     };
-  const left = scan.findings.find((f) => f.id === finding.id && f.subject === finding.subject)?.count ?? 0;
-  const fixed = left < finding.count;
+  const same = scan.findings.filter((f) => f.id === finding.id);
+  const left = same.find((f) => f.subject === finding.subject)?.count ?? 0;
+  const moved = same
+    .map((f) => f.subject)
+    .filter((s) => s !== finding.subject && !finding.elsewhere.includes(s));
+  const total = same.reduce((n, f) => n + f.count, 0);
+  const fixed = left < finding.count && !moved.length && total < finding.total;
   return {
     ...base,
     status: fixed ? 'PASSED' : 'FAILED',
     blocking: !fixed,
     summary: fixed
       ? `security — ${finding.id} in ${finding.subject} is gone${left ? ` (${left} of ${finding.count} places left)` : ''}`
-      : `security — ${finding.id} is still reported in ${finding.subject}`,
+      : `security — ${finding.id} is still reported${
+          moved.length
+            ? ` in ${moved.slice(0, 5).join(', ')}, which did not have it before`
+            : left >= finding.count
+              ? ` in ${finding.subject}`
+              : ', as often as before'
+        }`,
   };
 }

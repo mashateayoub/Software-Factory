@@ -97,6 +97,15 @@ describe('risk policy', () => {
     expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
     const types = (await h.service.taskDetail(t.id)).audit.map((e) => e.type);
     expect(types.filter((x) => x.startsWith('task.operational_plan'))).toHaveLength(4);
+    // Those who do the work and those who judge it get exactly the approved version.
+    for (const r of [
+      h.implementer.requests.find((x) => x.mode === 'implement')!,
+      h.reviewer.requests.find((x) => x.mode === 'review')!,
+    ])
+      expect(r.context.find((c) => c.title.startsWith('Approved operational plan'))).toMatchObject({
+        trusted: true,
+        content: expect.stringMatching(/something else[\s\S]*check totals[\s\S]*restore the backup/),
+      });
   });
 
   it('lowering the risk is recorded and shown to the approver', async () => {

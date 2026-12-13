@@ -348,7 +348,7 @@ export class FactoryService {
     input: unknown,
     actor: string,
     trace?: TaskTrace,
-    origin: Partial<Pick<TaskRecord, 'generated' | 'workflow' | 'materials'>> = {},
+    origin: Partial<Pick<TaskRecord, 'generated' | 'generatedFrom' | 'workflow' | 'materials'>> = {},
   ): Promise<TaskRecord> {
     const parsed = TaskCreateSchema.parse(input);
     // A dependency listed twice is one dependency (and would violate the dependency table's key).
@@ -1158,12 +1158,14 @@ export class FactoryService {
       kind: TaskKind;
       criteria: string[];
       files: GeneratedFile[];
+      /** The commit the files were made from, and what else in it they depend on. Default: the branch now. */
+      from?: { sha: string; inputs?: readonly string[] };
     },
     actor: string,
     origin: Partial<Pick<TaskRecord, 'workflow' | 'materials'>> = {},
   ): Promise<TaskRecord> {
     const project = await this.getProject(projectId);
-    const tree = await readTree(project.repositoryPath, project.defaultBranch);
+    const tree = await readTree(project.repositoryPath, change.from?.sha ?? project.defaultBranch);
     const present = change.files.flatMap((f) => tree.get(f.path) ?? []);
     const contents = await readBlobs(
       project.repositoryPath,
@@ -1187,7 +1189,13 @@ export class FactoryService {
       },
       actor,
       undefined,
-      { ...origin, generated: files },
+      {
+        ...origin,
+        generated: files,
+        generatedFrom: [...new Set([...files.map((f) => f.path), ...(change.from?.inputs ?? [])])].map(
+          (path) => ({ path, oid: tree.get(path)?.oid ?? null }),
+        ),
+      },
     );
   }
 

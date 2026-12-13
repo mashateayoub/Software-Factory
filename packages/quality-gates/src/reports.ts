@@ -126,6 +126,15 @@ const SUMMARIES: Array<(out: string) => TestCounts | null> = [
     const total = n('PASS') + n('FAIL') + n('SKIP');
     return total ? counts(n('PASS'), n('FAIL'), n('SKIP')) : null;
   },
+  // go test, one line for each package. It does not say how many tests ran, but it does say when none did.
+  (o) => {
+    const packages = [...o.matchAll(/^(?:(?:ok|FAIL|\?) *\t\S+\t.*|\t\S+\t+coverage: .*)$/gm)].map(
+      (m) => m[0],
+    );
+    // With -cover, a package without test files is a line of its own that starts with a tab.
+    const none = (l: string) => l.startsWith('\t') || /\[no test(?: files|s to run)\]\s*$/.test(l);
+    return packages.length && packages.every(none) ? counts(0, 0, 0) : null;
+  },
 ];
 function counts(
   passed: number,
