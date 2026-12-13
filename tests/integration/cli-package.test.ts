@@ -31,7 +31,8 @@ describe('the packed command', () => {
     expect(files).toEqual(['package/README.md', 'package/factory.mjs', 'package/package.json']);
     const bundle = readFileSync(join(out, 'package/factory.mjs'), 'utf8');
     expect(bundle).not.toContain('sourceMappingURL');
-    expect(bundle).not.toContain(root);
+    // The folder alone can be as short as /repo/, which also occurs in addresses.
+    for (const dir of ['apps/', 'packages/', 'node_modules/']) expect(bundle).not.toContain(root + dir);
     expect(bundle).not.toMatch(/\/home\/\w+\/|\bdescribe\.each\(/);
     expect(
       execFileSync('node', [join(out, 'package/factory.mjs'), '--version'], { encoding: 'utf8' }).trim(),
