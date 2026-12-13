@@ -29,13 +29,65 @@ export interface ScannerSetting {
   minSeverity: 'low' | 'medium' | 'high' | 'critical';
 }
 
+export type TestType =
+  | 'unit'
+  | 'integration'
+  | 'end-to-end'
+  | 'contract'
+  | 'migration'
+  | 'security'
+  | 'performance'
+  | 'accessibility'
+  | 'smoke';
+export interface GateCommand {
+  gate: 'C' | 'D' | 'E';
+  name: string;
+  argv: string[];
+  timeoutMs: number;
+  type?: TestType;
+}
+export interface TestMatrixEntry {
+  type: TestType;
+  reason: string;
+  required: boolean;
+}
+export interface TestProposal {
+  languages: string[];
+  frameworks: string[];
+  matrix: TestMatrixEntry[];
+}
+export type ArchitectureRule = { id: string; reason: string } & (
+  | { kind: 'forbid' | 'only'; from: string[]; to: string[] }
+  | { kind: 'entry'; area: string; entry: string[] }
+  | { kind: 'no-cycles'; within: string[] }
+);
+
 export interface Project {
   id: string;
   slug: string;
   name: string;
   repositoryPath: string;
   defaultBranch: string;
-  integration: { mode: 'local-merge' | 'pull-request'; remote: string; draft: boolean };
+  integration: {
+    mode: 'local-merge' | 'pull-request';
+    remote: string;
+    draft: boolean;
+    requiredChecks: string[];
+  };
+  delivery: {
+    build: string[];
+    artifacts: string[];
+    environments: Array<{
+      name: string;
+      kind: 'compose';
+      composeFile: string;
+      healthUrl: string;
+      healthTimeoutMs: number;
+      dockerContext: string;
+      envFile: string;
+    }>;
+  };
+  archivedAt: string | null;
   scheduling: { autoRun: boolean };
   budget: { usd?: number; tokens?: number };
   sandbox: {
@@ -46,7 +98,13 @@ export interface Project {
     cpus: number;
     pidsLimit: number;
   };
-  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting };
+  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting; infrastructure: ScannerSetting };
+  gates: GateCommand[];
+  quality: {
+    architecture: { mode: 'off' | 'warn' | 'block'; rules: ArchitectureRule[] };
+    tests: { matrix: TestMatrixEntry[]; weakened: 'off' | 'warn' | 'block' };
+    risk: { mode: 'advise' | 'enforce'; extra: Record<string, unknown> };
+  };
 }
 
 export interface Task {
@@ -54,6 +112,8 @@ export interface Task {
   projectId: string;
   key: string;
   kind: string;
+  /** The maintenance workflow that made it, if any. */
+  workflow: { id: string; version: number } | null;
   title: string;
   objective: string;
   acceptanceCriteria: string[];
@@ -62,6 +122,19 @@ export interface Task {
   riskReasons: string[];
   implementerProvider: string | null;
   reviewerProvider: string | null;
+  operationalPlan: {
+    id: string;
+    steps: string;
+    rollback: string;
+    verification: string;
+    attachedBy: string;
+    approvedBy: string | null;
+    approvedAt: string | null;
+  } | null;
+  /** Checks of the open pull request, as last seen on the host. */
+  checks: Array<{ name: string; state: 'pending' | 'success' | 'failure'; url: string | null }>;
+  /** Tests the last change weakened and nobody accepted yet, as `kind:file:name`. */
+  weakenedTests: string[];
   dependsOn: string[];
   planning: string;
   state: TaskState;
@@ -203,17 +276,92 @@ export interface KnowledgeEntry {
   roles: string[];
   taskKinds: string[];
   tags: string[];
-  status: 'active' | 'proposed' | 'archived';
+  status: 'active' | 'proposed' | 'archived' | 'deleted';
+  expiresAt: string | null;
+  reviewAt: string | null;
+  version: number;
+  skill: { manifest: { id: string; version: number }; origin: SkillOrigin } | null;
   source: 'human' | 'factory';
   provenance: { taskKey?: string; findingId?: string };
   createdBy: string;
   createdAt: string;
 }
 
+export type SkillOrigin = 'factory' | 'project';
+export interface KnowledgeVersion {
+  version: number;
+  content: { title: string; body: string } | null;
+  author: string;
+  reason: string | null;
+  createdAt: string;
+}
+export interface SkillList {
+  invalid: Array<{ id: string; origin: SkillOrigin; reason: string }>;
+  skills: Array<{
+    id: string;
+    name: string;
+    description: string;
+    version: number;
+    origin: SkillOrigin;
+    checksum: string;
+    text: string;
+    used: {
+      knowledgeId: string;
+      version: number;
+      status: KnowledgeEntry['status'];
+      origin: SkillOrigin;
+    } | null;
+    update: boolean;
+  }>;
+}
+export interface InstructionFiles {
+  upToDate: boolean;
+  files: Array<{ path: string; state: 'current' | 'missing' | 'outdated' | 'unmanaged'; content: string }>;
+}
+export interface OutdatedPackages {
+  packages: Array<{
+    name: string;
+    current: string;
+    latest: string;
+    kind: 'patch' | 'minor' | 'major';
+    group: string;
+  }>;
+  notes: string[];
+}
+export interface ScanReport {
+  findings: Array<{
+    scan: 'dependencies' | 'staticAnalysis' | 'infrastructure';
+    id: string;
+    subject: string;
+    severity: 'low' | 'medium' | 'high' | 'critical';
+    detail: string;
+    count: number;
+  }>;
+  problems: Array<{ scan: string; reason: string }>;
+  notes: string[];
+}
+export interface RepositoryReport {
+  path: string;
+  branch: string;
+  commit: string;
+  files: number;
+  languages: Array<{ name: string; files: number }>;
+  frameworks: string[];
+  tests: { files: number };
+  improvements: Array<{ priority: 'high' | 'medium' | 'low'; title: string; why: string }>;
+  project: {
+    name: string;
+    repositoryPath: string;
+    defaultBranch: string;
+    gates: GateCommand[];
+    sandbox: { image?: string; setup?: string[] };
+  };
+}
+
 export interface ContextPreview {
   items: Array<{ kind: string; title: string; content: string; trusted: boolean }>;
   manifest: Array<{
-    source: 'knowledge' | 'history';
+    source: 'knowledge' | 'history' | 'specification' | 'code' | 'document' | 'operational-plan';
     id: string;
     title: string;
     kind: string;
@@ -226,7 +374,14 @@ export type SpecificationState =
   'DRAFTING' | 'REVIEW_PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED' | 'CANCELLED';
 
 export type SpecificationStage =
-  'product' | 'analysis' | 'revision' | 're-analysis' | 'architecture' | 'architecture-repair';
+  | 'product'
+  | 'analysis'
+  | 'revision'
+  | 're-analysis'
+  | 'architecture'
+  | 'architecture-repair'
+  | 'design-review'
+  | 'design-revision';
 
 export interface Specification {
   id: string;
@@ -242,6 +397,8 @@ export interface Specification {
     feedback?: string;
     issues?: PlanIssue[];
     unresolvedBlockingFindings?: string[];
+    designReviewSkipped?: string;
+    designRevisionUsed?: boolean;
     /** Plan ref → created task id, once approved. */
     taskRefs?: Record<string, string>;
   };
@@ -276,8 +433,72 @@ export interface PlanIssue {
   message: string;
 }
 
+export interface ReadinessCheck {
+  check: string;
+  status: 'ok' | 'failed' | 'missing' | 'note';
+  required: boolean;
+  detail: string;
+}
+export interface Release {
+  id: string;
+  version: string;
+  previousVersion: string | null;
+  state: 'PREPARING' | 'REVIEW_PENDING' | 'PUBLISHING' | 'RELEASED' | 'REJECTED' | 'FAILED';
+  sha: string;
+  changelog: string;
+  rollback: string;
+  artifacts: Array<{ name: string; sha256: string; bytes: number }>;
+  evidence: { versionReason: string } | null;
+  readiness: ReadinessCheck[];
+  reason: string | null;
+  decidedBy: string | null;
+  createdAt: string;
+  /** Names the version that was read, when it is approved. */
+  updatedAt: string;
+}
+export interface Deployment {
+  id: string;
+  releaseId: string;
+  environment: string;
+  state: 'APPROVAL_PENDING' | 'DEPLOYING' | 'HEALTHY' | 'ROLLED_BACK' | 'FAILED' | 'REJECTED';
+  readiness: ReadinessCheck[];
+  previousReleaseId: string | null;
+  log: string;
+  reason: string | null;
+  requestedBy: string;
+  decidedBy: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface DesignDocument {
+  markdown: string;
+  diagrams: { context: string; containers: string; entities: string | null };
+  openapi: object | null;
+}
+
+export interface SpecificationTrace {
+  markdown: string;
+  requirements: Array<{
+    id: string;
+    statement: string;
+    status: 'done' | 'partly' | 'open' | 'missing';
+    tasks: string[];
+    gaps: string[];
+  }>;
+  tasks: Array<{
+    id: string;
+    key: string;
+    title: string;
+    commit: string | null;
+    tests: Array<{ name: string }>;
+    review: { provider: string; verdict: string } | null;
+    approvedBy: string | null;
+  }>;
+}
+
 export interface SpecificationChange {
-  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'answer';
+  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'story' | 'answer';
   id: string;
   field: string | null;
   from: unknown;
@@ -312,7 +533,17 @@ export interface SpecificationDetail {
   } | null;
   design: {
     summary: string;
-    components: Array<{ name: string; responsibility: string }>;
+    components: Array<{ name: string; responsibility: string; kind: string }>;
+    api: Array<{ method: string; path: string; summary: string; access: string; requirementIds: string[] }>;
+    dataModel: Array<{ name: string; requirementIds: string[] }>;
+    accessControl: string;
+    threats: Array<{ id: string; threat: string; target: string; mitigation: string; severity: string }>;
+    testing: string;
+    deployment: string;
+    notApplicable: Array<{ section: string; reason: string }>;
+    architectureRules: ArchitectureRule[];
+    epics: Array<{ id: string; title: string; goal: string }>;
+    stories: Array<{ id: string; epicId: string; title: string; story: string; requirementIds: string[] }>;
     decisions: Array<{
       id: string;
       title: string;
@@ -332,6 +563,23 @@ export interface SpecificationDetail {
       allowedPaths: string[];
       dependsOn: string[];
       requirementIds: string[];
+      storyId: string;
+      complexity: { size: string; reason: string; uncertainty: string } | null;
+      requiredTests: string[];
+      endpoints: string[];
+      entities: string[];
+    }>;
+  } | null;
+  designReview: {
+    verdict: 'sound' | 'needs_revision';
+    summary: string;
+    findings: Array<{
+      id: string;
+      severity: string;
+      area: string;
+      refs: string[];
+      description: string;
+      suggestion: string;
     }>;
   } | null;
   answers: Array<{ question: string; answer: string }>;

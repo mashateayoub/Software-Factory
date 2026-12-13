@@ -1,20 +1,28 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { CommandEvidence, CommandSpec, GateId, GateResult, Scanners } from '@factory/contracts';
+import { basename, join } from 'node:path';
+import type { CommandEvidence, GateCommandSpec, GateResult, Quality, Scanners } from '@factory/contracts';
+import type { WeakenedTest } from '@factory/code-index';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { redactSecrets, tail } from '@factory/provider-sdk';
 import { containerExecutor, hostExecutor, type GateExecutor, type GateSandbox } from './sandbox.js';
-import { scanPatchForSecrets } from './secrets.js';
+import { addedLines, scanPatchForSecrets } from './secrets.js';
+import { architectureGate, weakenedTestsGate } from './code-gates.js';
+import { scanInfrastructure } from './infrastructure.js';
+import { changedLineCoverage, readTests } from './reports.js';
 import { scanCode, scanDependencies, scannerGate, type ChangeRange } from './scanners.js';
 
 export * from './sandbox.js';
 export * from './secrets.js';
 export * from './scanners.js';
+export * from './infrastructure.js';
+export * from './code-gates.js';
+export * from './reports.js';
+export * from './old-code.js';
+export * from './skill-scripts.js';
+export * from './dependencies.js';
 
-export interface GateCommand extends CommandSpec {
-  gate: Extract<GateId, 'C' | 'D' | 'E'>;
-}
+export type GateCommand = GateCommandSpec;
 
 export interface RunGatesOptions {
   workspacePath: string;
@@ -31,6 +39,11 @@ export interface RunGatesOptions {
   change?: ChangeRange;
   /** Where downloaded scanner rules are kept between runs (default: the artifact directory). */
   scannerCacheDir?: string;
+  /** The project's architecture rules and test policy; need `change` as well. */
+  quality?: Pick<Quality, 'architecture' | 'tests'>;
+  /** Weakened tests a person accepted for this task. */
+  acceptedTests?: readonly string[];
+  onWeakenedTests?: (open: WeakenedTest[]) => void;
   /** Test hook: docker binary. */
   docker?: string;
 }
@@ -71,7 +84,7 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
   } else executor = hostExecutor(opts.workspacePath);
   try {
     const results = await runCommandGates(opts, executor, setupNote);
-    results.push(await secretsGate(opts), ...(await scannerGates(opts)));
+    results.push(await secretsGate(opts), ...(await scannerGates(opts)), ...(await codeGates(opts)));
     return results;
   } finally {
     await executor.close();
@@ -90,7 +103,7 @@ async function sandboxFailure(opts: RunGatesOptions, reason: string): Promise<Ga
     blocking: true,
     evidence: [],
   }));
-  results.push(await secretsGate(opts), ...(await scannerGates(opts)));
+  results.push(await secretsGate(opts), ...(await scannerGates(opts)), ...(await codeGates(opts)));
   return results;
 }
 
@@ -104,7 +117,7 @@ async function scannerGates(opts: RunGatesOptions): Promise<GateResult[]> {
     ...(opts.signal ? { signal: opts.signal } : {}),
   };
   const results: GateResult[] = [];
-  const on = scanners.dependencies.mode !== 'off' || scanners.staticAnalysis.mode !== 'off';
+  const on = Object.values(scanners).some((x) => x.mode !== 'off');
   if (on && !change) throw new Error('scanners are enabled but no commits were given to compare');
   if (scanners.dependencies.mode !== 'off')
     results.push(
@@ -118,7 +131,24 @@ async function scannerGates(opts: RunGatesOptions): Promise<GateResult[]> {
         await scanCode(change!, { ...common, cacheDir: opts.scannerCacheDir ?? opts.artifactDir }),
       ),
     );
+  if (scanners.infrastructure.mode !== 'off')
+    results.push(
+      scannerGate(
+        'infrastructure scan',
+        scanners.infrastructure,
+        await scanInfrastructure(change!, { ...common, cacheDir: opts.scannerCacheDir ?? opts.artifactDir }),
+      ),
+    );
   return results;
+}
+
+/** Checks the factory makes on the code itself, without running it. */
+async function codeGates(opts: RunGatesOptions): Promise<GateResult[]> {
+  if (!opts.quality || !opts.change) return [];
+  const architecture = await architectureGate(opts.quality.architecture, opts.change);
+  const tests = await weakenedTestsGate(opts.quality.tests, opts.change, opts.acceptedTests ?? []);
+  if (tests) opts.onWeakenedTests?.(tests.weakened);
+  return [architecture, tests?.result].filter((r): r is GateResult => !!r);
 }
 
 /** True when the secret scan found something: that commit must never stay in the branch history. */
@@ -210,7 +240,20 @@ async function runCommandGates(
       );
       const artifactPath = join(opts.artifactDir, `gate-${gate}-${cmd.name.replace(/[^\w.-]/g, '_')}.log`);
       await writeFile(artifactPath, full);
+      const tests = gate === 'D' ? await readTests(cmd, r.stdout, executor) : null;
+      const coverage =
+        gate === 'D' && cmd.coverage && opts.patch
+          ? changedLineCoverage((await executor.read(cmd.coverage)) ?? '', patchLines(opts.patch))
+          : null;
+      for (const [i, path] of (cmd.artifacts ?? []).entries()) {
+        const to = join(opts.artifactDir, `gate-${gate}-${cmd.name.replace(/[^\w.-]/g, '_')}-files`);
+        await mkdir(to, { recursive: true });
+        if (!(await executor.collect(path, join(to, `${i}-${basename(path)}`)).catch(() => false)))
+          notes.push(`${cmd.name}: nothing kept from ${path} (missing or too large)`);
+      }
       evidence.push({
+        ...(tests?.counts ? { tests: tests.counts } : {}),
+        ...(coverage ? { coverage } : {}),
         name: cmd.name,
         argv: cmd.argv,
         exitCode: r.exitCode,
@@ -223,7 +266,36 @@ async function runCommandGates(
       if (r.exitCode !== 0) {
         status = 'FAILED';
         notes.push(`${cmd.name}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`);
-      } else notes.push(`${cmd.name}: ok`);
+        if (tests?.counts?.failures.length) notes.push(`failing: ${tests.counts.failures.join(', ')}`);
+      } else if (tests?.counts?.failed) {
+        // A wrapper can end with 0 although its own report names failed tests.
+        status = 'FAILED';
+        const names = tests.counts.failures.join(', ');
+        notes.push(`${cmd.name}: exit 0, but ${tests.counts.failed} failed${names ? ` (${names})` : ''}`);
+      } else if (tests?.counts && tests.counts.total - tests.counts.skipped === 0) {
+        // Exit code 0 with nothing executed is the easiest way to look green.
+        status = 'FAILED';
+        notes.push(
+          `${cmd.name}: ran no tests${tests.counts.skipped ? ` (${tests.counts.skipped} skipped)` : ''}`,
+        );
+      } else {
+        const c = tests?.counts;
+        notes.push(
+          [
+            `${cmd.name}: ok`,
+            c ? `${c.passed} passed${c.skipped ? `, ${c.skipped} skipped` : ''}` : '',
+            coverage?.total
+              ? `${Math.round((100 * coverage.covered) / coverage.total)}% of changed lines covered`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(', '),
+        );
+        if (tests?.unreadable) {
+          if (status === 'PASSED') status = 'WARNING';
+          notes.push(`${cmd.name}: ${tests.unreadable}`);
+        }
+      }
     }
     results.push({
       gate,
@@ -234,6 +306,12 @@ async function runCommandGates(
     });
   }
   return results;
+}
+
+function patchLines(patch: string): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  for (const l of addedLines(patch)) out.set(l.file, (out.get(l.file) ?? new Set()).add(l.line));
+  return out;
 }
 
 export const gatesPassed = (results: readonly GateResult[]) => results.every((r) => !r.blocking);

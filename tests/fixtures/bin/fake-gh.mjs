@@ -32,9 +32,10 @@ if (args[0] === 'pr' && args[1] === 'view') {
   const p = state.prs.find((x) => x.number === Number(args[2]));
   save();
   if (!p) { console.error('no pull requests found'); process.exit(1); }
-  console.log(JSON.stringify(view(p)));
+  console.log(JSON.stringify(opt('--json') === 'statusCheckRollup' ? { statusCheckRollup: p.checks ?? [] } : view(p)));
   process.exit(0);
 }
+if (args[0] === 'run' && args[1] === 'view') { save(); console.log(`log of job ${opt('--job')}: expected 6 got 5`); process.exit(0); }
 save();
 console.error(`fake gh: unsupported ${args.join(' ')}`);
 process.exit(1);

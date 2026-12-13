@@ -22,6 +22,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/cli/package.json apps/cli/
 COPY apps/web/package.json apps/web/
 COPY packages/claude-provider/package.json packages/claude-provider/
+COPY packages/code-index/package.json packages/code-index/
 COPY packages/codex-provider/package.json packages/codex-provider/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/db/package.json packages/db/

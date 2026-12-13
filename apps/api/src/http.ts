@@ -9,7 +9,7 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import { ZodError } from 'zod';
-import { FactoryError, type ErrorCode } from '@factory/contracts';
+import { FactoryError, MAX_REQUEST_BYTES, type ErrorCode } from '@factory/contracts';
 
 const STATUS: Partial<Record<ErrorCode, number>> = {
   NOT_FOUND: 404,
@@ -34,12 +34,27 @@ export class FactoryExceptionFilter implements ExceptionFilter {
   catch(err: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<Res>();
     if (err instanceof ZodError)
-      return res
-        .status(400)
-        .json({ error: { code: 'VALIDATION_FAILED', message: 'invalid request', details: err.issues } });
+      return res.status(400).json({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: `invalid request: ${err.issues
+            .slice(0, 3)
+            .map((i) => `${i.path.join('.')} ${i.message}`.trim())
+            .join('; ')}`,
+          details: err.issues,
+        },
+      });
     if (err instanceof FactoryError) return res.status(STATUS[err.code] ?? 500).json({ error: err.toJSON() });
     if (err instanceof HttpException)
       return res.status(err.getStatus()).json({ error: { code: 'HTTP', message: err.message } });
+    // Thrown by the body parser, before any controller.
+    if ((err as { type?: unknown } | null)?.type === 'entity.too.large')
+      return res.status(413).json({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: `the request is too large (at most ${(MAX_REQUEST_BYTES / 1e6).toFixed(1)} MB)`,
+        },
+      });
     this.log.error(err instanceof Error ? err.stack : String(err));
     return res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' } });
   }

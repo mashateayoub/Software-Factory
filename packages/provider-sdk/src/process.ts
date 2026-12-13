@@ -55,6 +55,8 @@ export interface RunProcessOptions {
   /** Grace period between SIGTERM and SIGKILL. */
   killGraceMs?: number;
   maxBufferBytes?: number;
+  /** `latin1` keeps every byte of binary output (decode it with Buffer.from(stdout, 'latin1')). */
+  encoding?: 'utf8' | 'latin1';
 }
 
 export interface ProcessOutcome {
@@ -95,6 +97,7 @@ export async function runProcess(
     stripFinalNewline: false,
     maxBuffer: opts.maxBufferBytes ?? 64 * 1024 * 1024,
     lines: false,
+    encoding: opts.encoding ?? 'utf8',
   });
 
   if (opts.onStdoutLine) {

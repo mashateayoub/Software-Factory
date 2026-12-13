@@ -17,6 +17,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/cli/package.json apps/cli/
 COPY apps/web/package.json apps/web/
 COPY packages/claude-provider/package.json packages/claude-provider/
+COPY packages/code-index/package.json packages/code-index/
 COPY packages/codex-provider/package.json packages/codex-provider/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/db/package.json packages/db/
@@ -30,4 +31,7 @@ COPY packages/workspace-manager/package.json packages/workspace-manager/
 RUN npm ci --ignore-scripts --no-audit --no-fund
 RUN npx playwright install --with-deps chromium
 COPY . .
+# .git is not copied. Tests that check the factory with its own tools need a commit to read.
+RUN git init -q -b main && git add -A \
+  && git -c user.name=ci -c user.email=ci@localhost commit -q --no-gpg-sign -m ci
 RUN npx prisma generate

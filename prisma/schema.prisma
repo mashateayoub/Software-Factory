@@ -70,6 +70,12 @@ model Project {
   sandbox        Json     @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
   /// Scanners — dependency and static-analysis scans of each change (ADR 0018)
   scanners       Json     @default("{\"dependencies\":{\"mode\":\"off\",\"minSeverity\":\"high\"},\"staticAnalysis\":{\"mode\":\"off\",\"minSeverity\":\"high\"}}")
+  /// Quality — architecture rules, test policy, risk policy (ADR 0021). Existing projects are only advised.
+  quality        Json     @default("{\"architecture\":{\"mode\":\"off\",\"rules\":[]},\"tests\":{\"matrix\":[],\"weakened\":\"warn\"},\"risk\":{\"mode\":\"advise\",\"extra\":{\"low\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"medium\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"high\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"critical\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false}}}}")
+  /// Delivery — build, artifacts and staging environments (ADR 0023)
+  delivery       Json     @default("{\"build\":[],\"artifacts\":[],\"environments\":[]}")
+  /// Put away: hidden and closed for new work
+  archivedAt     DateTime?
   createdAt      DateTime @default(now())
 
   tasks          Task[]
@@ -77,6 +83,8 @@ model Project {
   knowledge      KnowledgeEntry[]
   executions     AgentExecution[]
   specifications Specification[]
+  releases       Release[]
+  deployments    Deployment[]
 }
 
 /// An idea turned into requirements, decisions and a task graph by specification agents (ADR 0015).
@@ -92,6 +100,12 @@ model Specification {
   runNumber      Int       @default(1)
   authorProvider String?
   criticProvider String?
+  /// auto | always | never: whether a second provider reviews the design
+  designReview   String    @default("auto")
+  /// SourceMaterial[]: documents and issues it started from (untrusted)
+  sources        Json      @default("[]")
+  /// IntakeNotes: assumptions, constraints and questions the requester gave
+  intake         Json?
   /// { [stage]: { executionId, provider, output } } for the current run
   stages         Json      @default("{}")
   /// SpecificationEdit: a person's edited version of this run (the agents' version stays in stages)
@@ -145,9 +159,26 @@ model Task {
   worktreePath        String?
   pullRequestUrl      String?
   pullRequestNumber   Int?
+  /// PullRequestCheck[] of the open pull request
+  checks              Json      @default("[]")
+  /// GeneratedFile[]: written by the factory itself, not by an agent
+  generated           Json?
+  /// { path, oid }[]: the files they were made from
+  generatedFrom       Json?
+  /// TaskWorkflow: the maintenance workflow and its version
+  workflow            Json?
+  /// SourceMaterial[]: documents and logs a person supplied (untrusted)
+  materials           Json      @default("[]")
   /// Traceability: the approved specification and requirement ids this task implements
   specificationId     String?   @db.Uuid
   requirementIds      Json      @default("[]")
+  /// ref in the specification's plan
+  planRef             String?
+  /// OperationalPlan: steps, rollback, verification; needed before a critical task starts
+  operationalPlan     Json?
+  /// Weakened tests the last gate run left open, and those a person accepted (ids)
+  weakenedTests       Json      @default("[]")
+  acceptedTests       Json      @default("[]")
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -349,6 +380,8 @@ model Job {
   type            String
   taskId          String?   @db.Uuid
   specificationId String?   @db.Uuid
+  /// a release or a deployment, by job type
+  subjectId       String?   @db.Uuid
   status          JobStatus @default(queued)
   attempts        Int       @default(0)
   maxAttempts     Int       @default(3)
@@ -369,27 +402,53 @@ model Job {
 /// Project knowledge given to agents as context (ADR 0013). Only `active` entries are used;
 /// factory-captured lessons start as `proposed` and need a human to activate them.
 model KnowledgeEntry {
-  id         String   @id @db.Uuid
-  projectId  String   @db.Uuid
-  kind       String
-  title      String
-  body       String
-  appliesTo  Json     @default("[]")
-  roles      Json     @default("[]")
-  taskKinds  Json     @default("[]")
-  tags       Json     @default("[]")
-  status     String   @default("active")
+  id          String    @id @db.Uuid
+  projectId   String    @db.Uuid
+  kind        String
+  title       String
+  body        String
+  appliesTo   Json      @default("[]")
+  roles       Json      @default("[]")
+  taskKinds   Json      @default("[]")
+  tags        Json      @default("[]")
+  status      String    @default("active")
   /// human | factory
-  source     String
+  source      String
   /// e.g. { taskId, findingId } for factory-captured lessons
-  provenance Json     @default("{}")
-  createdBy  String
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  provenance  Json      @default("{}")
+  /// From then on agents no longer get it
+  expiresAt   DateTime?
+  /// A date to look at it again
+  reviewAt    DateTime?
+  /// ImportedSkill: the skill this entry was imported from
+  skill       Json?
+  version     Int       @default(1)
+  /// Commit at which a person last wrote or confirmed it
+  confirmedAt String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project  Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions KnowledgeVersion[]
 
   @@index([projectId, status])
+}
+
+/// What an entry said at each version: an execution's manifest names the version it was given.
+model KnowledgeVersion {
+  entryId   String   @db.Uuid
+  version   Int
+  /// KnowledgeContent; null once the entry is deleted
+  content   Json?
+  checksum  String
+  author    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  entry KnowledgeEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@id([entryId, version])
 }
 
 /// A named text given to agents (ADR 0019). Its content lives in PromptVersion.
@@ -426,4 +485,65 @@ model PromptPin {
   pins      Json
 
   @@id([ownerId, runNumber])
+}
+
+/// A prepared version of a project: a commit, its changelog, artifacts and evidence (ADR 0023).
+model Release {
+  id              String    @id @db.Uuid
+  projectId       String    @db.Uuid
+  version         String
+  previousVersion String?
+  /// PREPARING | REVIEW_PENDING | RELEASED | REJECTED | FAILED
+  state           String
+  fromSha         String?
+  sha             String
+  changelog       String
+  rollback        String
+  /// ReleaseArtifact[] with checksums; the files are on disk
+  artifacts       Json
+  /// ReleaseEvidence
+  evidence        Json?
+  /// ReadinessCheck[]
+  readiness       Json
+  reason          String?
+  createdBy       String
+  decidedBy       String?
+  decidedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  deployments Deployment[] @relation("released")
+  restoredBy  Deployment[] @relation("previous")
+
+  @@index([projectId, createdAt])
+}
+
+/// One attempt to put a release on a staging environment.
+model Deployment {
+  id                String    @id @db.Uuid
+  projectId         String    @db.Uuid
+  releaseId         String    @db.Uuid
+  environment       String
+  /// Environment: the settings gate G checked
+  config            Json
+  /// APPROVAL_PENDING | DEPLOYING | HEALTHY | ROLLED_BACK | FAILED | REJECTED
+  state             String
+  /// ReadinessCheck[] (gate G)
+  readiness         Json
+  previousReleaseId String?   @db.Uuid
+  log               String
+  reason            String?
+  requestedBy       String
+  decidedBy         String?
+  decidedAt         DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  release  Release  @relation("released", fields: [releaseId], references: [id], onDelete: Restrict)
+  previous Release? @relation("previous", fields: [previousReleaseId], references: [id], onDelete: Restrict)
+
+  @@index([projectId, environment, createdAt])
 }

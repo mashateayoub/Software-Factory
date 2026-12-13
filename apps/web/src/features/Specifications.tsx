@@ -33,6 +33,10 @@ import { api, type ApiError } from '@/api';
 import { ago, usd } from '@/format';
 import type { Specification, SpecificationDetail, SpecificationStage, SpecificationState } from '@/model';
 import { SpecificationChanges, SpecificationEditor } from './SpecificationEditor';
+import { Choice } from './Quality';
+import { DocumentPicker, type PickedDocument } from './DocumentPicker';
+import { Field, lines } from './dialogs';
+import { Backlog, DesignDetails, DesignReviewFindings, TraceView } from './SpecificationDesign';
 import { StatusBadge } from './status';
 
 const STATE: Record<SpecificationState, { label: string; dot: string }> = {
@@ -61,6 +65,8 @@ const PIPELINE: Array<{ stage: SpecificationStage; label: string; optional?: boo
   { stage: 're-analysis', label: 'Re-review', optional: true },
   { stage: 'architecture', label: 'Architect' },
   { stage: 'architecture-repair', label: 'Plan repair', optional: true },
+  { stage: 'design-review', label: 'Design review', optional: true },
+  { stage: 'design-revision', label: 'Design revision', optional: true },
 ];
 
 export function Specifications(props: { projectId: string; onOpenTask: (id: string) => void }) {
@@ -316,11 +322,10 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           <TabsTrigger value="analysis">
             Analysis{d.analysis ? ` (${d.analysis.findings.length})` : ''}
           </TabsTrigger>
-          <TabsTrigger value="design">
-            Decisions{d.design ? ` (${d.design.decisions.length})` : ''}
-          </TabsTrigger>
+          <TabsTrigger value="design">Design{d.design ? ` (${d.design.decisions.length})` : ''}</TabsTrigger>
           <TabsTrigger value="plan">Plan{d.design ? ` (${d.design.tasks.length})` : ''}</TabsTrigger>
           {s.edit && <TabsTrigger value="changes">Changes ({d.changes.length})</TabsTrigger>}
+          {s.state === 'APPROVED' && <TabsTrigger value="trace">Traceability</TabsTrigger>}
           <TabsTrigger value="runs">Executions ({d.executions.length})</TabsTrigger>
         </TabsList>
 
@@ -441,6 +446,8 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           {d.design ? (
             <>
               <p className="text-sm">{d.design.summary}</p>
+              <DesignReviewFindings detail={d} />
+              <DesignDetails id={s.id} name={s.key} design={d.design} />
               {d.design.decisions.map((a) => (
                 <div key={a.id} className="rounded-lg border bg-card p-4 text-sm shadow-xs">
                   <h3 className="font-medium">
@@ -477,6 +484,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
         </TabsContent>
 
         <TabsContent value="plan" className="grid gap-4 pt-2">
+          <Backlog detail={d} />
           {d.design ? (
             <Table>
               <TableHeader>
@@ -510,7 +518,14 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
                           {created && <StatusBadge state={created.state} />}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {t.role} · {t.kind} · {t.objective}
+                          {t.role} · {t.kind}
+                          {t.complexity && (
+                            <span title={t.complexity.reason}>
+                              {' '}
+                              · {t.complexity.size}, {t.complexity.uncertainty} uncertainty
+                            </span>
+                          )}{' '}
+                          · {t.objective}
                         </p>
                       </TableCell>
                       <TableCell className="align-top font-mono text-xs">
@@ -534,6 +549,10 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
 
         <TabsContent value="changes" className="pt-2">
           <SpecificationChanges changes={d.changes} />
+        </TabsContent>
+
+        <TabsContent value="trace" className="grid gap-4 pt-2">
+          <TraceView id={s.id} name={s.key} onOpenTask={props.onOpenTask} />
         </TabsContent>
 
         <TabsContent value="runs" className="pt-2">
@@ -735,12 +754,28 @@ function NewSpecificationDialog(props: {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
   const [idea, setIdea] = useState('');
+  const [documents, setDocuments] = useState<PickedDocument[]>([]);
+  const [issues, setIssues] = useState('');
+  const [constraints, setConstraints] = useState('');
+  const [designReview, setDesignReview] = useState('auto');
   const create = useMutation<Specification, ApiError>({
-    mutationFn: () => api.post('/specifications', { projectId: props.projectId, title, idea }),
+    mutationFn: () =>
+      api.post('/specifications', {
+        projectId: props.projectId,
+        title,
+        idea,
+        designReview,
+        documents,
+        issues: lines(issues),
+        intake: { constraints: lines(constraints) },
+      }),
     onSuccess: (s) => {
       toast.success(`${s.key} started`);
       setTitle('');
       setIdea('');
+      setDocuments([]);
+      setIssues('');
+      setConstraints('');
       props.onOpenChange(false);
       props.onCreated(s);
       void qc.invalidateQueries({ queryKey: ['specs', props.projectId] });
@@ -749,7 +784,7 @@ function NewSpecificationDialog(props: {
   });
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>New specification</DialogTitle>
           <DialogDescription>
@@ -774,16 +809,61 @@ function NewSpecificationDialog(props: {
               id="spec-idea"
               value={idea}
               onChange={(e) => setIdea(e.target.value)}
-              rows={8}
+              rows={5}
               placeholder="Who is it for, what problem does it solve, what must it do?"
-              required
+              required={!documents.length && !issues.trim()}
+            />
+          </div>
+          <DocumentPicker id="spec-documents" label="Documents" value={documents} onChange={setDocuments} />
+          <Field
+            id="spec-issues"
+            label="GitHub issues"
+            hint="One address per line. Read once, with your own login."
+          >
+            <Textarea
+              id="spec-issues"
+              rows={1}
+              className="font-mono text-xs"
+              placeholder="https://github.com/owner/repo/issues/1"
+              value={issues}
+              onChange={(e) => setIssues(e.target.value)}
+            />
+          </Field>
+          <Field id="spec-constraints" label="Constraints" hint="What must be respected, one per line.">
+            <Textarea
+              id="spec-constraints"
+              rows={2}
+              value={constraints}
+              onChange={(e) => setConstraints(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">
+              Design review by a second provider
+              <span className="block text-xs text-muted-foreground">Costs one or two more executions.</span>
+            </p>
+            <Choice
+              label="Design review"
+              className="w-44"
+              value={designReview}
+              options={[
+                ['auto', 'For larger plans'],
+                ['always', 'Always'],
+                ['never', 'Never'],
+              ]}
+              onChange={setDesignReview}
             />
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending || !title.trim() || !idea.trim()}>
+            <Button
+              type="submit"
+              disabled={
+                create.isPending || !title.trim() || !(idea.trim() || documents.length || issues.trim())
+              }
+            >
               Start
             </Button>
           </DialogFooter>

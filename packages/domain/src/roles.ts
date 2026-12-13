@@ -82,6 +82,8 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
     responsibilities: [
       'Read the existing repository before designing (read-only)',
       'Record architecture decisions with context, decision, consequences and alternatives',
+      'Describe the components, data model, API, access rules, threats, testing and deployment, or say why one does not apply',
+      'Group the work into user stories, and into epics when it is large',
       'Decompose the work into small tasks with file scope, acceptance criteria and dependencies',
       'Trace every task to the requirements it implements and cover every must requirement',
     ],
@@ -100,6 +102,27 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
       'every must requirement is covered',
       'file scopes stay inside the repository',
     ],
+  },
+  'architecture-reviewer': {
+    id: 'architecture-reviewer',
+    title: 'Architecture reviewer',
+    description: 'Checks a design independently of the architect, before a person approves it.',
+    responsibilities: [
+      'Check that the design meets every must requirement and fits the existing code',
+      'Look for needless complexity, contradictions between contracts, data model and tasks, and scopes too wide or too narrow',
+      'Point every finding at the tasks, decisions, endpoints or entities it concerns, with a concrete suggestion',
+    ],
+    nonResponsibilities: [
+      'Redesigning the solution',
+      'Repeating what the deterministic validation already checks (ids, cycles, coverage)',
+      'Approving the design (a human does)',
+    ],
+    modes: ['specify'],
+    sandbox: 'read-only',
+    output: 'DesignReviewSchema',
+    preferredProviders: CODEX_FIRST,
+    escalation: 'Blocking findings trigger one bounded revision; what remains is shown to the approver.',
+    evaluation: ['blocking is reserved for defects a realistic user or operator would hit'],
   },
   'technical-lead': {
     id: 'technical-lead',

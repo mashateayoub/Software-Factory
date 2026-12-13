@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import { lineDiff } from './line-diff.js';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
-import { ApiError, EXIT, FactoryClient } from './client.js';
+import { ApiError, CLI_VERSION, EXIT, FactoryClient } from './client.js';
 
 try {
   process.loadEnvFile('.env');
@@ -13,9 +14,16 @@ try {
 // API responses are rendered loosely for display; the API itself validates with Zod.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
+// Not an option of the program: it would also catch the `--version` of `release prepare` and others.
+if (['--version', '-V'].includes(process.argv[2] ?? '')) {
+  console.log(CLI_VERSION);
+  process.exit(0);
+}
+
 const program = new Command();
 program
   .name('factory')
+  .addHelpText('after', '\n`factory --version` prints the version of this command.')
   .description('Software Factory CLI — a thin client of the factory control-plane API')
   .option('--api <url>', 'API base URL', process.env.FACTORY_API_URL ?? 'http://127.0.0.1:3100')
   .option('--json', 'machine-readable JSON output', false)
@@ -35,14 +43,24 @@ const out = (data: unknown, human: () => void) =>
 const table = (rows: Array<Record<string, unknown>>) =>
   rows.length ? console.table(rows) : console.log('(none)');
 const collect = (v: string, prev: string[]) => [...prev, v];
+function started(t: Json) {
+  out(t, () => console.log(`${t.key} ${t.title} (${t.id})\nRun it with: factory task run ${t.id}`));
+}
+const documents = (paths: string[]) =>
+  paths.map((p) => ({ title: p.split('/').pop()!, content: readFileSync(p, 'utf8') }));
 
 /** "D:unit:node --test" → { gate, name, argv } (argv is split on spaces; no shell is ever used). */
 function parseGate(spec: string) {
-  const [gate, name, ...cmd] = spec.split(':');
+  const [kind, name, ...cmd] = spec.split(':');
+  const [gate, type] = (kind ?? '').split('/'); // e.g. D/integration
   const argv = cmd.join(':').trim().split(/\s+/).filter(Boolean);
   if ((gate !== 'C' && gate !== 'D') || !name || !argv.length)
-    throw new ApiError(400, 'VALIDATION_FAILED', `invalid --gate "${spec}" (expected C|D:name:command args)`);
-  return { gate, name, argv, timeoutMs: 600_000 };
+    throw new ApiError(
+      400,
+      'VALIDATION_FAILED',
+      `invalid --gate "${spec}" (expected C|D[/test type]:name:command args)`,
+    );
+  return { gate, name, argv, timeoutMs: 600_000, ...(type ? { type } : {}) };
 }
 
 const SUCCESS_STATES = new Set(['APPROVAL_PENDING', 'APPROVED', 'MERGED', 'COMPLETED']);
@@ -70,6 +88,18 @@ program
       const h = await client().get<Json>('/health');
       checks.push({ check: 'api', ok: true, detail: `${program.opts().api} (worker ${h.worker})` });
       checks.push({ check: 'database', ok: h.database === 'ok', detail: h.database });
+      checks.push({
+        check: 'version (optional)',
+        ok: h.version === CLI_VERSION,
+        detail: `command ${CLI_VERSION}, API ${h.version ?? 'unknown'}`,
+      });
+      const disk = await client().get<Json>('/housekeeping');
+      const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
+      checks.push({
+        check: 'disk',
+        ok: disk.free === null || disk.free > 2e9,
+        detail: `workspaces ${gb(disk.workspaces)}, logs ${gb(disk.artifacts)}${disk.free === null ? '' : `, ${gb(disk.free)} free`}`,
+      });
       const providers = await client().get<Json[]>('/providers/status?refresh=1');
       for (const p of providers)
         checks.push({
@@ -125,24 +155,38 @@ const scanOptions = (c: Command) =>
     )
     .addOption(
       new Option(
+        '--scan-infrastructure <mode>',
+        'check Docker, Kubernetes and Terraform files, and the base images they name (Trivy)',
+      ).choices(SCAN_MODES),
+    )
+    .addOption(
+      new Option(
         '--scan-min-severity <level>',
-        'lowest severity that warns or blocks, for both scans',
+        'lowest severity that warns or blocks, for every scan',
       ).choices(['low', 'medium', 'high', 'critical']),
     );
 interface ScanFlags {
   scanDependencies?: string;
   scanCode?: string;
+  scanInfrastructure?: string;
   scanMinSeverity?: string;
 }
+const anyScan = (o: ScanFlags) =>
+  !!(o.scanDependencies || o.scanCode || o.scanInfrastructure || o.scanMinSeverity);
 const SCANS_OFF = {
+  infrastructure: { mode: 'off', minSeverity: 'high' },
   dependencies: { mode: 'off', minSeverity: 'high' },
   staticAnalysis: { mode: 'off', minSeverity: 'high' },
 };
 /** The complete scanner settings after applying the given flags, or nothing when none was given. */
 const scannersFrom = (o: ScanFlags, current: Json) =>
-  o.scanDependencies || o.scanCode || o.scanMinSeverity
+  anyScan(o)
     ? {
         scanners: {
+          infrastructure: {
+            mode: o.scanInfrastructure ?? current.infrastructure.mode,
+            minSeverity: o.scanMinSeverity ?? current.infrastructure.minSeverity,
+          },
           dependencies: {
             mode: o.scanDependencies ?? current.dependencies.mode,
             minSeverity: o.scanMinSeverity ?? current.dependencies.minSeverity,
@@ -160,7 +204,12 @@ scanOptions(project.command('create'))
   .requiredOption('--repo <path>', 'absolute path to a local git repository')
   .option('--branch <branch>', 'base branch', 'main')
   .option('--description <text>', '', '')
-  .option('--gate <spec>', 'quality gate "C|D:name:command args" (repeatable)', collect, [])
+  .option(
+    '--gate <spec>',
+    'quality gate "C|D:name:command args" (repeatable); D/integration names what a test command tests',
+    collect,
+    [],
+  )
   .addOption(
     new Option('--integration <mode>', 'how approved work reaches the base branch')
       .choices(['local-merge', 'pull-request'])
@@ -213,23 +262,26 @@ scanOptions(project.command('create'))
       );
     },
   );
-project.command('list').action(async () => {
-  const ps = await client().get<Json[]>('/projects');
-  out(ps, () =>
-    table(
-      ps.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        repo: p.repositoryPath,
-        branch: p.defaultBranch,
-        gates: p.gates.length,
-        integration: p.integration.mode,
-      })),
-    ),
-  );
-});
+project
+  .command('list')
+  .option('--archived', 'include archived projects', false)
+  .action(async (o: { archived: boolean }) => {
+    const ps = (await client().get<Json[]>('/projects')).filter((p) => o.archived || !p.archivedAt);
+    out(ps, () =>
+      table(
+        ps.map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          repo: p.repositoryPath,
+          branch: p.defaultBranch,
+          gates: p.gates.length,
+          integration: p.integration.mode,
+        })),
+      ),
+    );
+  });
 const scansText = (p: Json) =>
-  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity})`;
+  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity}) infrastructure-scan=${p.scanners.infrastructure.mode}(${p.scanners.infrastructure.minSeverity})`;
 const num = (v: string) => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
@@ -259,8 +311,7 @@ scanOptions(project.command('update <id>'))
               ...(o.budgetTokens !== undefined ? { tokens: Math.round(o.budgetTokens) } : {}),
             }
           : undefined;
-      const scans = o.scanDependencies || o.scanCode || o.scanMinSeverity;
-      const before = scans ? await client().get<Json>(`/projects/${id}`) : null;
+      const before = anyScan(o) ? await client().get<Json>(`/projects/${id}`) : null;
       const p = await client().patch<Json>(`/projects/${id}`, {
         ...(o.autoRun !== undefined ? { scheduling: { autoRun: o.autoRun } } : {}),
         ...(budget ? { budget } : {}),
@@ -273,6 +324,102 @@ scanOptions(project.command('update <id>'))
       );
     },
   );
+project
+  .command('quality <id>')
+  .description('Show the quality policy as JSON, or replace parts of it (and the gate commands) from a file')
+  .option('--file <path>', '{"gates": [...], "quality": {"architecture": ..., "tests": ..., "risk": ...}}')
+  .action(async (id: string, o: { file?: string }) => {
+    const p = o.file
+      ? await client().patch<Json>(`/projects/${id}`, JSON.parse(readFileSync(o.file, 'utf8')))
+      : await client().get<Json>(`/projects/${id}`);
+    console.log(JSON.stringify({ gates: p.gates, quality: p.quality }, null, 2));
+  });
+project
+  .command('propose-tests <id>')
+  .description('The kinds of test the project seems to need, judged from its files')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`/projects/${id}/test-proposal`);
+    out(r, () => {
+      console.log([...r.languages, ...r.frameworks].join(', ') || 'no known stack');
+      table(
+        r.matrix.map((m: Json) => ({
+          type: m.type,
+          required: m.required,
+          command: r.configured.includes(m.type) ? 'yes' : 'no',
+          reason: m.reason,
+        })),
+      );
+    });
+  });
+project
+  .command('trace <id>')
+  .description('The requirement a commit or a file exists for')
+  .option('--commit <sha>')
+  .option('--path <file>')
+  .action(async (id: string, o: { commit?: string; path?: string }) => {
+    const q = new URLSearchParams({
+      ...(o.commit ? { commit: o.commit } : {}),
+      ...(o.path ? { path: o.path } : {}),
+    });
+    const rows = await client().get<Json[]>(`/projects/${id}/trace?${q}`);
+    out(rows, () =>
+      table(
+        rows.map((r) => ({
+          commit: r.commit.slice(0, 10),
+          task: r.task?.key ?? '',
+          specification: r.specification?.key ?? '',
+          requirements: r.requirements.map((x: Json) => `${x.id} ${x.statement ?? ''}`).join('; '),
+          subject: r.subject,
+        })),
+      ),
+    );
+  });
+project
+  .command('pipeline <id>')
+  .description("Propose a CI pipeline that runs the project's gates; it becomes a task to review")
+  .addOption(new Option('--system <name>').choices(['github-actions', 'jenkins']).makeOptionMandatory())
+  .action(async (id: string, o: { system: string }) => {
+    const t = await client().post<Json>(`/projects/${id}/pipeline`, { system: o.system });
+    out(t, () => console.log(`${t.key} ${t.title} (${t.id})`));
+  });
+project
+  .command('delivery <id>')
+  .description('Show build, artifacts and staging environments as JSON, or replace them from a file')
+  .option('--file <path>')
+  .action(async (id: string, o: { file?: string }) => {
+    const p = o.file
+      ? await client().patch<Json>(`/projects/${id}`, { delivery: JSON.parse(readFileSync(o.file, 'utf8')) })
+      : await client().get<Json>(`/projects/${id}`);
+    console.log(JSON.stringify(p.delivery, null, 2));
+  });
+project
+  .command('onboard <path>')
+  .description('Describe an existing repository and how to work on it; changes nothing')
+  .option('--branch <branch>')
+  .action(async (path: string, o: { branch?: string }) => {
+    const r = await client().post<Json>('/repositories/inspect', { path: resolve(path), ...o });
+    out(r, () => {
+      console.log(`${r.path} at ${r.branch} ${r.commit.slice(0, 10)}: ${r.files} files`);
+      console.log([...r.languages.map((l: Json) => `${l.name} ${l.files}`), ...r.frameworks].join(', '));
+      console.log('\nCommands found (not run):');
+      table(r.project.gates.map((g: Json) => ({ gate: g.gate, name: g.name, command: g.argv.join(' ') })));
+      console.log('\nSuggested improvements:');
+      for (const i of r.improvements) console.log(`  ${i.priority.padEnd(6)} ${i.title}: ${i.why}`);
+    });
+  });
+project
+  .command('new <path>')
+  .description('Create a repository with a working baseline and register it')
+  .requiredOption('--name <name>')
+  .option('--description <text>', '', '')
+  .addOption(new Option('--template <name>').choices(['typescript', 'node']).default('typescript'))
+  .action(async (path: string, o: Json) => {
+    const r = await client().post<Json>('/repositories', { path: resolve(path), ...o });
+    out(r, () => {
+      console.log(`${r.project.name} created at ${r.project.repositoryPath} (${r.project.id})`);
+      for (const g of r.gates) console.log(`  ${g.gate} ${g.status}: ${g.summary}`);
+    });
+  });
 project.command('usage <id>').action(async (id: string) => {
   const u = await client().get<Json>(`/projects/${id}/usage`);
   out(u, () =>
@@ -520,10 +667,138 @@ for (const [verb, status] of [
         ? 'Activate a proposed lesson so agents receive it'
         : 'Stop giving an entry to agents',
     )
-    .action(async (id: string) => {
-      const k = await client().patch<Json>(`/knowledge/${id}`, { status });
+    .option('--version <n>', 'the version you read; required once a proposed entry was edited', version)
+    .action(async (id: string, o: { version?: number }) => {
+      const k = await client().patch<Json>(`/knowledge/${id}`, { status, ...o });
       out(k, () => console.log(`${k.title}: ${k.status}`));
     });
+
+knowledge
+  .command('history <id>')
+  .description('Every version of an entry, newest first')
+  .action(async (id: string) => {
+    const vs = await client().get<Json[]>(`/knowledge/${id}/versions`);
+    out(vs, () => {
+      for (const v of vs)
+        console.log(
+          `v${v.version}  ${v.createdAt}  ${v.author}${v.reason ? `  (${v.reason})` : ''}\n${v.content?.body ?? '(deleted)'}\n`,
+        );
+    });
+  });
+knowledge
+  .command('review <project>')
+  .description('Entries that may no longer be right, with the reason')
+  .action(async (id: string) => {
+    const items = await client().get<Json[]>(`/projects/${id}/knowledge-review`);
+    out(items, () => {
+      if (!items.length) console.log('nothing to review');
+      for (const i of items) console.log(`${i.entry.title} (${i.entry.id}): ${i.reasons.join('; ')}`);
+    });
+  });
+knowledge
+  .command('confirm <id>')
+  .description('Say that an entry is still right')
+  .action(async (id: string) => {
+    const k = await client().post<Json>(`/knowledge/${id}/confirm`);
+    out(k, () => console.log(`${k.title}: confirmed`));
+  });
+knowledge
+  .command('delete <id>')
+  .description('Remove an entry and the text of all its versions, for good')
+  .requiredOption('--yes', 'confirm: this cannot be undone')
+  .action(async (id: string) => {
+    const k = await client().delete<Json>(`/knowledge/${id}`);
+    out(k, () => console.log(`${k.title}: deleted`));
+  });
+knowledge
+  .command('given <executionId>')
+  .description('The exact knowledge an execution was given')
+  .action(async (id: string) => {
+    const items = await client().get<Json[]>(`/executions/${id}/knowledge`);
+    out(items, () => {
+      for (const i of items) console.log(`${i.title} v${i.version ?? '?'}\n${i.body ?? `(${i.note})`}\n`);
+    });
+  });
+
+program
+  .command('cleanup')
+  .description('Show what finished work left on disk, and remove it with --yes')
+  .option('--workspaces <days>', 'remove workspaces of work finished this many days ago')
+  .option('--logs <days>', 'remove logs of work finished this many days ago')
+  .option('--yes', 'remove what is listed', false)
+  .action(async (o: { workspaces?: string; logs?: string; yes: boolean }) => {
+    const limits = {
+      ...(o.workspaces ? { workspaceDays: o.workspaces } : {}),
+      ...(o.logs ? { artifactDays: o.logs } : {}),
+    };
+    const plan = await client().get<Json>(`/housekeeping/plan?${new URLSearchParams(limits)}`);
+    const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+    if (!o.yes || !plan.items.length)
+      return out(plan, () => {
+        for (const i of plan.items)
+          console.log(`${i.kind.padEnd(10)} ${mb(i.bytes).padStart(10)}  ${i.what}`);
+        for (const k of plan.kept) console.log(`kept       ${k.what}: ${k.reason}`);
+        console.log(
+          plan.items.length
+            ? `${mb(plan.bytes)} in ${plan.items.length} folders. Remove them with --yes`
+            : 'nothing to remove',
+        );
+      });
+    const r = await client().post<Json>('/housekeeping/clean', { ...limits, token: plan.token });
+    out(r, () => {
+      console.log(`removed ${r.removed.length} folders, ${mb(r.bytes)}`);
+      for (const f of r.failed) console.log(`not removed: ${f.path}: ${f.reason}`);
+    });
+    if (r.failed.length) process.exitCode = EXIT.ERROR;
+  });
+for (const [name, archived, text] of [
+  ['archive', true, 'Put a project away: hidden and closed for new work, nothing is deleted'],
+  ['restore', false, 'Take an archived project back'],
+] as const)
+  project
+    .command(`${name} <id>`)
+    .description(text)
+    .action(async (id: string) => {
+      const p = await client().post<Json>(`/projects/${id}/archive`, { archived });
+      out(p, () => console.log(`${p.name}: ${p.archivedAt ? 'archived' : 'in use'}`));
+    });
+
+const skill = program.command('skill').description('Checked know-how for a kind of work');
+skill.command('list <project>').action(async (id: string) => {
+  const r = await client().get<Json>(`/projects/${id}/skills`);
+  out(r, () => {
+    table(
+      r.skills.map((s: Json) => ({
+        id: s.id,
+        origin: s.origin,
+        version: s.version,
+        used: s.used ? `v${s.used.version} ${s.used.status}${s.update ? ' (newer available)' : ''}` : '',
+        description: s.description,
+      })),
+    );
+    for (const i of r.invalid) console.log(`not usable: ${i.reason}`);
+  });
+});
+skill
+  .command('use <project> <id>')
+  .description('Give a skill to agents, or move to its newer version')
+  .addOption(new Option('--origin <where>').choices(['factory', 'project']).default('factory'))
+  .action(async (project: string, id: string, o: { origin: string }) => {
+    const k = await client().post<Json>(`/projects/${project}/skills`, { id, origin: o.origin });
+    out(k, () => console.log(`${k.title} v${k.skill.manifest.version} is in use (${k.id})`));
+  });
+
+project
+  .command('instructions <id>')
+  .description('Whether AGENTS.md and CLAUDE.md match the project knowledge')
+  .option('--propose', 'create a task that brings them up to date', false)
+  .action(async (id: string, o: { propose: boolean }) => {
+    if (o.propose) return started(await client().post<Json>(`/projects/${id}/instructions`));
+    const r = await client().get<Json>(`/projects/${id}/instructions`);
+    out(r, () => {
+      for (const f of r.files) console.log(`${f.path}: ${f.state}`);
+    });
+  });
 
 program
   .command('prs')
@@ -542,6 +817,44 @@ task.command('cancel <id>').action(async (id: string) => {
   const t = await client().post<Json>(`/tasks/${id}/cancel`);
   out(t, () => console.log(`${t.key}: ${t.state} (cancellation requested if running)`));
 });
+task
+  .command('plan <id>')
+  .description('Attach the operational plan a critical task needs, or approve it')
+  .option('--file <path>', '{"steps": ..., "rollback": ..., "verification": ...}')
+  .option('--approve <plan>', 'approve the plan with this id, as shown without options')
+  .action(async (id: string, o: { file?: string; approve?: string }) => {
+    let { task: t } = await client().get<Json>(`/tasks/${id}`);
+    if (o.file)
+      t = await client().put<Json>(`/tasks/${id}/operational-plan`, JSON.parse(readFileSync(o.file, 'utf8')));
+    if (o.approve)
+      t = await client().post<Json>(`/tasks/${id}/operational-plan/approve`, { plan: o.approve });
+    out(t, () => {
+      const p = t.operationalPlan;
+      if (!p) return console.log(`${t.key} has no operational plan`);
+      console.log(`Steps:\n${p.steps}\n\nVerification:\n${p.verification}\n\nRollback:\n${p.rollback}\n`);
+      console.log(
+        p.approvedAt
+          ? `${t.key}: approved by ${p.approvedBy}`
+          : `${t.key}: approve it with: factory task plan ${t.id} --approve ${p.id}`,
+      );
+    });
+  });
+task
+  .command('accept-tests <id>')
+  .description('Accept the tests this change removed, skipped or weakened')
+  .requiredOption('--reason <text>')
+  .action(async (id: string, o: { reason: string }) => {
+    const { task: before } = await client().get<Json>(`/tasks/${id}`);
+    const t = await client().post<Json>(`/tasks/${id}/accept-tests`, {
+      tests: before.weakenedTests,
+      reason: o.reason,
+    });
+    out(t, () =>
+      console.log(
+        `${t.key}: accepted\n${before.weakenedTests.map((x: string) => `  ${x.replace(/#[0-9a-f]{12}(?:-\d+)?$/, '')}`).join('\n')}`,
+      ),
+    );
+  });
 task
   .command('retry <id>')
   .description('Start a new run, beginning with the problems that stopped the last one')
@@ -596,6 +909,103 @@ approvals
   });
 
 // ---------- specifications (M8) ----------
+const maintain = program
+  .command('maintain')
+  .description('Look after existing software: fixes, refactorings, updates, security patches, incidents');
+const start = async (id: string, body: object) =>
+  started(await client().post<Json>(`/projects/${id}/maintenance`, body));
+for (const [name, workflow, description] of [
+  ['bug <project>', 'bug-fix', 'Fix a bug; its test has to fail on the old code'],
+  ['refactor <project>', 'refactoring', 'Change the structure; the same tests have to pass on the old code'],
+] as const) {
+  const c = maintain
+    .command(name)
+    .description(description)
+    .requiredOption('--title <text>')
+    .requiredOption('--description <text>')
+    .option('--allow <glob>', 'allowed file glob (repeatable, at least one)', collect, []);
+  if (workflow === 'bug-fix')
+    c.option('--document <path>', 'log, stack trace or report (repeatable)', collect, []);
+  c.action((id: string, o: Json) =>
+    start(id, {
+      workflow,
+      title: o.title,
+      description: o.description,
+      allowedPaths: o.allow,
+      ...(workflow === 'bug-fix' ? { documents: documents(o.document) } : {}),
+    }),
+  );
+}
+maintain
+  .command('incident <project>')
+  .description('Write an incident report from logs you supply')
+  .requiredOption('--title <text>')
+  .requiredOption('--description <text>', 'what you know: when, what was noticed, what was done')
+  .option('--log <path>', 'log file (repeatable, at least one)', collect, [])
+  .action((id: string, o: Json) =>
+    start(id, {
+      workflow: 'incident-report',
+      title: o.title,
+      description: o.description,
+      documents: documents(o.log),
+    }),
+  );
+maintain
+  .command('outdated <project>')
+  .description('Newer versions of the direct dependencies (asks registry.npmjs.org)')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`/projects/${id}/dependencies/outdated`);
+    out(r, () => {
+      table(r.packages);
+      for (const n of r.notes) console.log(n);
+    });
+  });
+const updates = (list: string[]) =>
+  list.map((p) => {
+    const at = p.lastIndexOf('@');
+    return { name: p.slice(0, at), to: p.slice(at + 1) };
+  });
+maintain
+  .command('update <project> <package@version...>')
+  .description('Update packages that belong together, as one change')
+  .action((id: string, packages: string[]) =>
+    start(id, { workflow: 'dependency-update', packages: updates(packages) }),
+  );
+maintain
+  .command('scan <project>')
+  .description('Run every scanner on the base branch (package names go to api.osv.dev)')
+  .action(async (id: string) => {
+    const r = await client().post<Json>(`/projects/${id}/scan`);
+    out(r, () => {
+      table(
+        r.findings.map(({ scan, severity, id: f, subject }: Json) => ({ scan, severity, id: f, subject })),
+      );
+      for (const p of r.problems) console.log(`${p.scan} did not run: ${p.reason}`);
+      for (const n of r.notes) console.log(n);
+    });
+    if (r.problems.length) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+maintain
+  .command('patch <project>')
+  .description('Fix one finding of `maintain scan`')
+  .addOption(
+    new Option('--scan <kind>')
+      .choices(['dependencies', 'staticAnalysis', 'infrastructure'])
+      .makeOptionMandatory(),
+  )
+  .requiredOption('--finding <id>')
+  .requiredOption('--in <subject>', 'the package or file')
+  .option('--to <version>', 'for a package: the version that fixes it')
+  .option('--allow <glob>', 'further files the fix may touch (repeatable)', collect, [])
+  .action((id: string, o: Json) =>
+    start(id, {
+      workflow: 'security-patch',
+      finding: { scan: o.scan, id: o.finding, subject: o.in },
+      ...(o.to ? { to: o.to } : {}),
+      allowedPaths: o.allow,
+    }),
+  );
+
 const spec = program
   .command('spec')
   .description('Specifications: an idea turned into requirements, decisions and a task graph by agents');
@@ -656,8 +1066,21 @@ spec
   .requiredOption('--title <text>')
   .option('--idea <text>', 'the idea, in plain words')
   .option('--idea-file <path>', 'read the idea from a file')
+  .option('--document <path>', 'Markdown or text to start from (repeatable)', collect, [])
+  .option('--issue <url>', 'GitHub issue to start from (repeatable)', collect, [])
+  .option('--constraint <text>', 'something that must be respected (repeatable)', collect, [])
+  .option('--assumption <text>', 'something taken as given (repeatable)', collect, [])
+  .option('--question <text>', 'something still open (repeatable)', collect, [])
   .addOption(new Option('--author <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(new Option('--critic <provider>').choices(['codex', 'claude-code', 'mock']))
+  .addOption(
+    new Option(
+      '--design-review <when>',
+      'a second provider reviews the design (auto: plans of more than 3 tasks)',
+    )
+      .choices(['auto', 'always', 'never'])
+      .default('auto'),
+  )
   .option('--wait', 'wait until it is ready for review (or failed)', false)
   .action(
     async (o: {
@@ -667,16 +1090,25 @@ spec
       ideaFile?: string;
       author?: string;
       critic?: string;
+      document: string[];
+      issue: string[];
+      assumption: string[];
+      constraint: string[];
+      question: string[];
+      designReview: string;
       wait: boolean;
     }) => {
       const idea = o.ideaFile ? readFileSync(o.ideaFile, 'utf8') : o.idea;
-      if (!idea) throw new ApiError(400, 'VALIDATION_FAILED', 'give --idea or --idea-file');
       const s = await client().post<Json>('/specifications', {
         projectId: o.project,
         title: o.title,
-        idea,
+        ...(idea ? { idea } : {}),
+        documents: documents(o.document),
+        issues: o.issue,
+        intake: { assumptions: o.assumption, constraints: o.constraint, openQuestions: o.question },
         ...(o.author ? { authorProvider: o.author } : {}),
         ...(o.critic ? { criticProvider: o.critic } : {}),
+        designReview: o.designReview,
       });
       if (!o.wait) return out(s, () => console.log(`${s.key} queued (${s.id})`));
       const d = await waitForSpecification(s.id);
@@ -730,6 +1162,22 @@ spec
         `${r.specification.key} approved; tasks: ${r.tasks.map((t: Json) => `${t.task.key} (${t.task.state})`).join(', ')}`,
       ),
     );
+  });
+spec
+  .command('design <id>')
+  .description('The design as one Markdown document, or its OpenAPI description')
+  .option('--openapi', 'print only the OpenAPI description', false)
+  .action(async (id: string, o: { openapi: boolean }) => {
+    const d = await client().get<Json>(`/specifications/${id}/design`);
+    if (o.openapi && !d.openapi) throw new ApiError(404, 'NOT_FOUND', 'this design has no API');
+    out(d, () => console.log(o.openapi ? JSON.stringify(d.openapi, null, 2) : d.markdown));
+  });
+spec
+  .command('trace <id>')
+  .description('Each requirement with its tasks, tests, review, approval and commit')
+  .action(async (id: string) => {
+    const t = await client().get<Json>(`/specifications/${id}/trace`);
+    out(t, () => console.log(t.markdown));
   });
 spec
   .command('export <id>')
@@ -813,6 +1261,104 @@ settings
       table(rows);
       if (v.updatedBy) console.log(`saved by ${v.updatedBy} at ${v.updatedAt} (version ${v.version})`);
     });
+  });
+
+// ---------- releases and staging ----------
+const printReadiness = (checks: Json[]) =>
+  console.log(
+    checks
+      .map((c) => `  ${c.status.padEnd(8)} ${c.check.padEnd(24)} ${c.detail.replace(/\n/g, ' ')}`)
+      .join('\n'),
+  );
+const release = program.command('release').description('Prepare, approve and deploy versions of a project');
+release
+  .command('prepare')
+  .description('Test the default branch once more and collect changelog, artifacts, SBOM and rollback plan')
+  .requiredOption('--project <id>')
+  .option('--version <x.y.z>', 'default: proposed from what changed')
+  .option('--wait', 'wait until it is ready for a decision', false)
+  .action(async (o: { project: string; version?: string; wait: boolean }) => {
+    let r = await client().post<Json>(
+      `/projects/${o.project}/releases`,
+      o.version ? { version: o.version } : {},
+    );
+    while (o.wait && r.state === 'PREPARING') {
+      await new Promise((ok) => setTimeout(ok, 2_000));
+      r = await client().get<Json>(`/releases/${r.id}`);
+    }
+    out(r, () => {
+      console.log(`${r.version} ${r.state} (${r.id})`);
+      printReadiness(r.readiness);
+    });
+    if (o.wait && r.state !== 'REVIEW_PENDING') process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+release
+  .command('list')
+  .requiredOption('--project <id>')
+  .action(async (o: { project: string }) => {
+    const rs = await client().get<Json[]>(`/projects/${o.project}/releases`);
+    out(rs, () =>
+      table(rs.map((r) => ({ id: r.id, version: r.version, state: r.state, commit: r.sha.slice(0, 10) }))),
+    );
+  });
+release.command('show <id>').action(async (id: string) => {
+  const r = await client().get<Json>(`/releases/${id}`);
+  out(r, () => {
+    console.log(`${r.version} ${r.state}\n\n${r.changelog}\n\nRollback:\n${r.rollback}\n\nReadiness:`);
+    printReadiness(r.readiness);
+    if (r.state === 'REVIEW_PENDING' || r.state === 'PUBLISHING')
+      console.log(
+        `\n${r.state === 'PUBLISHING' ? 'Finish publishing' : 'Approve'} it with: factory release approve ${r.id} --seen ${r.updatedAt}`,
+      );
+  });
+});
+release
+  .command('edit <id>')
+  .option('--version <x.y.z>')
+  .option('--rollback <text>')
+  .action(async (id: string, o: { version?: string; rollback?: string }) => {
+    const r = await client().patch<Json>(`/releases/${id}`, o);
+    out(r, () => console.log(`${r.version} saved`));
+  });
+release
+  .command('approve <id>')
+  .description('Release exactly what `release show` printed')
+  .requiredOption('--seen <time>', 'as printed by `release show`; an edit made since is refused')
+  .action(async (id: string, o: { seen: string }) => {
+    const r = await client().post<Json>(`/releases/${id}/approve`, { seen: o.seen });
+    out(r, () => console.log(`${r.version} ${r.state}`));
+  });
+release.command('reject <id>').action(async (id: string) => {
+  const r = await client().post<Json>(`/releases/${id}/reject`, {});
+  out(r, () => console.log(`${r.version} ${r.state}`));
+});
+release
+  .command('deploy <id>')
+  .description('Ask to deploy a release to a staging environment; it runs only after `deployment approve`')
+  .requiredOption('--to <environment>')
+  .action(async (id: string, o: { to: string }) => {
+    const d = await client().post<Json>(`/releases/${id}/deployments`, { environment: o.to });
+    out(d, () => {
+      console.log(`deployment ${d.id} ${d.state}`);
+      printReadiness(d.readiness);
+    });
+  });
+const deployment = program.command('deployment').description('Staging deployments');
+deployment
+  .command('list')
+  .requiredOption('--project <id>')
+  .action(async (o: { project: string }) => {
+    const ds = await client().get<Json[]>(`/projects/${o.project}/deployments`);
+    out(ds, () =>
+      table(
+        ds.map((d) => ({ id: d.id, environment: d.environment, state: d.state, reason: d.reason ?? '' })),
+      ),
+    );
+  });
+for (const verb of ['approve', 'reject'] as const)
+  deployment.command(`${verb} <id>`).action(async (id: string) => {
+    const d = await client().post<Json>(`/deployments/${id}/${verb}`, {});
+    out(d, () => console.log(`deployment to ${d.environment}: ${d.state}`));
   });
 
 const prompts = program.command('prompts').description('The versioned texts agents are given (read-only)');

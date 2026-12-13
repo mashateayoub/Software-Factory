@@ -1,10 +1,11 @@
-import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { FactoryError, type TaskKind } from '@factory/contracts';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
 
-const FACTORY_AUTHOR = [
+export const FACTORY_AUTHOR = [
   '-c',
   'user.name=Software Factory',
   '-c',
@@ -227,7 +228,7 @@ export class WorkspaceManager {
   }
 
   /** Paths changed (tracked or untracked, not ignored) relative to HEAD. */
-  async dirtyPaths(ws: Workspace): Promise<string[]> {
+  async dirtyPaths(ws: Pick<Workspace, 'path'>): Promise<string[]> {
     const out = (await git(ws.path, ['status', '--porcelain', '--untracked-files=all'])).stdout;
     return out
       .split('\n')
@@ -235,8 +236,40 @@ export class WorkspaceManager {
       .map((l) => l.slice(3));
   }
 
+  /**
+   * Write a file of the factory's own into a worktree. The repository decides what is in there, so a
+   * link anywhere on the way is refused: following it would write somewhere else on this machine.
+   */
+  async writeFile(ws: Pick<Workspace, 'path'>, path: string, content: string): Promise<void> {
+    const parts = path.split('/');
+    if (isAbsolute(path) || parts.some((p) => !p || p === '.' || p === '..' || p === '.git'))
+      throw new FactoryError('POLICY_VIOLATION', `unsafe path ${path}`);
+    let at = ws.path;
+    for (const p of parts) {
+      at = join(at, p);
+      const s = await lstat(at).catch((e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return null;
+        throw e;
+      });
+      if (s?.isSymbolicLink())
+        throw new FactoryError(
+          'POLICY_VIOLATION',
+          `${relative(ws.path, at)} is a symbolic link, so ${path} was not written`,
+        );
+    }
+    await mkdir(dirname(at), { recursive: true });
+    // Checked again by the system for the file itself, in the same step that opens it.
+    const { O_WRONLY, O_CREAT, O_TRUNC, O_NOFOLLOW } = constants;
+    const file = await open(at, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644);
+    try {
+      await file.writeFile(content);
+    } finally {
+      await file.close();
+    }
+  }
+
   /** Discard uncommitted changes (e.g. after a rejected scope violation). Committed history is kept. */
-  async resetToHead(ws: Workspace): Promise<void> {
+  async resetToHead(ws: Pick<Workspace, 'path'>): Promise<void> {
     await git(ws.path, ['reset', '--hard', 'HEAD']);
     await git(ws.path, ['clean', '-fd']);
   }

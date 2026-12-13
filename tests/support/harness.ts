@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_QUALITY, NO_EXTRA, type GateCommandSpec, type Quality } from '@factory/contracts';
 import {
   MockAgentProvider,
   mockConfirmAll,
@@ -10,6 +11,8 @@ import {
 } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
+  DeliveryWorkflow,
+  type DeliveryDeps,
   EventBus,
   FactoryService,
   InMemoryFactoryStore,
@@ -104,6 +107,7 @@ export interface Harness {
   artifactRoot: string;
   projectId: string;
   specifications: SpecificationWorkflow;
+  delivery: DeliveryWorkflow;
   workspaceRoot: string;
 }
 
@@ -115,7 +119,9 @@ export async function createHarness(opts: {
   /** Script for planning executions on either provider (default: a plan touching src/math.js). */
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
   sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
-  gates?: Array<{ gate: 'C' | 'D' | 'E'; name: string; argv: string[]; timeoutMs: number }>;
+  /** Default: the factory's, except that the risk policy only advises (most tests are not about it). */
+  quality?: Partial<Quality>;
+  gates?: GateCommandSpec[];
   /** Script for specification executions on either provider (default: schema-valid mock output). */
   specify?: (
     ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
@@ -129,6 +135,7 @@ export async function createHarness(opts: {
   withRemote?: boolean;
   integration?: { mode: 'local-merge' | 'pull-request'; remote?: string; draft?: boolean };
   pullRequests?: PullRequestHost;
+  delivery?: Pick<DeliveryDeps, 'docker' | 'probe' | 'probeEveryMs'>;
 }): Promise<Harness> {
   const repo = await createTinyRepo();
   let remote: string | null = null;
@@ -182,6 +189,7 @@ export async function createHarness(opts: {
     config,
   });
   const service = new FactoryService(store, orchestrator, providers, bus, specifications);
+  const delivery = new DeliveryWorkflow({ store, workspaces, bus, artifactRoot, ...opts.delivery });
   const project = await service.createProject(
     {
       name: 'Tiny Repo',
@@ -192,6 +200,7 @@ export async function createHarness(opts: {
       ...(opts.budget ? { budget: opts.budget } : {}),
       // Gates run on the host unless a test asks for the container sandbox (Docker may be absent in CI).
       sandbox: opts.sandbox ?? { mode: 'host' },
+      quality: { ...DEFAULT_QUALITY, risk: { mode: 'advise', extra: NO_EXTRA }, ...opts.quality },
     },
     'test',
   );
@@ -206,6 +215,7 @@ export async function createHarness(opts: {
     bus,
     artifactRoot,
     projectId: project.id,
+    delivery,
     specifications,
     workspaceRoot,
   };

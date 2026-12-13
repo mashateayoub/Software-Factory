@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   FactoryError,
   ImplementationPlanSchema,
@@ -21,6 +21,7 @@ import {
   type FindingVerification,
   type GateResult,
   type ImplementationPlan,
+  type ImplementationReport,
   type ModelChoice,
   type ModelSettings,
   type ProviderId,
@@ -28,22 +29,33 @@ import {
   type ReviewResult,
   type TaskState,
 } from '@factory/contracts';
-import { ACTIVE_STATES, transition } from '@factory/domain';
-import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
-import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import {
+  ACTIVE_STATES,
+  WORKFLOWS,
+  transition,
+  uncoveredTestTypes,
+  unmetRequirements,
+  type GeneratedFile,
+} from '@factory/domain';
+import { changedPaths, readTree } from '@factory/code-index';
+import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
+import { redactDeep, redactSecrets, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
+import {
+  findingGoneGate,
   gatesPassed,
+  oldCodeGate,
   renderGateEvidence,
   runGates,
   secretDetected,
   sha256,
+  skillScriptsGate,
   unavailableGates,
 } from '@factory/quality-gates';
 import { git, type PullRequestHost, type Workspace, type WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { TaskMerge } from './merge-task.js';
 import { scopeConflicts } from './scheduling.js';
-import { assembleContext } from './context.js';
+import { assembleContext, scoreKnowledge } from './context.js';
 import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
@@ -122,6 +134,8 @@ export interface OrchestratorDeps {
   bus: EventBus;
   artifactRoot: string;
   config: OrchestratorConfig;
+  /** Docker binary (tests). */
+  docker?: string;
   /** Required only for projects in pull-request integration mode. */
   pullRequests?: PullRequestHost;
 }
@@ -173,26 +187,34 @@ export class Orchestrator {
 
   /** Request cancellation of a task. Running executions are aborted; idle tasks move to CANCELLED. */
   async cancel(taskId: string, actor: string, reason = 'cancelled by user'): Promise<TaskRecord> {
-    const task = await this.mustTask(taskId);
-    const running = this.running.get(taskId);
-    if (running) {
-      this.cancelRequested.add(taskId);
-      await this.deps.providers.get(running.provider).cancel(running.executionId);
-      return task;
+    for (let attempt = 0; ; attempt++) {
+      const task = await this.mustTask(taskId);
+      // A run that is between two executions has nothing to abort yet: it must not start the next one.
+      if (this.activeRuns.has(taskId)) this.cancelRequested.add(taskId);
+      const running = this.running.get(taskId);
+      if (running) {
+        await this.deps.providers.get(running.provider).cancel(running.executionId);
+        return task;
+      }
+      if (task.state === 'CANCELLED') return task;
+      transition(task.state, 'CANCELLED', reason);
+      try {
+        return await this.deps.store.transitionTask(
+          task.id,
+          task.state,
+          'CANCELLED',
+          makeEvent(
+            'task.transitioned',
+            { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() },
+            actor,
+            { from: task.state, to: 'CANCELLED', reason },
+          ),
+        );
+      } catch (e) {
+        // The run moved on in this very moment: look again.
+        if (!(e instanceof FactoryError && e.code === 'INVALID_TRANSITION') || attempt >= 5) throw e;
+      }
     }
-    if (task.state === 'CANCELLED') return task;
-    transition(task.state, 'CANCELLED', reason);
-    return this.deps.store.transitionTask(
-      task.id,
-      task.state,
-      'CANCELLED',
-      makeEvent(
-        'task.transitioned',
-        { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() },
-        actor,
-        { from: task.state, to: 'CANCELLED', reason },
-      ),
-    );
   }
 
   /**
@@ -405,6 +427,7 @@ class TaskRun {
 
   async execute(): Promise<TaskRecord> {
     try {
+      await this.checkPolicy();
       await this.route();
       this.prompts = await RunPrompts.forRun(this.deps.store, this.task.id, this.task.runNumber);
       await this.acquireWorkspace();
@@ -439,6 +462,11 @@ class TaskRun {
       return this.task;
     } catch (e) {
       if (e instanceof StopRun) return this.task;
+      // Cancelled while the run was between two executions: its next step was refused, as it should be.
+      if (e instanceof FactoryError && e.code === 'INVALID_TRANSITION') {
+        const now = await this.deps.store.getTask(this.task.id);
+        if (now?.state === 'CANCELLED') return now;
+      }
       throw e;
     } finally {
       if (this.ws) await this.deps.workspaces.release(this.ws);
@@ -458,6 +486,114 @@ class TaskRun {
       throw new StopRun();
     }
     this.task = await this.deps.store.updateTask(this.task.id, { reviewCycles: cycle + 1 });
+  }
+
+  /**
+   * What the task's risk level requires, checked before any agent starts (ADR 0021). A task that already
+   * has a workspace is past this point: a policy changed meanwhile applies to its next run.
+   */
+  private async checkPolicy() {
+    if (this.task.state !== 'READY' || this.project.quality.risk.mode !== 'enforce') return;
+    // What the factory generates is reviewed and approved like anything else. Asking it for tests that
+    // only its own pipeline or instructions make possible would lock a new project out. A maintenance
+    // workflow (an update, a security patch) changes the product, and gets no exception.
+    if (this.task.generated && !this.task.workflow) return;
+    const unmet = unmetRequirements(this.task, this.project);
+    if (!unmet.length) return;
+    await this.to(
+      'BLOCKED',
+      `policy: ${unmet.map((u) => u.message).join('; ')}. Configure this (or correct the risk), then retry`,
+      { unmet },
+    );
+    throw new StopRun();
+  }
+
+  /** Policy gaps that do not stop the task: the approver has to see them. */
+  private policyWarnings(): GateResult[] {
+    const unmet =
+      this.project.quality.risk.mode === 'advise' ? unmetRequirements(this.task, this.project) : [];
+    const types = uncoveredTestTypes(this.project.quality.tests.matrix, this.project.gates);
+    const warning = (gate: GateResult['gate'], summary: string): GateResult => ({
+      gate,
+      status: 'WARNING',
+      summary,
+      blocking: false,
+      evidence: [],
+    });
+    return [
+      ...(unmet.length ? [warning('A', `policy — ${unmet.map((u) => u.message).join('; ')}`)] : []),
+      ...(types.length
+        ? [warning('D', `testing — required for this project but not configured: ${types.join(', ')}`)]
+        : []),
+    ];
+  }
+
+  /** The checks that come with the skills this task was given (ADR 0025). */
+  private async skillGates(head: string): Promise<GateResult[]> {
+    const skills = (
+      await this.deps.store.listKnowledge({ projectId: this.project.id, status: 'active', kind: 'skill' })
+    ).filter((k) => k.skill?.manifest.scripts.length && scoreKnowledge(k, this.task, this.task.role));
+    if (!skills.length) return [];
+    const [before, after] = await Promise.all([
+      readTree(this.ws!.path, this.ws!.baselineSha),
+      readTree(this.ws!.path, head),
+    ]);
+    return skillScriptsGate(
+      skills.map((k) => k.skill!),
+      {
+        workspacePath: this.ws!.path,
+        changed: changedPaths(before, after).filter((p) => after.has(p)),
+        ...(this.deps.docker ? { docker: this.deps.docker } : {}),
+      },
+    );
+  }
+
+  /** What a maintenance workflow has to prove beyond the ordinary gates (ADR 0024). */
+  private async workflowGates(cycle: number, head: string): Promise<GateResult[]> {
+    const w = this.task.workflow;
+    if (!w) return [];
+    const results: GateResult[] = [];
+    const scratchRoot = this.artifactDir(cycle);
+    const { onOldCode } = WORKFLOWS[w.id];
+    if (onOldCode)
+      results.push(
+        await oldCodeGate({
+          change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head },
+          commands: this.project.gates,
+          sandbox: this.project.sandbox,
+          expect: onOldCode,
+          scratchRoot: resolve(scratchRoot),
+        }),
+      );
+    if (w.finding)
+      results.push(
+        await findingGoneGate(
+          w.finding,
+          { repoPath: this.ws!.path, base: this.ws!.baselineSha, sha: head },
+          {
+            scratchRoot,
+            cacheDir: join(this.deps.artifactRoot, '_scanners'),
+            ...(this.deps.docker ? { docker: this.deps.docker } : {}),
+          },
+        ),
+      );
+    if (w.id === 'bug-fix') {
+      let cause = '';
+      for (let c = cycle; c >= 0 && !cause; c--) {
+        const step = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'implement', c);
+        cause = String((step?.output.report as ImplementationReport | null)?.rootCause ?? '').trim();
+      }
+      results.push({
+        gate: 'A',
+        status: cause ? 'PASSED' : 'FAILED',
+        summary: cause
+          ? `root cause, as stated by the implementer: ${redactSecrets(cause).slice(0, 1000)}`
+          : 'the report does not state the root cause of the bug (rootCause)',
+        blocking: !cause,
+        evidence: [],
+      });
+    }
+    return results;
   }
 
   private async route() {
@@ -804,6 +940,17 @@ class TaskRun {
   private async previousRunContext(): Promise<ContextItem[]> {
     const run = this.task.runNumber;
     if (run === 1) return [];
+    const pipeline = await this.deps.store.getStep(this.task.id, run - 1, 'pipeline-failure', 0);
+    if (pipeline)
+      return [
+        {
+          kind: 'test-evidence',
+          title: 'The approved change failed these checks on the code host: fix them first',
+          content: String(pipeline.output.log),
+          trusted: false,
+          provenance: `pipeline of ${String(pipeline.output.pullRequest)} (command output)`,
+        },
+      ];
     const [reviews, gates, audit] = await Promise.all([
       this.deps.store.listReviews(this.task.id),
       this.deps.store.listGateResults(this.task.id),
@@ -1006,6 +1153,7 @@ class TaskRun {
           ? await this.deps.store.getStep(this.task.id, this.task.runNumber, 'gates', cycle - 1)
           : null;
       if (!carried?.output.droppedCommit) await this.deps.workspaces.resetToHead(this.ws!);
+      if (this.task.generated) return this.writeGenerated(cycle, this.task.generated);
       const provider = this.task.implementerProvider!;
       const { executionId, result } = await this.runExecution('implement', provider, cycle, [
         ...planContext,
@@ -1053,11 +1201,61 @@ class TaskRun {
     return { headSha: String(out.headSha) };
   }
 
+  /**
+   * A change the factory generates: no agent runs, and protected paths are allowed because a program wrote
+   * them. It still passes the gates, an independent review and a person's approval. A generator cannot
+   * repair, so anything that blocks it goes to a person.
+   */
+  private async writeGenerated(cycle: number, files: readonly GeneratedFile[]) {
+    if (cycle > 0) {
+      await this.to(
+        'FAILED',
+        'a generated change was not accepted: change its source and generate it again',
+        {
+          cycle,
+        },
+      );
+      throw new StopRun();
+    }
+    // Whole files were written from what the branch had then. Over something newer they would undo it.
+    const tree = await readTree(this.ws!.path, this.ws!.baselineSha);
+    const changed = (this.task.generatedFrom ?? []).filter((f) => (tree.get(f.path)?.oid ?? null) !== f.oid);
+    if (changed.length) {
+      await this.to(
+        'FAILED',
+        `${changed.map((f) => f.path).join(', ')} changed since this was generated: cancel this task and generate it again`,
+        { changed: changed.map((f) => f.path) },
+      );
+      throw new StopRun();
+    }
+    try {
+      for (const f of files) await this.deps.workspaces.writeFile(this.ws!, f.path, f.content);
+    } catch (e) {
+      if (!(e instanceof FactoryError && e.code === 'POLICY_VIOLATION')) throw e;
+      await this.deps.workspaces.resetToHead(this.ws!);
+      await this.emit('policy.violation', { violations: [{ reason: e.message }] });
+      await this.to('POLICY_VIOLATION', e.message, {});
+      throw new StopRun();
+    }
+    const diff = await this.deps.workspaces.diff(this.ws!);
+    if (!diff.files.length) {
+      await this.to('FAILED', 'nothing to change: the files already have this content', {});
+      throw new StopRun();
+    }
+    const headSha =
+      (await this.deps.workspaces.commit(
+        this.ws!,
+        `${this.task.key}: ${this.task.title}\n\nFactory-Task: ${this.task.id}\nFactory-Correlation: ${this.correlationId}`,
+      )) ?? diff.headSha;
+    return { headSha, files: diff.files.map((f) => `${f.status}:${f.path}`), generated: true };
+  }
+
   private async gates(cycle: number): Promise<{ passed: boolean; summary: string }> {
     const out = await this.step('gates', cycle, async () => {
       await this.to('VALIDATING', 'running deterministic quality gates', { cycle });
       // Gates run in the project's sandbox; gate E scans what this change adds for secrets.
       const { patch, headSha } = await this.deps.workspaces.diff(this.ws!);
+      let weakened: string[] = [];
       const results: GateResult[] = await runGates({
         workspacePath: this.ws!.path,
         commands: this.project.gates,
@@ -1067,7 +1265,24 @@ class TaskRun {
         scanners: this.project.scanners,
         change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head: headSha },
         scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
+        // A refactoring keeps every test, whatever the project's setting is.
+        quality:
+          this.task.workflow?.id === 'refactoring'
+            ? {
+                ...this.project.quality,
+                tests: { ...this.project.quality.tests, weakened: 'block' as const },
+              }
+            : this.project.quality,
+        acceptedTests: this.task.acceptedTests,
+        onWeakenedTests: (open) => (weakened = open.map((w) => w.id)),
       });
+      results.push(
+        ...this.policyWarnings(),
+        ...(await this.workflowGates(cycle, headSha)),
+        ...(await this.skillGates(headSha)),
+      );
+      if (JSON.stringify(weakened) !== JSON.stringify(this.task.weakenedTests))
+        this.task = await this.deps.store.updateTask(this.task.id, { weakenedTests: weakened });
       // A required scanner that could not run says nothing about the code: no agent can repair it and
       // no one may approve past it. The job retries from this step; nothing is checkpointed.
       // Except when a secret leaked: that commit must leave the history now, so the repair goes first

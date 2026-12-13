@@ -20,13 +20,13 @@ import { api, session, type ApiError } from '@/api';
 import type { Project, ScannerSetting, Task } from '@/model';
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
-const lines = (s: string) =>
+export const lines = (s: string) =>
   s
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
 
-function Field(props: { id: string; label: string; hint?: string; children: ReactNode }) {
+export function Field(props: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor={props.id}>{props.label}</Label>
@@ -496,6 +496,13 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
             hint="Unsafe patterns in changed files (Semgrep). The scanner has no network access."
             value={f.scanners.staticAnalysis}
             onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, staticAnalysis: v } }))}
+          />
+          <ScannerField
+            id="st-scan-infra"
+            label="Infrastructure scan"
+            hint="Unsafe container, Kubernetes and Terraform settings, and vulnerable base images (read from their registry)."
+            value={f.scanners.infrastructure}
+            onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, infrastructure: v } }))}
           />
           <Field
             id="st-actor"

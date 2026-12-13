@@ -1,8 +1,8 @@
-# Project State — 2026-12-12
+# Project State — 2026-12-13
 
 ## Summary
 
-**Correction (2026-12-12):** M6, M7 and M8 are described below as delivered, meaning the scope chosen at the time. Measured against the original roadmap they are not complete: see [docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md).
+**M6, M7 and M8 are built and tested** against the original roadmap, with the evidence and the limits in [docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md). Still to be proven in practice: the reference application with live providers (#82), and a signed-in run of the agent container (#45). The tables below describe the milestones as they were first delivered.
 
 Milestones 0 and 1, the **first end-to-end vertical slice** and the **controlled merge step** in both local-merge and pull-request modes, and **planning mode**, are delivered and verified. Milestone 3 is complete, including a live pull-request run on real GitHub. Milestone 4 (multi-task scheduling) is delivered. Milestone 5 (the dashboard, redesigned with shadcn/ui per ADR 0011) Milestone 7 (security and isolation, ADR 0012) Milestone 6 (knowledge and context, ADR 0013) and Milestone 8 (specification agents, ADR 0015) are delivered. Delivered and planned work are separated explicitly below.
 

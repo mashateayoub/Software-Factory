@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
+import { MAX_DOCUMENTS, MAX_MATERIAL_CHARS } from '@factory/contracts';
 import { MockAgentProvider } from '@factory/mock-provider';
 import { InMemoryFactoryStore } from '@factory/orchestration';
 import { createApp } from '../src/app.js';
@@ -71,6 +73,19 @@ describe('Factory API', () => {
   it('health is public, everything else requires the token', async () => {
     expect((await call('GET', '/health', undefined, false)).body.status).toBe('ok');
     expect((await call('GET', '/projects', undefined, false)).status).toBe(403);
+  });
+
+  it('reads the largest documents the contract allows, and says when a request is larger', async () => {
+    const documents = (n: number, content: string) =>
+      Array.from({ length: n }, (_, i) => ({ title: `${i}.md`, content }));
+    // The longest way to write a character in JSON; the project does not exist, so nothing is created.
+    const largest = documents(MAX_DOCUMENTS, `a${'\u0001'.repeat(MAX_MATERIAL_CHARS - 2)}b`);
+    const post = (docs: unknown) =>
+      call('POST', '/specifications', { projectId: randomUUID(), title: 'x', documents: docs });
+    expect(await post(largest)).toMatchObject({ status: 404, body: { error: { code: 'NOT_FOUND' } } });
+    const { status, body } = await post(documents(80, 'x'.repeat(MAX_MATERIAL_CHARS)));
+    expect(status).toBe(413);
+    expect(body.error.message).toMatch(/too large/);
   });
 
   it('serves an OpenAPI document generated from the contracts', async () => {

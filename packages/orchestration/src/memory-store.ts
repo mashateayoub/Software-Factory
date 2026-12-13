@@ -1,7 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   FactoryError,
+  type Deployment,
+  type DeploymentState,
   type FactoryEvent,
+  type Release,
+  type ReleaseState,
   type PromptVersion,
   type SpecificationCheck,
   type SpecificationEdit,
@@ -16,10 +20,14 @@ import type {
   FactoryStore,
   GateRecord,
   JobRecord,
+  KnowledgePatch,
   KnowledgeRecord,
+  KnowledgeVersionRecord,
+  NewKnowledge,
   JobType,
   NewSpecification,
   NewTask,
+  ProjectPatch,
   ProjectRecord,
   PromptPins,
   PromptSeed,
@@ -28,10 +36,19 @@ import type {
   ReviewRecord,
   SettingRecord,
   StepRecord,
+  SubjectJob,
   TaskRecord,
 } from './store.js';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
-import { editedSince, nextKeyAfter, nextSpecKeyAfter } from './store.js';
+import {
+  assertChangeable,
+  editedRelease,
+  editedSince,
+  knowledgeContent,
+  nextKeyAfter,
+  nextSpecKeyAfter,
+  sameContent,
+} from './store.js';
 
 const iso = () => new Date().toISOString();
 const clone = <T>(v: T): T => structuredClone(v);
@@ -43,30 +60,31 @@ export class InMemoryFactoryStore implements FactoryStore {
   steps = new Map<string, StepRecord>();
   executions = new Map<string, ExecutionRecord>();
   knowledge = new Map<string, KnowledgeRecord>();
+  knowledgeVersions: KnowledgeVersionRecord[] = [];
   gates: GateRecord[] = [];
   reviews: ReviewRecord[] = [];
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
   prompts: PromptVersion[] = [];
+  private readonly releases = new Map<string, Release>();
+  private readonly deployments = new Map<string, Deployment>();
   private readonly promptPins = new Map<string, PromptPins>();
   private readonly settings = new Map<string, SettingRecord>();
   jobs = new Map<string, JobRecord>();
   specifications = new Map<string, SpecificationRecord>();
 
-  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
+  async createProject(p: Omit<ProjectRecord, 'createdAt' | 'archivedAt'>, audit: FactoryEvent) {
     if ([...this.projects.values()].some((x) => x.slug === p.slug))
       throw new FactoryError('VALIDATION_FAILED', `project slug ${p.slug} exists`);
-    const rec = { ...clone(p), id: randomUUID(), createdAt: iso() };
+    const rec = { ...clone(p), archivedAt: null, createdAt: iso() };
+    await this.appendAudit(audit);
     this.projects.set(rec.id, rec);
     return clone(rec);
   }
   async getProject(id: string) {
     return clone(this.projects.get(id) ?? null);
   }
-  async updateProject(
-    id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
-  ) {
+  async updateProject(id: string, patch: ProjectPatch) {
     const p = this.projects.get(id);
     if (!p) throw new FactoryError('NOT_FOUND', `project ${id}`);
     Object.assign(p, clone(patch));
@@ -92,6 +110,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       ...clone(t),
       specificationId: t.specificationId ?? null,
       requirementIds: clone(t.requirementIds ?? []),
+      planRef: t.planRef ?? null,
       id: initialAudit.taskId ?? randomUUID(),
       state: 'DRAFT',
       runNumber: 1,
@@ -101,6 +120,14 @@ export class InMemoryFactoryStore implements FactoryStore {
       worktreePath: null,
       pullRequestUrl: null,
       pullRequestNumber: null,
+      checks: [],
+      generated: clone(t.generated ?? null),
+      generatedFrom: clone(t.generatedFrom ?? null),
+      workflow: clone(t.workflow ?? null),
+      materials: clone(t.materials ?? []),
+      operationalPlan: null,
+      weakenedTests: [],
+      acceptedTests: [],
       createdAt: iso(),
       updatedAt: iso(),
     };
@@ -138,9 +165,15 @@ export class InMemoryFactoryStore implements FactoryStore {
     this.audit.push(clone(audit));
     return clone(t);
   }
-  async updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>) {
+  async updateTask(
+    id: string,
+    patch: Partial<Omit<TaskRecord, 'id' | 'state'>>,
+    expected?: { operationalPlan: string },
+  ) {
     const t = this.tasks.get(id);
     if (!t) throw new FactoryError('NOT_FOUND', `task ${id}`);
+    if (expected && t.operationalPlan?.id !== expected.operationalPlan)
+      throw new FactoryError('INVALID_TRANSITION', 'the plan was changed after you read it: read it again');
     Object.assign(t, clone(patch), { updatedAt: iso() });
     return clone(t);
   }
@@ -159,10 +192,44 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone(rec);
   }
 
-  async createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>) {
-    const rec: KnowledgeRecord = { ...clone(k), id: randomUUID(), createdAt: iso(), updatedAt: iso() };
+  async createKnowledge(k: NewKnowledge) {
+    const rec: KnowledgeRecord = {
+      expiresAt: null,
+      reviewAt: null,
+      skill: null,
+      confirmedAt: null,
+      ...clone(k),
+      version: 1,
+      id: randomUUID(),
+      createdAt: iso(),
+      updatedAt: iso(),
+    };
     this.knowledge.set(rec.id, rec);
+    this.keepVersion(rec, k.createdBy, null);
     return clone(rec);
+  }
+  private keepVersion(k: KnowledgeRecord, author: string, reason: string | null) {
+    this.knowledgeVersions.push({
+      entryId: k.id,
+      version: k.version,
+      content: clone(knowledgeContent(k)),
+      checksum: createHash('sha256').update(k.body).digest('hex'),
+      author,
+      reason,
+      createdAt: iso(),
+    });
+  }
+  async listKnowledgeVersions(entryId: string) {
+    return clone(this.knowledgeVersions.filter((v) => v.entryId === entryId));
+  }
+  async deleteKnowledge(id: string, audit: FactoryEvent) {
+    const k = this.knowledge.get(id);
+    if (!k) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+    assertChangeable(k);
+    Object.assign(k, { body: '', skill: null, status: 'deleted', updatedAt: iso() });
+    for (const v of this.knowledgeVersions) if (v.entryId === id) v.content = null;
+    this.audit.push(clone(audit));
+    return clone(k);
   }
   async getKnowledge(id: string) {
     return clone(this.knowledge.get(id) ?? null);
@@ -183,10 +250,20 @@ export class InMemoryFactoryStore implements FactoryStore {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     );
   }
-  async updateKnowledge(id: string, patch: Partial<KnowledgeRecord>) {
+  async updateKnowledge(
+    id: string,
+    patch: KnowledgePatch,
+    by: { author: string; reason?: string | null; expected?: number },
+  ) {
     const k = this.knowledge.get(id);
     if (!k) throw new FactoryError('NOT_FOUND', `knowledge ${id}`);
+    assertChangeable(k, by.expected);
+    const before = clone(k);
     Object.assign(k, clone(patch), { updatedAt: iso() });
+    if (!sameContent(before, k)) {
+      k.version++;
+      this.keepVersion(k, by.author, by.reason ?? null);
+    }
     return clone(k);
   }
   async createExecution(e: Omit<ExecutionRecord, 'finishedAt' | 'result' | 'status'>) {
@@ -215,6 +292,9 @@ export class InMemoryFactoryStore implements FactoryStore {
       throw new FactoryError('VALIDATION_FAILED', `specification ${s.key} exists`);
     const rec: SpecificationRecord = {
       ...clone(s),
+      designReview: s.designReview ?? 'auto',
+      sources: clone(s.sources ?? []),
+      intake: clone(s.intake ?? null),
       state: 'DRAFTING',
       runNumber: 1,
       stages: {},
@@ -427,6 +507,73 @@ export class InMemoryFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     this.audit.push(clone(e));
   }
+  async createRelease(r: Release, audit: FactoryEvent, job?: SubjectJob) {
+    if (job) await this.enqueueJob(job);
+    this.releases.set(r.id, clone(r));
+    this.audit.push(clone(audit));
+    return clone(r);
+  }
+  async getRelease(id: string) {
+    return clone(this.releases.get(id) ?? null);
+  }
+  async listReleases(projectId: string) {
+    return clone([...this.releases.values()].filter((r) => r.projectId === projectId));
+  }
+  async transitionRelease(
+    id: string,
+    from: ReleaseState,
+    patch: Partial<Release>,
+    audit: FactoryEvent,
+    seen?: string,
+  ) {
+    const r = this.releases.get(id);
+    if (!r) throw new FactoryError('NOT_FOUND', `release ${id}`);
+    if (r.state !== from)
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}, expected ${from}`);
+    if (seen !== undefined && r.updatedAt !== seen)
+      throw new FactoryError('INVALID_TRANSITION', editedRelease(r.version));
+    Object.assign(r, clone(patch), { updatedAt: iso() });
+    this.audit.push(clone(audit));
+    return clone(r);
+  }
+  async createDeployment(d: Deployment, audit: FactoryEvent) {
+    this.deployments.set(d.id, clone(d));
+    this.audit.push(clone(audit));
+    return clone(d);
+  }
+  async getDeployment(id: string) {
+    return clone(this.deployments.get(id) ?? null);
+  }
+  async listDeployments(projectId: string) {
+    return clone([...this.deployments.values()].filter((d) => d.projectId === projectId));
+  }
+  async transitionDeployment(
+    id: string,
+    from: DeploymentState,
+    patch: Partial<Deployment>,
+    audit: FactoryEvent,
+    job?: SubjectJob,
+  ) {
+    const d = this.deployments.get(id);
+    if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id}`);
+    const busy =
+      patch.state === 'DEPLOYING' &&
+      [...this.deployments.values()].some(
+        (x) => x.projectId === d.projectId && x.environment === d.environment && x.state === 'DEPLOYING',
+      );
+    if (d.state !== from || busy)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        busy
+          ? `another deployment to ${d.environment} is running`
+          : `this deployment is ${d.state}, expected ${from}`,
+      );
+    Object.assign(d, clone(patch), { updatedAt: iso() });
+    this.audit.push(clone(audit));
+    if (job) await this.enqueueJob(job);
+    return clone(d);
+  }
+
   async listPromptVersions() {
     return clone(
       [...this.prompts].sort((a, b) => a.template.localeCompare(b.template) || a.version - b.version),
@@ -481,11 +628,15 @@ export class InMemoryFactoryStore implements FactoryStore {
     type: JobType;
     taskId?: string;
     specificationId?: string;
+    subjectId?: string;
     idempotencyKey: string;
     maxAttempts?: number;
   }) {
-    if ((j.taskId === undefined) === (j.specificationId === undefined))
-      throw new FactoryError('VALIDATION_FAILED', 'a job belongs to exactly one task or specification');
+    if ([j.taskId, j.specificationId, j.subjectId].filter((x) => x !== undefined).length !== 1)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'a job belongs to exactly one task, specification or release',
+      );
     const existing = [...this.jobs.values()].find((x) => x.idempotencyKey === j.idempotencyKey);
     if (existing) return clone(existing);
     const rec: JobRecord = {
@@ -493,6 +644,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       type: j.type,
       taskId: j.taskId ?? null,
       specificationId: j.specificationId ?? null,
+      subjectId: j.subjectId ?? null,
       status: 'queued',
       attempts: 0,
       maxAttempts: j.maxAttempts ?? 3,

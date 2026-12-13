@@ -7,8 +7,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@factory/code-index": "*",
     "@factory/contracts": "*",
     "@factory/provider-sdk": "*",
-    "@factory/policy-engine": "*"
+    "@factory/policy-engine": "*",
+    "yaml": "^2.8.1"
   }
 }

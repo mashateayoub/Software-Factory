@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Inject,
@@ -15,11 +16,19 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { z } from 'zod';
-import { FactoryError, TaskStateSchema } from '@factory/contracts';
+import {
+  FactoryError,
+  OperationalPlanApprovalSchema,
+  ReleaseApprovalSchema,
+  ReleaseCreateSchema,
+  ReleaseUpdateSchema,
+  TaskStateSchema,
+} from '@factory/contracts';
 import type { EventBus, FactoryService } from '@factory/orchestration';
 import { actorOf } from './http.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
 import type { Container } from './container.js';
+import { FACTORY_VERSION } from './version.js';
 import { openApiDocument } from './openapi.js';
 
 type H = Record<string, string | string[] | undefined>;
@@ -28,6 +37,13 @@ const RunSchema = z.object({ wait: z.boolean().default(false) }).default({ wait:
 const ApproveSchema = z
   .object({ note: z.string().max(2000).nullish(), merge: z.boolean().default(false) })
   .default({ merge: false });
+
+const Days = z.coerce.number().int().min(1).max(3650).optional();
+const CleanupLimitsSchema = z.object({ workspaceDays: Days, artifactDays: Days });
+const given = (l: z.infer<typeof CleanupLimitsSchema>) => ({
+  ...(l.workspaceDays ? { workspaceDays: l.workspaceDays } : {}),
+  ...(l.artifactDays ? { artifactDays: l.artifactDays } : {}),
+});
 
 @Controller()
 export class SystemController {
@@ -45,8 +61,26 @@ export class SystemController {
       status: database === 'unavailable' ? 'degraded' : 'ok',
       database,
       worker: this.c.worker.owner,
+      version: FACTORY_VERSION,
       time: new Date().toISOString(),
     };
+  }
+
+  /** Disk use of workspaces and logs. */
+  @Get('housekeeping')
+  usage() {
+    return this.c.housekeeping.usage();
+  }
+  /** What a cleanup would remove; changes nothing. */
+  @Get('housekeeping/plan')
+  plan(@Query() query: unknown) {
+    return this.c.housekeeping.plan(given(CleanupLimitsSchema.parse(query)));
+  }
+  /** Carry out exactly the plan whose token is given. */
+  @Post('housekeeping/clean')
+  clean(@Body() body: unknown, @Headers() h: H) {
+    const input = CleanupLimitsSchema.extend({ token: z.string().min(1) }).parse(body);
+    return this.c.housekeeping.clean({ ...given(input), token: input.token }, actorOf(h));
   }
 
   @Get('openapi.json')
@@ -104,12 +138,33 @@ export class ProjectsController {
   update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.updateProject(id, body, actorOf(h));
   }
+  /** Put a project away (or take it back): hidden and closed for new work, nothing is deleted. */
+  @Post(':id/archive')
+  archive(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { archived } = z.object({ archived: z.boolean().default(true) }).parse(body ?? {});
+    return this.svc.archiveProject(id, archived, actorOf(h));
+  }
   /** Reported provider usage against the project budget. */
   @Get(':id/usage')
   usage(@Param('id') id: string) {
     return this.svc.projectUsage(id);
   }
   /** Project knowledge (conventions, decisions, skills, lessons). */
+  /** Propose a CI pipeline made from the project's gates; it is reviewed and approved like any change. */
+  @Post(':id/pipeline')
+  pipeline(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.proposePipeline(id, actorOf(h), body);
+  }
+  /** Kinds of test this project seems to need; a person confirms them in the quality policy. */
+  @Get(':id/test-proposal')
+  testProposal(@Param('id') id: string) {
+    return this.svc.proposeTests(id);
+  }
+  /** From a commit or a file to the requirement it exists for. */
+  @Get(':id/trace')
+  trace(@Param('id') id: string, @Query('commit') commit?: string, @Query('path') path?: string) {
+    return this.svc.traceSource(id, { ...(commit ? { commit } : {}), ...(path ? { path } : {}) });
+  }
   @Get(':id/knowledge')
   knowledge(@Param('id') id: string, @Query('status') status?: string, @Query('kind') kind?: string) {
     return this.svc.listKnowledge(id, { ...(status ? { status } : {}), ...(kind ? { kind } : {}) });
@@ -171,6 +226,19 @@ export class TasksController {
   cancel(@Param('id') id: string, @Headers() h: H) {
     return this.svc.cancelTask(id, actorOf(h));
   }
+  @Put(':id/operational-plan')
+  attachPlan(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.attachOperationalPlan(id, actorOf(h), body);
+  }
+  @Post(':id/operational-plan/approve')
+  approvePlan(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.approveOperationalPlan(id, actorOf(h), OperationalPlanApprovalSchema.parse(body).plan);
+  }
+  /** Accept tests this change removed, skipped or weakened. */
+  @Post(':id/accept-tests')
+  acceptTests(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.acceptWeakenedTests(id, actorOf(h), body);
+  }
   @Post(':id/retry')
   retry(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     const { note } = NoteSchema.parse(body ?? {});
@@ -216,6 +284,16 @@ export class SpecificationsController {
   get(@Param('id') id: string) {
     return this.svc.specificationDetail(id);
   }
+  /** Diagrams, OpenAPI and the whole design as Markdown, generated from the design. */
+  @Get(':id/design')
+  design(@Param('id') id: string) {
+    return this.svc.designDocument(id);
+  }
+  /** Requirement → task → tests → review → approval → commit. */
+  @Get(':id/trace')
+  trace(@Param('id') id: string) {
+    return this.svc.traceSpecification(id);
+  }
   /** Save a person's edited version while the specification waits for approval. */
   @Put(':id/edit')
   edit(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
@@ -243,6 +321,134 @@ export class SpecificationsController {
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @Headers() h: H) {
     return this.svc.cancelSpecification(id, actorOf(h));
+  }
+}
+
+/** Releases and staging deployments. Nothing here reaches production (ADR 0023). */
+@Controller()
+export class DeliveryController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('projects/:id/releases')
+  releases(@Param('id') id: string) {
+    return this.c.store.listReleases(id);
+  }
+  @Post('projects/:id/releases')
+  create(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.create(id, actorOf(h), ReleaseCreateSchema.parse(body ?? {}).version);
+  }
+  @Get('releases/:id')
+  release(@Param('id') id: string) {
+    return this.c.delivery.get(id);
+  }
+  @Get('releases/:id/sbom')
+  async sbom(@Param('id') id: string) {
+    return JSON.parse(await this.c.delivery.sbom(id)) as unknown;
+  }
+  @Patch('releases/:id')
+  edit(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.edit(id, actorOf(h), ReleaseUpdateSchema.parse(body));
+  }
+  @Post('releases/:id/approve')
+  approve(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.approve(id, actorOf(h), ReleaseApprovalSchema.parse(body).seen);
+  }
+  @Post('releases/:id/reject')
+  reject(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.reject(id, actorOf(h), NoteSchema.parse(body ?? {}).note ?? null);
+  }
+  @Get('projects/:id/deployments')
+  deployments(@Param('id') id: string) {
+    return this.c.store.listDeployments(id);
+  }
+  @Post('releases/:id/deployments')
+  deploy(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { environment } = z.object({ environment: z.string().min(1) }).parse(body);
+    return this.c.delivery.requestDeployment(id, environment, actorOf(h));
+  }
+  @Post('deployments/:id/approve')
+  approveDeployment(@Param('id') id: string, @Headers() h: H) {
+    return this.c.delivery.decideDeployment(id, 'approve', actorOf(h), null);
+  }
+  @Post('deployments/:id/reject')
+  rejectDeployment(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { note } = NoteSchema.parse(body ?? {});
+    return this.c.delivery.decideDeployment(id, 'reject', actorOf(h), note ?? null);
+  }
+}
+
+/** Project memory: history, review, deletion, skills and instruction files (ADR 0025). */
+@Controller()
+export class MemoryController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('knowledge/:id/versions')
+  versions(@Param('id') id: string) {
+    return this.c.memory.versions(id);
+  }
+  @Post('knowledge/:id/confirm')
+  confirm(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const input = z.object({ reviewAt: z.iso.datetime().nullish() }).parse(body ?? {});
+    return this.c.memory.confirm(id, actorOf(h), { reviewAt: input.reviewAt ?? null });
+  }
+  @Delete('knowledge/:id')
+  remove(@Param('id') id: string, @Headers() h: H) {
+    return this.c.memory.remove(id, actorOf(h));
+  }
+  @Get('projects/:id/knowledge-review')
+  review(@Param('id') id: string) {
+    return this.c.memory.review(id);
+  }
+  @Get('executions/:id/knowledge')
+  given(@Param('id') id: string) {
+    return this.c.memory.givenTo(id);
+  }
+  @Get('projects/:id/skills')
+  skills(@Param('id') id: string) {
+    return this.c.memory.skills(id);
+  }
+  @Post('projects/:id/skills')
+  importSkill(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.memory.importSkill(id, body, actorOf(h));
+  }
+  @Get('projects/:id/instructions')
+  instructions(@Param('id') id: string) {
+    return this.c.memory.instructions(id);
+  }
+  @Post('projects/:id/instructions')
+  proposeInstructions(@Param('id') id: string, @Headers() h: H) {
+    return this.c.memory.proposeInstructions(id, actorOf(h));
+  }
+}
+
+/** Repositories before they are projects (ADR 0024). */
+@Controller('repositories')
+export class RepositoriesController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  /** Reads the last commit; changes nothing. */
+  @Post('inspect')
+  inspect(@Body() body: unknown) {
+    return this.c.intake.inspect(body);
+  }
+  @Post()
+  create(@Body() body: unknown, @Headers() h: H) {
+    return this.c.intake.createRepository(body, actorOf(h));
+  }
+}
+
+/** Looking after existing software (ADR 0024). Scans and look-ups read; `start` makes a task. */
+@Controller('projects/:id')
+export class MaintenanceController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('dependencies/outdated')
+  outdated(@Param('id') id: string) {
+    return this.c.maintenance.outdated(id);
+  }
+  @Post('scan')
+  scan(@Param('id') id: string) {
+    return this.c.maintenance.scan(id);
+  }
+  @Post('maintenance')
+  start(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.maintenance.start(id, body, actorOf(h));
   }
 }
 
@@ -355,5 +561,9 @@ export const CONTROLLERS = [
   SpecificationsController,
   RolesController,
   PromptsController,
+  DeliveryController,
+  MaintenanceController,
+  RepositoriesController,
+  MemoryController,
   EventsController,
 ];

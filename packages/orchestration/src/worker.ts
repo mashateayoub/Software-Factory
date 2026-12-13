@@ -5,6 +5,7 @@ import { ACTIVE_STATES, canTransition } from '@factory/domain';
 import { makeEvent } from './events.js';
 import type { Orchestrator } from './run-task.js';
 import { specificationCheckJob, specificationJobRun, type SpecificationWorkflow } from './run-spec.js';
+import type { DeliveryWorkflow } from './delivery.js';
 import type { FactoryStore, JobRecord } from './store.js';
 
 export interface JobWorkerOptions {
@@ -19,6 +20,8 @@ export interface JobWorkerOptions {
   onError?: (e: Error) => void;
   /** Base delay before re-trying a task deferred by file ownership (ms, plus up to the same again as jitter). */
   deferMs?: number;
+  /** Prepares releases and deploys them. */
+  delivery?: DeliveryWorkflow;
   /** Runs `run_specification` jobs; without it such jobs are dead-lettered as misconfiguration. */
   specifications?: SpecificationWorkflow;
 }
@@ -122,6 +125,12 @@ export class JobWorker {
           throw new FactoryError('VALIDATION_FAILED', 'this worker cannot check specifications');
         await this.opts.specifications.check(job.specificationId, target, { correlationId: job.id });
         cancelled = false;
+      } else if (job.type === 'prepare_release' || job.type === 'deploy_release') {
+        if (!this.opts.delivery || !job.subjectId)
+          throw new FactoryError('VALIDATION_FAILED', 'this worker does not release or deploy');
+        if (job.type === 'prepare_release') await this.opts.delivery.prepare(job.subjectId);
+        else await this.opts.delivery.deploy(job.subjectId);
+        cancelled = false;
       } else {
         if (!job.taskId) throw new FactoryError('VALIDATION_FAILED', `${job.type} job without a task`);
         const task =
@@ -162,6 +171,8 @@ export class JobWorker {
 
   /** Dead-letter: the task is failed explicitly (never silently left running). */
   private async deadLetter(job: JobRecord, message: string) {
+    if (job.subjectId && (job.type === 'prepare_release' || job.type === 'deploy_release'))
+      return this.opts.delivery?.abandon(job.type, job.subjectId, message);
     if (job.specificationId) return this.deadLetterSpecification(job, job.specificationId, message);
     const task = job.taskId ? await this.store.getTask(job.taskId) : null;
     if (!task) return;

@@ -71,7 +71,7 @@ describe('M6: knowledge and context', () => {
     );
 
     const exec = (await h.service.taskDetail(task.id)).executions.find((e) => e.mode === 'implement')!;
-    expect(exec.contextManifest).toEqual([
+    expect(exec.contextManifest!.filter((m) => m.source === 'knowledge')).toEqual([
       expect.objectContaining({
         source: 'knowledge',
         title: 'Math helpers are pure',
@@ -85,7 +85,7 @@ describe('M6: knowledge and context', () => {
     ]);
     // Reviewers see the same knowledge (to judge against it); the review's own context follows it.
     const review = h.reviewer.requests.find((r) => r.mode === 'review')!;
-    expect(review.context.map((c) => c.kind)).toEqual(['knowledge', 'diff', 'test-evidence']);
+    expect(review.context.map((c) => c.kind)).toEqual(['knowledge', 'code', 'diff', 'test-evidence']);
   });
 
   it('verification gets no extra context, and the budget keeps the best entries', async () => {

@@ -16,6 +16,7 @@ import {
   ProjectCreateSchema,
   ProjectUpdateSchema,
   SpecificationCreateSchema,
+  OperationalPlanInputSchema,
   SpecificationApprovalSchema,
   SpecificationDecisionSchema,
   SpecificationEditInputSchema,
@@ -26,17 +27,28 @@ import {
   type ModelSettingsView,
   type ProviderCapabilities,
   type ProviderHealth,
+  type TaskKind,
   type TaskState,
 } from '@factory/contracts';
 import {
+  ACTIVE_STATES,
   ROLES,
   assertSpecificationTransition,
+  STACK_FILES,
   classifyRisk,
+  componentDiagram,
+  designDocument,
+  entityDiagram,
+  generatePipeline,
+  type GeneratedFile,
+  openApi,
+  proposeTestMatrix,
   humanDecisions,
   specificationChanges,
   topologicalOrder,
   transition,
 } from '@factory/domain';
+import { readBlobs, readTree } from '@factory/code-index';
 import { git } from '@factory/workspace-manager';
 import { ensurePrompts } from './prompts.js';
 import { makeEvent, type EventBus } from './events.js';
@@ -44,8 +56,10 @@ import type { ProviderRegistry } from './providers.js';
 import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
+import { toMaterials } from './materials.js';
+import { currentSpecification } from './specification-view.js';
+import { traceDocument, traceSource, traceSpecification } from './trace.js';
 import {
-  currentSpecification,
   specificationCheckJobKey,
   specificationJobKey,
   validateSpecificationPlan,
@@ -64,6 +78,7 @@ import { editedSince } from './store.js';
 interface TaskTrace {
   specificationId: string;
   requirementIds: string[];
+  planRef: string;
 }
 
 const slugify = (s: string) =>
@@ -94,6 +109,7 @@ export class FactoryService {
     private readonly providers: ProviderRegistry,
     private readonly bus: EventBus,
     private readonly specifications?: SpecificationWorkflow,
+    private readonly readIssue?: (url: string) => Promise<{ title: string; content: string; origin: string }>,
   ) {}
 
   private async publishAudit(e: ReturnType<typeof makeEvent>) {
@@ -127,36 +143,49 @@ export class FactoryService {
     const existing = await this.store.listProjects();
     let slug = slugify(p.name);
     if (existing.some((x) => x.slug === slug)) slug = `${slug}-${randomUUID().slice(0, 6)}`;
-    const project = await this.store.createProject({
-      slug,
+    const id = randomUUID();
+    const e = makeEvent('project.created', { projectId: id, correlationId: randomUUID() }, actor, {
       name: p.name,
-      description: p.description,
+      slug,
       repositoryPath: top,
-      defaultBranch: p.defaultBranch,
-      gates: p.gates,
-      integration: p.integration,
-      scheduling: p.scheduling,
-      budget: p.budget,
-      sandbox: p.sandbox,
-      scanners: p.scanners,
     });
-    await this.publishAudit(
-      makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
-        name: project.name,
+    const project = await this.store.createProject(
+      {
+        id,
         slug,
+        name: p.name,
+        description: p.description,
         repositoryPath: top,
-      }),
+        defaultBranch: p.defaultBranch,
+        gates: p.gates,
+        integration: p.integration,
+        scheduling: p.scheduling,
+        budget: p.budget,
+        sandbox: p.sandbox,
+        scanners: p.scanners,
+        quality: p.quality,
+        delivery: p.delivery,
+      },
+      e,
     );
+    this.bus.publish(e);
     return project;
   }
 
   /** Change scheduling or budget. Turning auto-run on starts the project's READY tasks. */
   async updateProject(id: string, input: unknown, actor: string): Promise<ProjectRecord> {
-    const patch = ProjectUpdateSchema.parse(input);
+    const { quality, ...patch } = ProjectUpdateSchema.parse(input);
     const before = await this.getProject(id);
-    const project = await this.store.updateProject(id, patch);
+    const project = await this.store.updateProject(id, {
+      ...patch,
+      // Section by section: rules edited in one place never reset the test or risk policy.
+      ...(quality ? { quality: { ...before.quality, ...quality } } : {}),
+    });
     await this.publishAudit(
-      makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, { ...patch }),
+      makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, {
+        ...patch,
+        ...(quality ? { quality } : {}),
+      }),
     );
     if (project.scheduling.autoRun && !before.scheduling.autoRun)
       for (const t of await this.store.listTasks({ projectId: id, state: 'READY' }))
@@ -276,12 +305,59 @@ export class FactoryService {
     return p;
   }
 
+  /** A project that takes new work. */
+  async openProject(id: string) {
+    const p = await this.getProject(id);
+    if (p.archivedAt)
+      throw new FactoryError('INVALID_TRANSITION', `${p.name} is archived: restore it before adding work`);
+    return p;
+  }
+
+  /** Put a project away, or take it back. Nothing is deleted. */
+  async archiveProject(id: string, archived: boolean, actor: string): Promise<ProjectRecord> {
+    const p = await this.getProject(id);
+    if (archived === !!p.archivedAt) return p;
+    if (archived) {
+      const busy = [
+        ...(await this.store.listTasks({ projectId: id })).filter(
+          (t) => ACTIVE_STATES.has(t.state) || t.state === 'MERGING',
+        ),
+        ...(await this.store.listSpecifications({ projectId: id, state: 'DRAFTING' })),
+        ...(await this.store.listDeployments(id))
+          .filter((d) => d.state === 'DEPLOYING')
+          .map(() => ({ key: 'a deployment' })),
+      ];
+      if (busy.length)
+        throw new FactoryError(
+          'INVALID_TRANSITION',
+          `${busy.map((b) => b.key).join(', ')} is still running: wait or cancel it first`,
+        );
+    }
+    const project = await this.store.updateProject(id, {
+      archivedAt: archived ? new Date().toISOString() : null,
+    });
+    await this.publishAudit(
+      makeEvent(
+        archived ? 'project.archived' : 'project.restored',
+        { projectId: id, correlationId: randomUUID() },
+        actor,
+        { name: p.name },
+      ),
+    );
+    return project;
+  }
+
   /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
-  async createTask(input: unknown, actor: string, trace?: TaskTrace): Promise<TaskRecord> {
+  async createTask(
+    input: unknown,
+    actor: string,
+    trace?: TaskTrace,
+    origin: Partial<Pick<TaskRecord, 'generated' | 'generatedFrom' | 'workflow' | 'materials'>> = {},
+  ): Promise<TaskRecord> {
     const parsed = TaskCreateSchema.parse(input);
     // A dependency listed twice is one dependency (and would violate the dependency table's key).
     const t = { ...parsed, dependsOn: [...new Set(parsed.dependsOn)] };
-    const project = await this.getProject(t.projectId);
+    const project = await this.openProject(t.projectId);
     const deps = await Promise.all(t.dependsOn.map((id) => this.store.getTask(id)));
     deps.forEach((d, i) => {
       if (!d || d.projectId !== project.id)
@@ -309,7 +385,14 @@ export class FactoryService {
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
         planning: t.planning,
-        ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
+        ...origin,
+        ...(trace
+          ? {
+              specificationId: trace.specificationId,
+              requirementIds: trace.requirementIds,
+              planRef: trace.planRef,
+            }
+          : {}),
       },
       makeEvent('task.created', { projectId: project.id, taskId, correlationId }, actor, {
         key,
@@ -317,6 +400,17 @@ export class FactoryService {
         ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
         risk: risk.level,
         riskReasons: risk.reasons,
+        ...(origin.workflow ? { workflow: origin.workflow } : {}),
+        ...(origin.materials?.length
+          ? {
+              materials: origin.materials.map(({ id, title, origin: o, sha256 }) => ({
+                id,
+                title,
+                origin: o,
+                sha256,
+              })),
+            }
+          : {}),
       }),
     );
     let task = created;
@@ -364,10 +458,14 @@ export class FactoryService {
 
   async createSpecification(input: unknown, actor: string): Promise<SpecificationRecord> {
     const s = SpecificationCreateSchema.parse(input);
-    const project = await this.getProject(s.projectId);
+    const project = await this.openProject(s.projectId);
     for (const p of [s.authorProvider, s.criticProvider])
       if (p && !this.providers.ids().includes(p))
         throw new FactoryError('VALIDATION_FAILED', `provider ${p} is not registered`);
+    if (s.issues.length && !this.readIssue)
+      throw new FactoryError('VALIDATION_FAILED', 'reading issues is not set up in this factory');
+    // Read before anything is stored: an issue that cannot be read stops here.
+    const issues = await Promise.all(s.issues.map((url) => this.readIssue!(url)));
     const id = randomUUID();
     const key = await this.store.nextSpecificationKey(project.id);
     const created = makeEvent(
@@ -382,9 +480,15 @@ export class FactoryService {
         projectId: project.id,
         key,
         title: s.title,
-        idea: s.idea,
+        idea: s.idea.trim(),
+        sources: toMaterials([
+          ...s.documents.map((d) => ({ ...d, origin: 'document supplied by a person' })),
+          ...issues,
+        ]),
+        intake: s.intake ?? null,
         authorProvider: s.authorProvider ?? null,
         criticProvider: s.criticProvider ?? null,
+        designReview: s.designReview,
         createdBy: actor,
       },
       created,
@@ -529,6 +633,38 @@ export class FactoryService {
     return queued;
   }
 
+  /** The design as one document: diagrams, OpenAPI, data model, threats. Generated, so it cannot be stale. */
+  async designDocument(id: string) {
+    const spec = await this.getSpecification(id);
+    const { design, product } = currentSpecification(spec);
+    if (!design) throw new FactoryError('NOT_FOUND', `${spec.key} has no design yet`);
+    const title = product?.title ?? spec.title;
+    return {
+      markdown: designDocument(title, design),
+      diagrams: {
+        context: componentDiagram(design, 'context', title),
+        containers: componentDiagram(design, 'containers', title),
+        entities: design.dataModel.length ? entityDiagram(design.dataModel) : null,
+      },
+      openapi: design.api.length ? openApi(title, design.api, design.dataModel) : null,
+    };
+  }
+
+  /** Each requirement with its tasks, tests, review, approval and commit. */
+  async traceSpecification(id: string) {
+    const spec = await this.getSpecification(id);
+    const trace = await traceSpecification(this.store, await this.getProject(spec.projectId), spec);
+    return { ...trace, markdown: traceDocument(trace) };
+  }
+
+  /** From a commit or a file back to the requirement it exists for. */
+  async traceSource(projectId: string, query: { commit?: string; path?: string }) {
+    const project = await this.getProject(projectId);
+    if (query.commit) return traceSource(this.store, project, { commit: query.commit });
+    if (query.path) return traceSource(this.store, project, { path: query.path });
+    throw new FactoryError('VALIDATION_FAILED', 'give a commit or a path');
+  }
+
   private async moveSpecification(
     spec: SpecificationRecord,
     to: SpecificationRecord['state'],
@@ -606,12 +742,16 @@ export class FactoryService {
           .join('\n'),
         acceptanceCriteria: t.acceptanceCriteria,
         allowedPaths: t.allowedPaths,
+        requiredTests: t.requiredTests.map((k) => `${k} tests`),
         role: t.role,
         dependsOn: t.dependsOn,
       })),
     };
     const traces = new Map(
-      design.tasks.map((t) => [t.ref, { specificationId: spec.id, requirementIds: t.requirementIds }]),
+      design.tasks.map((t) => [
+        t.ref,
+        { specificationId: spec.id, requirementIds: t.requirementIds, planRef: t.ref },
+      ]),
     );
     let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
     const decisionIds: string[] = [];
@@ -644,6 +784,20 @@ export class FactoryService {
         });
         decisionIds.push(k.id);
       }
+      // Approving the design approves its rules. Before the tasks: the first gate run must know them.
+      const { quality } = await this.getProject(spec.projectId);
+      const known = new Set(quality.architecture.rules.map((r) => r.id));
+      const rules = design.architectureRules.filter((r) => !known.has(r.id));
+      if (rules.length)
+        await this.updateProject(
+          spec.projectId,
+          {
+            quality: {
+              architecture: { ...quality.architecture, rules: [...quality.architecture.rules, ...rules] },
+            },
+          },
+          actor,
+        );
       created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
     } catch (e) {
       const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(
@@ -652,7 +806,8 @@ export class FactoryService {
       // Nothing was created: undo the approval (and its decisions) so it can be retried.
       // Otherwise keep it and say so.
       if (!made.length) {
-        for (const k of decisionIds) await this.store.updateKnowledge(k, { status: 'archived' });
+        for (const k of decisionIds)
+          await this.store.updateKnowledge(k, { status: 'archived' }, { author: actor });
         await this.moveSpecification(
           current,
           'REVIEW_PENDING',
@@ -724,6 +879,109 @@ export class FactoryService {
     return next;
   }
 
+  /** The kinds of test the project seems to need, from the files on its default branch. Changes nothing. */
+  async proposeTests(projectId: string) {
+    const project = await this.getProject(projectId);
+    const tree = await readTree(project.repositoryPath, project.defaultBranch);
+    const files = [...tree.values()].filter(
+      (f) => STACK_FILES.test(f.path) && !f.path.split('/').includes('node_modules') && f.size < 1_000_000,
+    );
+    const contents = await readBlobs(
+      project.repositoryPath,
+      files.map((f) => f.oid),
+    );
+    const proposal = proposeTestMatrix(
+      files.map((f) => ({ path: f.path, text: contents.get(f.oid)! })),
+      [...tree.keys()],
+    );
+    return {
+      ...proposal,
+      configured: project.gates.filter((g) => g.gate === 'D' && g.type).map((g) => g.type),
+      confirmed: project.quality.tests.matrix,
+    };
+  }
+
+  /** What a critical change will do, how it is verified and how it is undone. Replacing it needs a new approval. */
+  async attachOperationalPlan(taskId: string, actor: string, input: unknown) {
+    const plan = OperationalPlanInputSchema.parse(input);
+    const task = await this.getTask(taskId);
+    if (!['READY', 'BLOCKED', 'PLANNED', 'SPECIFIED'].includes(task.state))
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${task.key} is ${task.state}: too late for an operational plan`,
+      );
+    const updated = await this.store.updateTask(taskId, {
+      operationalPlan: {
+        ...plan,
+        id: randomUUID(),
+        attachedBy: actor,
+        attachedAt: new Date().toISOString(),
+        approvedBy: null,
+        approvedAt: null,
+      },
+    });
+    await this.publishAudit(
+      makeEvent(
+        'task.operational_plan.attached',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, ...plan },
+      ),
+    );
+    return updated;
+  }
+
+  /** `seen` is the plan the person read. */
+  async approveOperationalPlan(taskId: string, actor: string, seen: string) {
+    const task = await this.getTask(taskId);
+    const plan = task.operationalPlan;
+    if (!plan) throw new FactoryError('VALIDATION_FAILED', `${task.key} has no operational plan`);
+    if (plan.id !== seen)
+      throw new FactoryError('INVALID_TRANSITION', 'the plan was changed after you read it: read it again');
+    if (plan.approvedAt) return task;
+    const updated = await this.store.updateTask(
+      taskId,
+      { operationalPlan: { ...plan, approvedBy: actor, approvedAt: new Date().toISOString() } },
+      { operationalPlan: plan.id },
+    );
+    await this.publishAudit(
+      makeEvent(
+        'task.operational_plan.approved',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, plan: plan.id, attachedBy: plan.attachedBy },
+      ),
+    );
+    return updated;
+  }
+
+  /** A person accepts that tests were removed, skipped or weakened: exactly the listed ones, nothing later. */
+  async acceptWeakenedTests(taskId: string, actor: string, input: unknown) {
+    const { tests, reason } = z
+      .object({ tests: z.array(z.string().min(1)).min(1), reason: z.string().trim().min(1).max(2000) })
+      .parse(input);
+    const task = await this.getTask(taskId);
+    const unknown = tests.filter((t) => !task.weakenedTests.includes(t));
+    if (unknown.length)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `not a weakened test of ${task.key}: ${unknown.join(', ')}`,
+      );
+    const updated = await this.store.updateTask(taskId, {
+      acceptedTests: [...new Set([...task.acceptedTests, ...tests])],
+      weakenedTests: task.weakenedTests.filter((t) => !tests.includes(t)),
+    });
+    await this.publishAudit(
+      makeEvent(
+        'task.tests.accepted',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, tests, reason },
+      ),
+    );
+    return updated;
+  }
+
   async getTask(id: string) {
     const t = await this.store.getTask(id);
     if (!t) throw new FactoryError('NOT_FOUND', `task ${id} not found`);
@@ -786,6 +1044,7 @@ export class FactoryService {
   /** Enqueue a durable run (idempotent per task run). */
   async enqueueRun(taskId: string, actor: string) {
     const task = await this.getTask(taskId);
+    await this.openProject(task.projectId);
     if (
       task.state !== 'READY' &&
       !['ASSIGNED', 'EXECUTING', 'VALIDATING', 'REVIEWING', 'REWORK_REQUIRED'].includes(task.state)
@@ -879,6 +1138,7 @@ export class FactoryService {
       // A new run publishes its own pull request; never sync a previous run's (e.g. closed) PR.
       pullRequestUrl: null,
       pullRequestNumber: null,
+      checks: [],
       ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
     });
     this.bus.publish(e);
@@ -886,6 +1146,90 @@ export class FactoryService {
   }
 
   /** Enqueue a durable merge of an APPROVED task (or resume an interrupted MERGING one). */
+  /** One automatic repair of a failed pipeline per task; after that a person decides. */
+  private async repairPipeline(task: TaskRecord, actor: string) {
+    const failure = await this.store.getStep(task.id, task.runNumber, 'pipeline-failure', 0);
+    if (!failure || task.generated) return;
+    for (let run = 1; run < task.runNumber; run++)
+      if (await this.store.getStep(task.id, run, 'pipeline-failure', 0)) return;
+    const ready = await this.retryTask(task.id, actor);
+    await enqueueTaskRun(this.store, this.bus, ready, actor, 'repair of a failed pipeline');
+  }
+
+  /**
+   * A change written by the factory itself (a pipeline, instruction files, a new project's baseline). It
+   * goes through the same gates, independent review and approval as an agent's change.
+   */
+  async proposeGeneratedChange(
+    projectId: string,
+    change: {
+      title: string;
+      objective: string;
+      kind: TaskKind;
+      criteria: string[];
+      files: GeneratedFile[];
+      /** The commit the files were made from, and what else in it they depend on. Default: the branch now. */
+      from?: { sha: string; inputs?: readonly string[] };
+    },
+    actor: string,
+    origin: Partial<Pick<TaskRecord, 'workflow' | 'materials'>> = {},
+  ): Promise<TaskRecord> {
+    const project = await this.getProject(projectId);
+    const tree = await readTree(project.repositoryPath, change.from?.sha ?? project.defaultBranch);
+    const present = change.files.flatMap((f) => tree.get(f.path) ?? []);
+    const contents = await readBlobs(
+      project.repositoryPath,
+      present.map((f) => f.oid),
+    );
+    const files = change.files.filter((f) => {
+      const old = tree.get(f.path);
+      return !old || contents.get(old.oid) !== f.content;
+    });
+    if (!files.length)
+      throw new FactoryError('VALIDATION_FAILED', 'nothing to change: the files are up to date');
+    return this.createTask(
+      {
+        projectId,
+        kind: change.kind,
+        title: change.title,
+        objective: change.objective,
+        acceptanceCriteria: change.criteria,
+        allowedPaths: files.map((f) => f.path),
+        planning: 'none',
+      },
+      actor,
+      undefined,
+      {
+        ...origin,
+        generated: files,
+        generatedFrom: [...new Set([...files.map((f) => f.path), ...(change.from?.inputs ?? [])])].map(
+          (path) => ({ path, oid: tree.get(path)?.oid ?? null }),
+        ),
+      },
+    );
+  }
+
+  /** A CI pipeline that runs the project's gates, proposed as a change to review and approve. */
+  async proposePipeline(projectId: string, actor: string, input: unknown) {
+    const { system } = z.object({ system: z.enum(['github-actions', 'jenkins']) }).parse(input);
+    const project = await this.getProject(projectId);
+    const file = generatePipeline(system, project);
+    return this.proposeGeneratedChange(
+      projectId,
+      {
+        title: `Add a ${system === 'jenkins' ? 'Jenkins' : 'GitHub Actions'} pipeline`,
+        objective: `Run the project's quality gates on every change, as ${file.path}`,
+        kind: 'feature',
+        criteria: [
+          'The pipeline runs the same commands as the quality gates, in the same image',
+          'Versions are pinned, permissions are minimal, and the file contains no secret',
+        ],
+        files: [file],
+      },
+      actor,
+    );
+  }
+
   async enqueueMerge(taskId: string, actor: string) {
     const task = await this.getTask(taskId);
     if (task.state !== 'APPROVED' && task.state !== 'MERGING')
@@ -920,6 +1264,7 @@ export class FactoryService {
       try {
         const after = await this.orchestrator.mergeTask(t.id, { actor });
         if (after.state !== t.state) changed.push(after);
+        if (after.state === 'FAILED') await this.repairPipeline(after, actor);
       } catch (e) {
         await this.publishAudit(
           makeEvent(
@@ -952,6 +1297,17 @@ export class FactoryService {
     });
   }
 
+  /** The commit of the default branch, or null when it cannot be read. */
+  async targetHead(projectId: string): Promise<string | null> {
+    const p = await this.getProject(projectId);
+    const r = await git(
+      p.repositoryPath,
+      ['rev-parse', '--verify', '--quiet', `refs/heads/${p.defaultBranch}^{commit}`],
+      { allowFailure: true },
+    ).catch(() => null);
+    return r?.exitCode === 0 ? r.stdout.trim() : null;
+  }
+
   /** Human-written knowledge is active immediately. */
   async createKnowledge(projectId: string, input: unknown, actor: string) {
     const k = KnowledgeCreateSchema.parse(input);
@@ -963,6 +1319,7 @@ export class FactoryService {
       source: 'human',
       provenance: {},
       createdBy: actor,
+      confirmedAt: await this.targetHead(projectId),
     });
     await this.publishAudit(
       makeEvent('knowledge.created', { projectId, correlationId: randomUUID() }, actor, {
@@ -976,14 +1333,35 @@ export class FactoryService {
 
   /** Edit, approve (proposed → active) or archive an entry; every change is audited with its actor. */
   async updateKnowledge(id: string, input: unknown, actor: string) {
-    const patch = KnowledgeUpdateSchema.parse(input);
+    const { reason, version, ...patch } = KnowledgeUpdateSchema.parse(input);
     const before = await this.store.getKnowledge(id);
     if (!before) throw new FactoryError('NOT_FOUND', `knowledge ${id} not found`);
-    const entry = await this.store.updateKnowledge(id, patch);
+    if (patch.body !== undefined && before.skill)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'the text of a skill comes from its files: change them, raise the version and import it again',
+      );
+    // A lesson that was edited since it was proposed: say which text is approved.
+    if (before.status === 'proposed' && patch.status === 'active' && before.version > 1 && !version)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `this entry was edited: approve version ${before.version} by its number, after reading it`,
+      );
+    const entry = await this.store.updateKnowledge(
+      id,
+      {
+        ...patch,
+        // Whoever writes the text has just looked at it.
+        ...(patch.body !== undefined ? { confirmedAt: await this.targetHead(before.projectId) } : {}),
+      },
+      { author: actor, reason: reason ?? null, ...(version ? { expected: version } : {}) },
+    );
     await this.publishAudit(
       makeEvent('knowledge.updated', { projectId: entry.projectId, correlationId: randomUUID() }, actor, {
         knowledgeId: id,
         title: entry.title,
+        version: entry.version,
+        ...(reason ? { reason } : {}),
         ...(patch.status && patch.status !== before.status
           ? { status: { from: before.status, to: patch.status } }
           : {}),
@@ -1011,6 +1389,48 @@ export class FactoryService {
 
   listApprovals(filter: { status?: ApprovalRecord['status']; taskId?: string } = {}) {
     return this.store.listApprovals(filter);
+  }
+
+  /**
+   * Expire the approvals nobody decided in time, so that they do not look open. The task goes to BLOCKED;
+   * a retry checks and reviews it again and asks anew.
+   */
+  async expireApprovals(now = Date.now()): Promise<ApprovalRecord[]> {
+    const out: ApprovalRecord[] = [];
+    for (const a of await this.store.listApprovals({ status: 'pending' })) {
+      if (Date.parse(a.expiresAt) >= now) continue;
+      try {
+        out.push(await this.expireApproval(a, 'approval window elapsed'));
+      } catch (e) {
+        // Decided at this very moment by a person: their decision stands.
+        if (!(e instanceof FactoryError)) throw e;
+      }
+    }
+    return out;
+  }
+
+  private async expireApproval(a: ApprovalRecord, why: string): Promise<ApprovalRecord> {
+    const task = await this.getTask(a.taskId);
+    const ids = { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() };
+    const steps: Array<[TaskState, TaskState, string]> =
+      task.state === 'APPROVAL_PENDING'
+        ? [
+            ['APPROVAL_PENDING', 'REWORK_REQUIRED', `approval expired: ${why}`],
+            ['REWORK_REQUIRED', 'BLOCKED', 'approval expired; retry to run the task again'],
+          ]
+        : [];
+    const transitions = steps.map(([from, to, reason]) => ({
+      taskId: task.id,
+      from,
+      to,
+      audit: makeEvent('task.transitioned', ids, 'system', { from, to, reason }),
+    }));
+    const expired = await this.store.decideApproval(a.id, 'expired', 'system', why, {
+      transitions,
+      events: [],
+    });
+    for (const t of transitions) this.bus.publish(t.audit);
+    return expired;
   }
 
   /**
@@ -1045,15 +1465,8 @@ export class FactoryService {
       to,
       audit: makeEvent('task.transitioned', ids, who, { from, to, reason, ...extra }),
     });
-    const park = (why: string) =>
-      task.state === 'APPROVAL_PENDING'
-        ? [
-            t('APPROVAL_PENDING', 'REWORK_REQUIRED', 'system', `approval expired: ${why}`),
-            t('REWORK_REQUIRED', 'BLOCKED', 'system', 'approval expired; retry to run the task again'),
-          ]
-        : [];
     const commit = async (
-      status: 'approved' | 'rejected' | 'expired',
+      status: 'approved' | 'rejected',
       by: string,
       why: string | null,
       transitions: ReturnType<typeof t>[],
@@ -1065,7 +1478,7 @@ export class FactoryService {
     };
 
     if (Date.parse(approval.expiresAt) < Date.now()) {
-      await commit('expired', 'system', 'approval window elapsed', park('approval window elapsed'));
+      await this.expireApproval(approval, 'approval window elapsed');
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval expired; the task is BLOCKED — retry it to run again',
@@ -1078,7 +1491,7 @@ export class FactoryService {
     ).stdout.trim();
     if (head !== approval.boundSha) {
       const why = `branch moved from ${approval.boundSha.slice(0, 12)} to ${head ? head.slice(0, 12) : 'missing'}`;
-      await commit('expired', 'system', why, park(why));
+      await this.expireApproval(approval, why);
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval no longer matches the branch head; the task is BLOCKED — retry it for a new review',

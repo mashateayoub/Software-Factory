@@ -139,9 +139,14 @@ export function SpecificationEditor(props: { detail: SpecificationDetail; onClos
                 disabled={product.requirements.length === 1}
                 onClick={() => {
                   setProduct((p) => ({ ...p, requirements: p.requirements.filter((x) => x.id !== r.id) }));
-                  // Tasks stop pointing at it; a task left without any requirement is reported on save.
+                  // Nothing points at it any more; what is left without a requirement is reported on save.
+                  const without = <T extends { requirementIds: string[] }>(xs: T[]) =>
+                    xs.map((x) => ({ ...x, requirementIds: x.requirementIds.filter((q) => q !== r.id) }));
                   setDesign((d) => ({
                     ...d,
+                    stories: without(d.stories),
+                    api: without(d.api),
+                    dataModel: without(d.dataModel),
                     tasks: d.tasks.map((t) => ({
                       ...t,
                       requirementIds: t.requirementIds.filter((x) => x !== r.id),

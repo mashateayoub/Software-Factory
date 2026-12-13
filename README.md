@@ -2,7 +2,7 @@
 
 An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claude Code** through interchangeable provider adapters, under deterministic, human-governed workflows.
 
-> **Status:** Milestones 0–1, the first end-to-end vertical slice and the controlled merge step (local merge or pull request) are delivered and verified (see [.factory/PROJECT_STATE.md](.factory/PROJECT_STATE.md)). Everything else in the master plan is **planned, not built**. See [.factory/NEXT_ACTIONS.md](.factory/NEXT_ACTIONS.md).
+> **Status:** milestones 0 to 8 are built and tested ([audit](docs/acceptance/m6-m8.md)). Not yet proven in practice: a complete product built with live providers (#82), and signed-in agents in their own container (#45). M9 and M10 are planned as GitHub issues.
 
 ## What works today
 
@@ -86,6 +86,47 @@ $F roles                          # the agent organization: charters, modes, san
 
 A product manager agent (Claude Code by default) writes the requirements, an analyst on the other provider (Codex) critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
 
+### Start from what you have
+
+```bash
+$F project onboard /abs/path/to/repo                       # what it is, how it is tested, what would help; changes nothing
+$F project new /abs/path/to/new --name "My app"            # a repository that already passes its own checks
+$F spec create --project $P --title "Search" --document brief.md --issue https://github.com/me/app/issues/7 \
+   --constraint "No new service" --wait                    # requirements keep their source
+```
+
+### Look after existing software
+
+Each command creates a task. It has the same checks, review and approval as a feature, and something more to prove (ADR 0024).
+
+```bash
+$F maintain bug $P --title "Totals are wrong" --description "1 + 2 gives 12" \
+   --allow 'src/**' --allow 'test/**' --document api.log   # its test must fail on the old code
+$F maintain refactor $P --title "One tax module" --description "…" --allow 'src/tax/**'
+$F maintain outdated $P && $F maintain update $P react@19.1.0 react-dom@19.1.0
+$F maintain scan $P && $F maintain patch $P --scan dependencies --finding GHSA-… --in lodash --to 4.17.21
+$F maintain incident $P --title "Checkout was down" --description "10:00 to 10:20" --log api.log
+```
+
+### What agents know
+
+```bash
+$F skill list $P && $F skill use $P unit-tests             # know-how with a contract and a version (skills/)
+$F knowledge review $P                                     # entries that may be outdated, with the reason
+$F knowledge history <id>                                  # every version; `knowledge given <execution-id>` shows what was told
+$F project instructions $P --propose                       # AGENTS.md and CLAUDE.md, as a reviewed change
+```
+
+### Release, deploy to staging, clean up
+
+```bash
+$F project pipeline $P --system github-actions             # a pipeline from your checks, as a reviewed change
+$F release --help && $F deployment --help                  # prepare, approve and deploy a version (ADR 0023)
+$F cleanup                                                 # what finished work left on disk; --yes removes it
+$F project archive $P                                      # put a project away; `restore` brings it back
+npm run cli:pack                                           # the command as a package for another machine
+```
+
 ### Drive a task with the CLI
 
 ```bash
@@ -135,6 +176,8 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 | `packages/policy-engine`                                      | Forbidden provider flags, gate command policy, file scope, autonomy levels              |
 | `packages/workspace-manager`                                  | Git worktrees, writer locks, diffs, factory commits                                     |
 | `packages/quality-gates`                                      | Deterministic gates C/D with stored evidence                                            |
+| `packages/code-index`                                         | Symbols, imports and tests of a commit; architecture rules                              |
+| `skills/`                                                     | Starter skills                                                                          |
 | `packages/orchestration`                                      | `runTask` and specification workflows, router, job worker, `FactoryService`, store port |
 | `packages/db`                                                 | Prisma client + `PrismaFactoryStore`                                                    |
 | `apps/api`                                                    | NestJS REST + SSE + OpenAPI (`/openapi.json`)                                           |
@@ -147,24 +190,28 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 
 - `npm test`: fast deterministic suite, including the milestone acceptance checks (`tests/acceptance`, see [docs/acceptance/m6-m8.md](docs/acceptance/m6-m8.md)). It uses mock providers and fake `codex`/`claude` binaries that replay recorded JSONL. PostgreSQL tests run when `DATABASE_URL` is set.
 - `npm run test:live`: **opt-in** live runs against the real CLIs. They consume your quota, and Claude runs are capped at $0.50 per execution.
-- `FACTORY_SCANNER_TESTS=1 npx vitest run tests/live/scanners.test.ts`: the real scanner images. Needs Docker and the network, uses no AI quota.
+- `FACTORY_SCANNER_TESTS=1 npx vitest run tests/live`: real scanners, npm, Docker Compose and the agent container. Needs Docker and the network, uses no AI quota. The live provider tests stay off.
 
 ## Configuration (`.env`)
 
-| Variable                                           | Default                  | Meaning                                                      |
-| -------------------------------------------------- | ------------------------ | ------------------------------------------------------------ |
-| `DATABASE_URL`                                     | compose DB on :5433      | PostgreSQL                                                   |
-| `FACTORY_API_PORT` / `FACTORY_API_HOST`            | 3100 / 127.0.0.1         | API bind                                                     |
-| `FACTORY_API_TOKEN`                                | unset                    | If set, a bearer token is required (except `/health`)        |
-| `FACTORY_PROVIDERS`                                | `codex,claude-code,mock` | Adapters to register                                         |
-| `FACTORY_AUTONOMY_LEVEL`                           | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)      |
-| `FACTORY_IMPLEMENTER_PREFERENCE`                   | `claude-code,codex`      | Who implements tasks and authors specifications              |
-| `FACTORY_REVIEWER_PREFERENCE`                      | `codex,claude-code`      | Who reviews tasks and critiques specifications               |
-| `FACTORY_MAX_PARALLEL_EXECUTIONS`                  | 2                        | Worker concurrency                                           |
-| `FACTORY_EXECUTION_TIMEOUT_MS`                     | 1200000                  | Per-execution timeout                                        |
-| `FACTORY_MAX_BUDGET_USD`                           | unset                    | Per-execution budget passed to providers that support it     |
-| `FACTORY_CLAUDE_MODEL` / `FACTORY_CODEX_MODEL`     | provider default         | Model for every execution of that provider                   |
-| `FACTORY_CLAUDE_EFFORT` / `FACTORY_CODEX_EFFORT`   | provider default         | Effort: Claude `low…max`, Codex `minimal…xhigh`              |
-| `FACTORY_<CLAUDE\|CODEX>_<MODE>_<MODEL\|EFFORT>`   | provider-wide value      | Per mode: `IMPLEMENT`, `REVIEW`, `PLAN`, `VERIFY`, `SPECIFY` |
-| `FACTORY_WORKSPACE_ROOT` / `FACTORY_ARTIFACT_ROOT` | `./var/...`              | Worktrees and artifacts                                      |
-| `FACTORY_WORKER`                                   | 1                        | Set to `0` to run the API without a worker                   |
+| Variable                                                       | Default                  | Meaning                                                                |
+| -------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------- |
+| `DATABASE_URL`                                                 | compose DB on :5433      | PostgreSQL                                                             |
+| `FACTORY_API_PORT` / `FACTORY_API_HOST`                        | 3100 / 127.0.0.1         | API bind                                                               |
+| `FACTORY_API_TOKEN`                                            | unset                    | If set, a bearer token is required (except `/health`)                  |
+| `FACTORY_PROVIDERS`                                            | `codex,claude-code,mock` | Adapters to register                                                   |
+| `FACTORY_AUTONOMY_LEVEL`                                       | 2                        | Autonomy level 0–4 (see `.factory/execution-policy.md`)                |
+| `FACTORY_IMPLEMENTER_PREFERENCE`                               | `claude-code,codex`      | Who implements tasks and authors specifications                        |
+| `FACTORY_REVIEWER_PREFERENCE`                                  | `codex,claude-code`      | Who reviews tasks and critiques specifications                         |
+| `FACTORY_MAX_PARALLEL_EXECUTIONS`                              | 2                        | Worker concurrency                                                     |
+| `FACTORY_EXECUTION_TIMEOUT_MS`                                 | 1200000                  | Per-execution timeout                                                  |
+| `FACTORY_MAX_BUDGET_USD`                                       | unset                    | Per-execution budget passed to providers that support it               |
+| `FACTORY_CLAUDE_MODEL` / `FACTORY_CODEX_MODEL`                 | provider default         | Model for every execution of that provider                             |
+| `FACTORY_CLAUDE_EFFORT` / `FACTORY_CODEX_EFFORT`               | provider default         | Effort: Claude `low…max`, Codex `minimal…xhigh`                        |
+| `FACTORY_<CLAUDE\|CODEX>_<MODE>_<MODEL\|EFFORT>`               | provider-wide value      | Per mode: `IMPLEMENT`, `REVIEW`, `PLAN`, `VERIFY`, `SPECIFY`           |
+| `FACTORY_WORKSPACE_ROOT` / `FACTORY_ARTIFACT_ROOT`             | `./var/...`              | Worktrees and artifacts                                                |
+| `FACTORY_AGENT_SANDBOX`                                        | `host`                   | `container`: each agent execution in a container of its own (ADR 0026) |
+| `FACTORY_AGENT_ALLOWED_HOSTS`                                  | unset                    | Hosts agents in containers may reach besides their provider            |
+| `FACTORY_KEEP_WORKSPACES_DAYS` / `FACTORY_KEEP_ARTIFACTS_DAYS` | 14 / 90                  | From when `factory cleanup` may remove finished work                   |
+| `FACTORY_SKILLS_DIR`                                           | `./skills`               | Starter skills                                                         |
+| `FACTORY_WORKER`                                               | 1                        | Set to `0` to run the API without a worker                             |

@@ -1,4 +1,9 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { richDesign, richProduct } from '../support/rich-design.js';
+import { gitIn } from '../support/run.js';
 
 /** Scopes are unique per test so file ownership never makes tasks wait on each other. */
 const spec = (title: string, scope: string, extra: Record<string, unknown> = {}) => ({
@@ -196,6 +201,7 @@ test('project settings: security scans are saved and shown again', async ({ page
   expect(saved.scanners).toEqual({
     dependencies: { mode: 'block', minSeverity: 'medium' },
     staticAnalysis: { mode: 'off', minSeverity: 'high' },
+    infrastructure: { mode: 'off', minSeverity: 'high' },
   });
 
   dialog = await open();
@@ -328,7 +334,9 @@ test('knowledge: add an entry, see it in a task context, archive it', async ({ p
   await entry.getByRole('button', { name: 'Archive' }).click();
   await expect(entry).toHaveCount(0);
   await page.goto(`/ui/#task/${t.id}`);
-  await expect(page.getByText('No project knowledge or related work applies to this task.')).toBeVisible();
+  await expect(
+    page.getByText('No project knowledge, related work or code applies to this task.'),
+  ).toBeVisible();
 });
 
 test('specification: idea to approved plan, traced tasks and active decisions', async ({ page }) => {
@@ -442,4 +450,254 @@ test('specification: edit it before approval, and approve exactly what was edite
   expect(task.allowedPaths).toEqual(['src/small.js']);
   expect(task.description).toContain('it is fast');
   expect(task.description).toContain('Answer: Yes, under a second');
+});
+
+test('quality policy: confirm the tests a project needs, add a rule, and stop high-risk work that lacks them', async ({
+  page,
+}) => {
+  const open = async () => {
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Quality policy' }).click();
+    return page.getByRole('dialog', { name: 'Quality policy' });
+  };
+  let dialog = await open();
+  await dialog.getByRole('tab', { name: 'Tests' }).click();
+  await expect(dialog.getByRole('list', { name: 'Test matrix' })).toContainText('unit');
+  await dialog.getByRole('button', { name: 'Confirm this list' }).click();
+  await expect(dialog.getByText('Confirmed by a person.')).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Architecture' }).click();
+  await dialog.getByLabel('Files').fill('src/ui/**');
+  await dialog.getByLabel('Targets').fill('src/db/**');
+  await dialog.getByLabel('Reason').fill('UI goes through the API');
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect(dialog.getByRole('list', { name: 'Rules' })).toContainText(
+    'src/ui/** must not import src/db/**',
+  );
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  dialog = await open();
+  await dialog.getByRole('tab', { name: 'Architecture' }).click();
+  await expect(dialog.getByRole('list', { name: 'Rules' })).toContainText('ui-goes-through-the-api');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Critical work needs a plan a person approved; everything missing is named.
+  const pid = await projectId(page);
+  const t = (await (
+    await page.request.post('/tasks', {
+      data: { projectId: pid, ...spec('Delete old records', 'cleanup'), risk: 'critical' },
+    })
+  ).json()) as { id: string };
+  await page.request.post(`/tasks/${t.id}/run`, { data: {} });
+  await page.goto(`/ui/#task/${t.id}`);
+  const sheet = page.getByRole('dialog', { name: 'Delete old records' });
+  await expect(sheet.getByText('Blocked', { exact: true })).toBeVisible();
+  await expect(sheet.getByText(/critical risk needs an integration test command/).first()).toBeVisible();
+  const plan = sheet.getByRole('region', { name: 'Operational plan' });
+  await plan.getByLabel('Steps').fill('Delete in batches');
+  await plan.getByLabel('How it is verified').fill('Counts match');
+  await plan.getByLabel('How it is undone').fill('Restore the backup');
+  await plan.getByRole('button', { name: 'Save plan' }).click();
+  await plan.getByRole('button', { name: 'Approve plan' }).click();
+  await expect(plan).toContainText('Approved by');
+});
+
+test('quality policy: removing a command leaves the arguments of the others as they were', async ({
+  page,
+}) => {
+  const pid = await projectId(page);
+  const gates = [
+    { gate: 'C', name: 'lint', argv: ['npm', 'run', 'lint'] },
+    { gate: 'D', name: 'one', argv: ['node', '-e', 'console.log("gate passed")'] },
+    { gate: 'D', name: 'two', argv: ['node', '--test'] },
+  ];
+  await page.request.patch(`/projects/${pid}`, { data: { gates } });
+  await page.reload();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Quality policy' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Quality policy' });
+  await dialog.getByRole('button', { name: 'Remove command 1' }).click();
+  await dialog.getByLabel('Command 2', { exact: true }).fill('node --test test');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = (await (await page.request.get(`/projects/${pid}`)).json()) as { gates: typeof gates };
+  expect(saved.gates.map((g) => g.argv)).toEqual([gates[1]!.argv, ['node', '--test', 'test']]);
+  await page.request.patch(`/projects/${pid}`, { data: { gates: [] } }); // as the other tests expect it
+});
+
+test('specification design: diagrams render, contracts and stories are shown, and the trace names gaps', async ({
+  page,
+}) => {
+  const pid = await projectId(page);
+  const created = (await (
+    await page.request.post('/specifications', {
+      data: { projectId: pid, title: 'Notes service', idea: 'Keep notes', designReview: 'always' },
+    })
+  ).json()) as { id: string };
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page
+    .getByRole('navigation', { name: 'Specifications' })
+    .getByRole('button', { name: /Notes service/ })
+    .click();
+  const panel = page.getByRole('article', { name: /SPEC-\d+ Notes service/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Pipeline' })).toContainText('Design review(codex)');
+
+  // The mock architect writes a placeholder: put a real design in its place.
+  const design = richDesign();
+  for (const t of design.tasks) t.allowedPaths = [`traced-${t.ref}/**`];
+  const { specification } = (await (await page.request.get(`/specifications/${created.id}`)).json()) as {
+    specification: { revision: number };
+  };
+  const edit = await page.request.put(`/specifications/${created.id}/edit`, {
+    data: { revision: specification.revision, product: richProduct, design },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+
+  await panel.getByRole('tab', { name: /Design/ }).click();
+  await expect(panel.getByRole('img', { name: 'Component diagram' })).toContainText('Reader');
+  await expect(panel.getByRole('img', { name: 'Data model diagram' })).toContainText('Note');
+  await expect(panel.getByRole('cell', { name: 'GET /notes/{id}' })).toBeVisible();
+  await expect(panel.getByText('Mitigation: Check the owner')).toBeVisible();
+  await expect(panel.getByText('Deployed with the existing service')).toBeVisible();
+  await panel.getByRole('tab', { name: /Plan/ }).click();
+  await expect(panel.getByRole('region', { name: 'Backlog' })).toContainText('As a reader, I want to read');
+
+  await panel.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();
+  await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Traceability' }).click();
+  const trace = panel.getByRole('table', { name: 'Traceability' });
+  await expect(trace).toContainText('Notes can be read');
+  await expect(trace).toContainText('not merged');
+  await expect(trace).toContainText('no test was added or changed for it');
+});
+
+test('releases: prepare, approve, and refuse to deploy where nothing is configured yet', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Releases' }).click();
+  await expect(page.getByRole('main')).not.toContainText('view ==='); // no code leaks into the page
+  await expect(page.getByRole('button', { name: 'Add knowledge' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Delivery settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delivery settings' });
+  await dialog.getByRole('button', { name: 'Add environment' }).click();
+  await dialog.getByLabel('Name').fill('production');
+  await dialog.getByLabel('Health address').fill('http://127.0.0.1:9/health');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/production is not supported/)).toBeVisible();
+  await dialog.getByLabel('Name').fill('staging');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Prepare' }).click();
+  const panel = page.getByRole('article', { name: /Release 0\.1\.0/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+  const readiness = panel.getByRole('definition').filter({ hasText: 'no test command is configured' });
+  await expect(readiness).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+  await expect(panel.getByText('There is no earlier release to go back to')).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Reject' }).click();
+  await expect(panel.getByText('Rejected', { exact: true })).toBeVisible();
+});
+
+test('knowledge: earlier versions stay readable, a skill is used, and deleting removes the text', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await page.getByRole('button', { name: 'Add knowledge' }).click();
+  const add = page.getByRole('dialog', { name: 'Add knowledge' });
+  await add.getByLabel('Title').fill('Rounding of totals');
+  await add.getByLabel('Content').fill('Round half up.');
+  await add.getByRole('button', { name: 'Add' }).click();
+  const entry = page.getByRole('article', { name: 'Rounding of totals' });
+
+  await entry.getByRole('button', { name: 'Details' }).click();
+  const details = page.getByRole('dialog', { name: 'Rounding of totals' });
+  await details.getByLabel('Content').fill('Round half to even.');
+  await details.getByLabel('Why it changes').fill('Bank rules');
+  await details.getByLabel('Valid until').fill('2020-01-01');
+  await details.getByRole('button', { name: 'Save' }).click();
+  await expect(entry).toContainText('Round half to even.');
+  await expect(entry).toContainText('Expired');
+  const review = page.getByText('To look at again').locator('xpath=ancestor::*[@data-slot="card"]');
+  await expect(review).toContainText('it has expired, so agents no longer get it');
+
+  await entry.getByRole('button', { name: 'Details' }).click();
+  await expect(details.getByLabel('Valid until')).toHaveValue('2020-01-01');
+  await details.getByText(/Version 1,/).click();
+  await expect(details.getByRole('region', { name: 'Earlier versions' })).toContainText('Round half up.');
+  await details.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete for good' }).click();
+  await expect(entry).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Use Unit tests' }).click();
+  await expect(page.getByRole('article', { name: 'Unit tests' })).toContainText('Skill version 1');
+  await expect(page.getByRole('button', { name: 'Use Unit tests' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Instruction files' })).toContainText(
+    'AGENTS.md does not exist yet',
+  );
+  // Leave nothing behind for the other tests.
+  await page.getByRole('article', { name: 'Unit tests' }).getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByRole('article', { name: 'Unit tests' })).toHaveCount(0);
+});
+
+test('add an existing repository, start a bug fix and a specification from a document, archive it', async ({
+  page,
+}) => {
+  const repo = join(mkdtempSync(join(tmpdir(), 'e2e-shop-')), 'shop');
+  mkdirSync(join(repo, 'test'), { recursive: true });
+  writeFileSync(
+    join(repo, 'package.json'),
+    JSON.stringify({ name: 'shop', type: 'module', scripts: { test: 'node --test' } }),
+  );
+  writeFileSync(join(repo, 'test/a.test.js'), "import { test } from 'node:test';\ntest('a', () => {});\n");
+  const git = gitIn(repo);
+  await git('init', '-q', '-b', 'main');
+  await git('add', '.');
+  await git('commit', '-qm', 'init');
+
+  const menu = (item: string) =>
+    page
+      .getByRole('button', { name: 'More actions' })
+      .click()
+      .then(() => page.getByRole('menuitem', { name: item }).click());
+  await menu('Add a project');
+  const dialog = page.getByRole('dialog', { name: 'Add a project' });
+  await dialog.getByLabel('Path').fill(repo);
+  await dialog.getByRole('button', { name: 'Inspect' }).click();
+  const found = dialog.getByRole('region', { name: 'What was found' });
+  await expect(found).toContainText('D npm run test');
+  await expect(found).toContainText('Add a pipeline');
+  await dialog.getByRole('button', { name: 'Add project' }).click();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
+
+  await menu('Maintain');
+  const maintain = page.getByRole('dialog', { name: 'Maintain' });
+  await maintain.getByLabel('Title').fill('Totals are wrong');
+  await maintain.getByLabel('Description').fill('1 + 2 gives 12');
+  await maintain.getByLabel('Files it may change').fill('src/**\ntest/**');
+  await maintain
+    .getByLabel('Logs or reports')
+    .setInputFiles({ name: 'api.log', mimeType: 'text/plain', buffer: Buffer.from('ERROR total=12') });
+  await expect(maintain.getByText('api.log')).toBeVisible();
+  await maintain.getByRole('button', { name: 'Create task' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Totals are wrong' });
+  await expect(sheet.getByRole('list', { name: 'Context for agents' })).toContainText('api.log');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page.getByRole('button', { name: 'New specification' }).first().click();
+  const create = page.getByRole('dialog', { name: 'New specification' });
+  await create.getByLabel('Title').fill('Discounts');
+  await create
+    .getByLabel('Documents')
+    .setInputFiles({ name: 'brief.md', mimeType: 'text/markdown', buffer: Buffer.from('# Discounts') });
+  await create.getByLabel('Constraints').fill('No new dependency');
+  await create.getByRole('button', { name: /Start|Create/ }).click();
+  await expect(page.getByRole('article', { name: /SPEC-001 Discounts/ })).toContainText('Awaiting approval');
+
+  await menu('Archive project');
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('E2E line');
+  await menu('Add a project');
+  await dialog.getByRole('tab', { name: 'Archived' }).click();
+  await dialog.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
 });

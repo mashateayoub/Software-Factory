@@ -63,7 +63,7 @@ describe('a retry starts from what stopped the last run', () => {
     });
     const t = await start(h);
     expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
-    expect(implementations(h)[0]!.context).toEqual([]); // a first run is unchanged
+    expect(implementations(h)[0]!.context.map((c) => c.kind)).toEqual(['code']); // nothing from a last run
 
     await h.service.retryTask(t.id, 'me');
     expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');

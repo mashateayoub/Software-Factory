@@ -1,7 +1,21 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Cpu, Factory, FileText, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
-import { Toaster } from 'sonner';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Cpu,
+  Factory,
+  FileText,
+  FileUp,
+  Moon,
+  MoreHorizontal,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Archive,
+  FolderPlus,
+  Wrench,
+} from 'lucide-react';
+import { Toaster, toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,11 +42,15 @@ import { Board } from './features/Board';
 import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
 import { ModelSettingsDialog } from './features/ModelSettings';
 import { PromptsDialog } from './features/Prompts';
+import { QualityDialog } from './features/Quality';
+import { AddProjectDialog } from './features/AddProject';
+import { MaintenanceDialog } from './features/Maintenance';
 
 // Views that are not on screen at first load are fetched when first shown.
 const DependencyGraph = lazy(() =>
   import('./features/DependencyGraph').then((m) => ({ default: m.DependencyGraph })),
 );
+const ReleasesView = lazy(() => import('./features/Releases').then((m) => ({ default: m.ReleasesView })));
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
 const Specifications = lazy(() =>
   import('./features/Specifications').then((m) => ({ default: m.Specifications })),
@@ -41,7 +59,7 @@ const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ defau
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'specs' | 'knowledge';
+type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -64,13 +82,24 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'specs', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+    (['board', 'graph', 'specs', 'knowledge', 'releases'].includes(localStorage.getItem(VIEW_KEY) ?? '')
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
-  const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | 'models' | 'prompts' | null>(null);
+  const [dialog, setDialog] = useState<
+    'new' | 'import' | 'settings' | 'models' | 'prompts' | 'quality' | 'maintain' | 'add-project' | null
+  >(null);
 
-  const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
+  const list = useMemo(() => (projects.data ?? []).filter((p) => !p.archivedAt).reverse(), [projects.data]);
+  const archived = (projects.data ?? []).filter((p) => p.archivedAt);
+  const archive = useMutation<Project, ApiError, string>({
+    mutationFn: (id) => api.post(`/projects/${id}/archive`, { archived: true }),
+    onSuccess: (p) => {
+      toast.success(`${p.name} archived. Bring it back under “Add a project”.`);
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
   const project = list.find((p) => p.id === projectId) ?? list[0] ?? null;
   const pid = project?.id ?? null;
   useEffect(() => {
@@ -116,6 +145,8 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['tasks', pid] });
     void qc.invalidateQueries({ queryKey: ['approvals'] });
     void qc.invalidateQueries({ queryKey: ['usage', pid] });
+    if (/^(?:release|deployment|project)\./.test(e.type))
+      void qc.invalidateQueries({ queryKey: ['delivery', pid] });
     if (e.workflowId && e.type.startsWith('specification.')) {
       void qc.invalidateQueries({ queryKey: ['specs', pid] });
       void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
@@ -165,6 +196,7 @@ export function App() {
             <TabsTrigger value="graph">Dependencies</TabsTrigger>
             <TabsTrigger value="specs">Specifications</TabsTrigger>
             <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
+            <TabsTrigger value="releases">Releases</TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-3">
@@ -180,12 +212,28 @@ export function App() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setDialog('add-project')}>
+                <FolderPlus /> Add a project
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!pid} onSelect={() => setDialog('maintain')}>
+                <Wrench /> Maintain
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!pid} onSelect={() => setDialog('import')}>
                 <FileUp /> Import task graph
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!project} onSelect={() => setDialog('settings')}>
                 <Settings /> Project settings
               </DropdownMenuItem>
+              <DropdownMenuItem disabled={!project} onSelect={() => setDialog('quality')}>
+                <ShieldCheck /> Quality policy
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!pid || archive.isPending}
+                onSelect={() => pid && archive.mutate(pid)}
+              >
+                <Archive /> Archive project
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setDialog('models')}>
                 <Cpu /> Models and effort
               </DropdownMenuItem>
@@ -215,9 +263,13 @@ export function App() {
             <Suspense fallback={null}>
               <Specifications projectId={project.id} onOpenTask={openTask} />
             </Suspense>
+          ) : view === 'releases' ? (
+            <Suspense fallback={null}>
+              <ReleasesView key={project.id} project={project} />
+            </Suspense>
           ) : (
             <Suspense fallback={null}>
-              <Knowledge projectId={project.id} />
+              <Knowledge key={project.id} projectId={project.id} onOpenTask={openTask} />
             </Suspense>
           )}
         </main>
@@ -255,6 +307,23 @@ export function App() {
           open={dialog === 'settings'}
           onOpenChange={(o) => setDialog(o ? 'settings' : null)}
           project={project}
+        />
+      )}
+      {project && dialog === 'quality' && (
+        <QualityDialog project={project} onOpenChange={(o) => setDialog(o ? 'quality' : null)} />
+      )}
+      {pid && dialog === 'maintain' && (
+        <MaintenanceDialog
+          projectId={pid}
+          onClose={() => setDialog(null)}
+          onCreated={(t) => openTask(t.id)}
+        />
+      )}
+      {dialog === 'add-project' && (
+        <AddProjectDialog
+          archived={archived}
+          onClose={() => setDialog(null)}
+          onCreated={(p) => setProjectId(p.id)}
         />
       )}
       <PromptsDialog open={dialog === 'prompts'} onOpenChange={(o) => setDialog(o ? 'prompts' : null)} />

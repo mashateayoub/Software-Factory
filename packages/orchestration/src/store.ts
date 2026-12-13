@@ -2,6 +2,8 @@ import type {
   AgentExecutionResult,
   Budget,
   Integration,
+  IntakeNotes,
+  ImportedSkill,
   Sandbox,
   Scheduling,
   PlanningMode,
@@ -20,13 +22,32 @@ import type {
   SpecificationEdit,
   SpecificationStage,
   SpecificationState,
+  Delivery,
+  Deployment,
+  DeploymentState,
+  Release,
+  ReleaseState,
   PromptRef,
   PromptVersion,
   Scanners,
+  Quality,
+  OperationalPlan,
+  SourceMaterial,
   TaskKind,
   TaskState,
+  TaskWorkflow,
 } from '@factory/contracts';
+import { FactoryError } from '@factory/contracts';
+import type { GeneratedFile } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
+import type { PullRequestCheck } from '@factory/workspace-manager';
+
+/** Work on a release or a deployment. */
+export interface SubjectJob {
+  type: 'prepare_release' | 'deploy_release';
+  subjectId: string;
+  idempotencyKey: string;
+}
 
 /** A template as shipped with the code. */
 export interface PromptSeed {
@@ -61,8 +82,28 @@ export interface ProjectRecord {
   budget: Budget;
   sandbox: Sandbox;
   scanners: Scanners;
+  quality: Quality;
+  delivery: Delivery;
+  /** Set when it was put away: hidden and closed for new work, with all its history. */
+  archivedAt: string | null;
   createdAt: string;
 }
+
+/** What can be changed after a project exists. */
+export type ProjectPatch = Partial<
+  Pick<
+    ProjectRecord,
+    | 'scheduling'
+    | 'budget'
+    | 'sandbox'
+    | 'scanners'
+    | 'gates'
+    | 'quality'
+    | 'integration'
+    | 'delivery'
+    | 'archivedAt'
+  >
+>;
 
 export interface TaskRecord {
   id: string;
@@ -93,9 +134,26 @@ export interface TaskRecord {
   /** Set in pull-request integration mode once the factory has opened a PR. */
   pullRequestUrl: string | null;
   pullRequestNumber: number | null;
+  /** Checks of the open pull request, as last seen on the host. */
+  checks: PullRequestCheck[];
+  /** Files the factory itself wrote for this task (a pipeline, instructions): no agent implements it. */
+  generated: GeneratedFile[] | null;
+  /** The files they were made from, as git object ids (null: did not exist). Others make them outdated. */
+  generatedFrom: Array<{ path: string; oid: string | null }> | null;
+  /** The maintenance workflow that made this task, with its version. */
+  workflow: TaskWorkflow | null;
+  /** Documents and logs a person supplied: agents get them as untrusted context. */
+  materials: SourceMaterial[];
   /** Traceability: the approved specification this task came from, and the requirements it implements. */
   specificationId: string | null;
   requirementIds: string[];
+  /** The task's ref in the specification's plan, to find its contracts and story. */
+  planRef: string | null;
+  /** Required for critical risk before any agent starts. */
+  operationalPlan: OperationalPlan | null;
+  /** Weakened tests (see `weakenedTests`) the last gate run found open, and those a person accepted. */
+  weakenedTests: string[];
+  acceptedTests: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -118,6 +176,11 @@ export interface SpecificationRecord {
   runNumber: number;
   authorProvider: ProviderId | null;
   criticProvider: ProviderId | null;
+  designReview: 'auto' | 'always' | 'never';
+  /** Documents and issues it started from, as they were then. */
+  sources: SourceMaterial[];
+  /** Assumptions, constraints and questions the requester gave. */
+  intake: IntakeNotes | null;
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
   /**
    * A person's edited version of this run's output, if any. `revision` grows with every edit and every new
@@ -173,12 +236,93 @@ export interface KnowledgeRecord {
   taskKinds: TaskKind[];
   tags: string[];
   status: KnowledgeStatus;
+  expiresAt: string | null;
+  reviewAt: string | null;
   source: 'human' | 'factory';
   provenance: Record<string, unknown>;
+  /** The skill it was imported from. */
+  skill: ImportedSkill | null;
+  /** Grows with every change of what agents read. */
+  version: number;
+  /** Commit at which a person last wrote or confirmed it, to notice that the code moved on. */
+  confirmedAt: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
 }
+
+/** What of an entry is versioned: everything that decides what agents read. */
+export const VERSIONED_KNOWLEDGE = [
+  'kind',
+  'title',
+  'body',
+  'appliesTo',
+  'roles',
+  'taskKinds',
+  'tags',
+  'skill',
+] as const;
+export type KnowledgeContent = Pick<KnowledgeRecord, (typeof VERSIONED_KNOWLEDGE)[number]>;
+export interface KnowledgeVersionRecord {
+  entryId: string;
+  version: number;
+  /** Null once the entry is deleted. */
+  content: KnowledgeContent | null;
+  /** SHA-256 of the body. */
+  checksum: string;
+  author: string;
+  reason: string | null;
+  createdAt: string;
+}
+export type NewKnowledge = Omit<
+  KnowledgeRecord,
+  'id' | 'createdAt' | 'updatedAt' | 'version' | 'expiresAt' | 'reviewAt' | 'skill' | 'confirmedAt'
+> &
+  Partial<Pick<KnowledgeRecord, 'expiresAt' | 'reviewAt' | 'skill' | 'confirmedAt'>>;
+
+export type KnowledgePatch = Partial<
+  Omit<
+    KnowledgeRecord,
+    'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy' | 'version' | 'status'
+  >
+> & { status?: Exclude<KnowledgeStatus, 'deleted'> };
+
+/** PostgreSQL's jsonb does not keep the order of keys, so it must not matter. */
+const ordered = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(ordered)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, ordered(x)]),
+        )
+      : v;
+export const sameContent = (a: KnowledgeContent, b: KnowledgeContent) =>
+  JSON.stringify(ordered(knowledgeContent(a))) === JSON.stringify(ordered(knowledgeContent(b)));
+export const editedRelease = (version: string) =>
+  `release ${version} was edited after you read it: read it again`;
+
+/** Refuse a change of a deleted entry, or of one that changed since it was read. */
+export function assertChangeable(k: KnowledgeRecord, expected?: number) {
+  if (k.status === 'deleted') throw new FactoryError('INVALID_TRANSITION', 'this entry was deleted');
+  if (expected !== undefined && expected !== k.version)
+    throw new FactoryError(
+      'INVALID_TRANSITION',
+      `this entry was changed meanwhile (version ${k.version}, you have ${expected}): reload it`,
+    );
+}
+
+export const knowledgeContent = (k: KnowledgeContent): KnowledgeContent => ({
+  kind: k.kind,
+  title: k.title,
+  body: k.body,
+  appliesTo: k.appliesTo,
+  roles: k.roles,
+  taskKinds: k.taskKinds,
+  tags: k.tags,
+  skill: k.skill,
+});
 
 export interface StepRecord {
   taskId: string;
@@ -239,16 +383,23 @@ export interface ApprovalEffects {
   events?: FactoryEvent[];
 }
 
-export type JobType = 'run_task' | 'merge_task' | 'run_specification' | 'check_specification';
+export type JobType =
+  | 'run_task'
+  | 'merge_task'
+  | 'run_specification'
+  | 'check_specification'
+  | 'prepare_release'
+  | 'deploy_release';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
 
 export interface JobRecord {
   id: string;
   type: JobType;
-  /** Exactly one of taskId and specificationId is set. */
+  /** Exactly one of these is set; `subjectId` is a release or a deployment. */
   taskId: string | null;
   specificationId: string | null;
+  subjectId: string | null;
   status: JobStatus;
   attempts: number;
   maxAttempts: number;
@@ -276,26 +427,48 @@ export type NewTask = Omit<
   | 'updatedAt'
   | 'specificationId'
   | 'requirementIds'
+  | 'planRef'
+  | 'checks'
+  | 'generated'
+  | 'generatedFrom'
+  | 'workflow'
+  | 'materials'
+  | 'operationalPlan'
+  | 'weakenedTests'
+  | 'acceptedTests'
 > &
-  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds'>>;
+  Partial<
+    Pick<
+      TaskRecord,
+      | 'specificationId'
+      | 'requirementIds'
+      | 'planRef'
+      | 'generated'
+      | 'generatedFrom'
+      | 'workflow'
+      | 'materials'
+    >
+  >;
 
 export type NewSpecification = Pick<
   SpecificationRecord,
   'id' | 'projectId' | 'key' | 'title' | 'idea' | 'authorProvider' | 'criticProvider' | 'createdBy'
->;
+> &
+  Partial<Pick<SpecificationRecord, 'designReview' | 'sources' | 'intake'>>;
 
 /**
  * Persistence port for the control plane. Implementations must make `transitionTask`
  * atomic (compare-and-set on the current state + audit event in one transaction).
  */
 export interface FactoryStore {
-  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
+  /** The project and its audit event together, or neither. */
+  createProject(
+    p: Omit<ProjectRecord, 'createdAt' | 'archivedAt'>,
+    audit: FactoryEvent,
+  ): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
   listProjects(): Promise<ProjectRecord[]>;
-  updateProject(
-    id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
-  ): Promise<ProjectRecord>;
+  updateProject(id: string, patch: ProjectPatch): Promise<ProjectRecord>;
   /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
   projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;
 
@@ -311,7 +484,12 @@ export interface FactoryStore {
     audit: FactoryEvent,
     patch?: Partial<TaskRecord>,
   ): Promise<TaskRecord>;
-  updateTask(id: string, patch: Partial<Omit<TaskRecord, 'id' | 'state'>>): Promise<TaskRecord>;
+  updateTask(
+    id: string,
+    patch: Partial<Omit<TaskRecord, 'id' | 'state'>>,
+    /** Refuse when the task has another operational plan than this by now. */
+    expected?: { operationalPlan: string },
+  ): Promise<TaskRecord>;
 
   getStep(taskId: string, runNumber: number, name: string, cycle: number): Promise<StepRecord | null>;
   completeStep(step: Omit<StepRecord, 'completedAt'>): Promise<StepRecord>;
@@ -411,19 +589,26 @@ export interface FactoryStore {
     effects?: ApprovalEffects,
   ): Promise<ApprovalRecord>;
 
-  createKnowledge(k: Omit<KnowledgeRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<KnowledgeRecord>;
+  /** Creates version 1. */
+  createKnowledge(k: NewKnowledge): Promise<KnowledgeRecord>;
   getKnowledge(id: string): Promise<KnowledgeRecord | null>;
   listKnowledge(filter: {
     projectId: string;
     status?: KnowledgeStatus;
     kind?: KnowledgeKind;
   }): Promise<KnowledgeRecord[]>;
+  /**
+   * Change an entry. When that changes what agents read, a new version is kept with its author and
+   * reason. With `expected`, an entry changed meanwhile is refused. A deleted entry cannot be changed.
+   */
   updateKnowledge(
     id: string,
-    patch: Partial<
-      Omit<KnowledgeRecord, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'source' | 'createdBy'>
-    >,
+    patch: KnowledgePatch,
+    by: { author: string; reason?: string | null; expected?: number },
   ): Promise<KnowledgeRecord>;
+  listKnowledgeVersions(entryId: string): Promise<KnowledgeVersionRecord[]>;
+  /** Remove the text of every version and mark the entry as deleted, with its audit event. */
+  deleteKnowledge(id: string, audit: FactoryEvent): Promise<KnowledgeRecord>;
 
   /** A factory-wide setting (e.g. model settings), or null when it was never saved. */
   getSetting(key: string): Promise<SettingRecord | null>;
@@ -441,6 +626,33 @@ export interface FactoryStore {
   ): Promise<SettingRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
+  /** With `job`, the record and the job that works on it are written together or not at all. */
+  createRelease(r: Release, audit: FactoryEvent, job?: SubjectJob): Promise<Release>;
+  getRelease(id: string): Promise<Release | null>;
+  /** Oldest first. */
+  listReleases(projectId: string): Promise<Release[]>;
+  /** Compare-and-set on the state, with the audit event written in the same transaction. */
+  transitionRelease(
+    id: string,
+    from: ReleaseState,
+    patch: Partial<Release>,
+    audit: FactoryEvent,
+    /** `updatedAt` of the version someone read: refuse when it was edited since. */
+    seen?: string,
+  ): Promise<Release>;
+  createDeployment(d: Deployment, audit: FactoryEvent): Promise<Deployment>;
+  getDeployment(id: string): Promise<Deployment | null>;
+  listDeployments(projectId: string): Promise<Deployment[]>;
+  /** Compare-and-set; at most one deployment per environment can be DEPLOYING. */
+  transitionDeployment(
+    id: string,
+    from: DeploymentState,
+    patch: Partial<Deployment>,
+    audit: FactoryEvent,
+    /** Written in the same transaction: a deployment is never DEPLOYING without a job for it. */
+    job?: SubjectJob,
+  ): Promise<Deployment>;
+
   /** Every stored prompt version, by template and version. */
   listPromptVersions(): Promise<PromptVersion[]>;
   /** Store the templates shipped with the code, following `seedAction`. Atomic and idempotent. */
@@ -455,7 +667,9 @@ export interface FactoryStore {
   /** Idempotent: returns the existing job when the key was already enqueued. */
   enqueueJob(
     j: { type: JobType; idempotencyKey: string; maxAttempts?: number } & (
-      { taskId: string; specificationId?: undefined } | { specificationId: string; taskId?: undefined }
+      | { taskId: string; specificationId?: undefined; subjectId?: undefined }
+      | { specificationId: string; taskId?: undefined; subjectId?: undefined }
+      | { subjectId: string; taskId?: undefined; specificationId?: undefined }
     ),
   ): Promise<JobRecord>;
   /** Claim one due job (queued, or running with an expired lease). */

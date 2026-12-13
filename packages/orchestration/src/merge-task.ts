@@ -8,6 +8,8 @@ import {
   git,
   pushBranch,
   type Integration,
+  type PullRequest,
+  type PullRequestCheck,
   type PullRequestHost,
 } from '@factory/workspace-manager';
 import { makeEvent } from './events.js';
@@ -262,10 +264,31 @@ export class TaskMerge {
 
   private async syncPullRequest(host: PullRequestHost, approval: ApprovalRecord, approvedSha: string) {
     const pr = await host.view(this.project.repositoryPath, this.task.pullRequestNumber!);
-    if (pr.state === 'OPEN') return this.task;
+    const required = this.project.integration.requiredChecks;
+    const checks = await host.checks(this.project.repositoryPath, pr.number);
+    if (JSON.stringify(checks) !== JSON.stringify(this.task.checks)) {
+      this.task = await this.deps.store.updateTask(this.task.id, { checks });
+      await this.emit('pull_request.checks', { number: pr.number, checks });
+    }
+    const failed = checks.filter((c) => required.includes(c.name) && c.state === 'failure');
+    if (pr.state === 'OPEN') {
+      if (failed.length) await this.pipelineFailed(host, pr, failed);
+      return this.task;
+    }
     if (pr.state === 'CLOSED') {
       await this.emit('pull_request.closed', { number: pr.number, url: pr.url });
       await this.to('FAILED', `pull request #${pr.number} was closed without merging`, { url: pr.url });
+      return this.task;
+    }
+    // Merged by a person on the host. The task is not done while a required check is missing or failing:
+    // it can still be run again there, and the next look completes the task.
+    const unproven = required.filter((n) => checks.find((c) => c.name === n)?.state !== 'success');
+    if (unproven.length) {
+      const reason = `merged without its required checks: ${unproven.join(', ')}`;
+      const last = (await this.deps.store.listAudit({ taskId: this.task.id, limit: 50 })).some(
+        (e) => e.type === 'policy.violation' && JSON.stringify(e.payload).includes(reason),
+      );
+      if (!last) await this.emit('policy.violation', { violations: [{ reason, pullRequest: pr.url }] });
       return this.task;
     }
     const matchesApproval = pr.headSha === null || pr.headSha === approvedSha;
@@ -300,6 +323,32 @@ export class TaskMerge {
     await this.emit('merge.completed', evidence);
     await this.to('MERGED', `pull request #${pr.number} merged on the host`, evidence);
     return this.complete();
+  }
+
+  /**
+   * A required check failed on the open pull request. The task fails with the log, and is repaired once
+   * automatically on the same branch and pull request; the new commit needs a new approval. A second
+   * failure waits for a person.
+   */
+  private async pipelineFailed(host: PullRequestHost, pr: PullRequest, failed: PullRequestCheck[]) {
+    const logs = [];
+    for (const c of failed) {
+      const log = await host.failureLog(this.project.repositoryPath, c);
+      logs.push(`Check "${c.name}" failed (${c.url ?? 'no link'})\n${log ?? 'The host offers no log.'}`);
+    }
+    const names = failed.map((c) => c.name).join(', ');
+    const log = redactSecrets(logs.join('\n\n')).slice(-12_000);
+    await this.deps.store.completeStep({
+      taskId: this.task.id,
+      runNumber: this.task.runNumber,
+      name: 'pipeline-failure',
+      cycle: 0,
+      output: { checks: names, log, pullRequest: pr.url },
+    });
+    await this.to('FAILED', `the pipeline failed on pull request #${pr.number}: ${names}`, {
+      url: pr.url,
+      log: log.slice(-3_000),
+    });
   }
 
   /** Evidence summary for the PR description (factual, redacted; no agent self-assessment). */
@@ -356,6 +405,8 @@ export class TaskMerge {
       scanners: this.project.scanners,
       change: { repoPath: path, base: `${mergeSha}^1`, head: mergeSha },
       scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
+      quality: this.project.quality,
+      acceptedTests: this.task.acceptedTests,
     });
     const missing = unavailableGates(results);
     if (missing.length) throw new FactoryError('GATE_UNAVAILABLE', missing.map((r) => r.summary).join('; '));

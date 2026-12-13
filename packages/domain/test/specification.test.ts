@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { AgentRoleSchema, type ArchitectureDesign, type ProductSpec } from '@factory/contracts';
+import {
+  ArchitectureDesignSchema,
+  AgentRoleSchema,
+  type ArchitectureDesign,
+  type ProductSpec,
+} from '@factory/contracts';
 import {
   ROLES,
   canTransitionSpecification,
   roleInstructions,
+  specificationChanges,
   unsafePathReason,
   validatePlan,
 } from '../src/index.js';
@@ -15,6 +21,7 @@ const req = (id: string, priority: 'must' | 'should' = 'must') => ({
   priority,
   acceptanceCriteria: ['x'],
   rationale: '',
+  sources: [],
 });
 const spec = (ids: Array<[string, 'must' | 'should']>): ProductSpec => ({
   title: 't',
@@ -43,13 +50,9 @@ const task = (
   dependsOn,
   requirementIds,
 });
-const design = (tasks: ArchitectureDesign['tasks']): ArchitectureDesign => ({
-  summary: 's',
-  components: [],
-  decisions: [],
-  risks: [],
-  tasks,
-});
+/** A design as stored before the detailed format: only the plan is checked. */
+const design = (tasks: object[]): ArchitectureDesign =>
+  ArchitectureDesignSchema.parse({ summary: 's', components: [], decisions: [], risks: [], tasks });
 
 describe('plan validation', () => {
   it('accepts an acyclic plan covering every must requirement', () => {
@@ -126,5 +129,24 @@ describe('agent organization', () => {
     for (const id of ['product-manager', 'business-analyst', 'solution-architect'] as const)
       expect(ROLES[id]).toMatchObject({ modes: ['specify'], sandbox: 'read-only' });
     expect(roleInstructions('business-analyst')).toContain('Not your responsibility');
+  });
+});
+
+describe('differences between two versions', () => {
+  it('ignores the order of keys inside nested values', () => {
+    const product = spec([['FR-1', 'must']]);
+    const a = design([
+      { ...task('a', ['FR-1']), complexity: { size: 'small', reason: 'r', uncertainty: 'low' } },
+    ]);
+    const b = design([
+      { ...task('a', ['FR-1']), complexity: { size: 'small', reason: 'r', uncertainty: 'low' } },
+    ]);
+    b.tasks[0]!.complexity = { uncertainty: 'low', reason: 'r', size: 'small' };
+    const content = (d: ArchitectureDesign) => ({ product, design: d, answers: [] });
+    expect(specificationChanges(content(a), content(b))).toEqual([]);
+    b.tasks[0]!.complexity = { uncertainty: 'high', reason: 'r', size: 'small' };
+    expect(specificationChanges(content(a), content(b))).toMatchObject([
+      { area: 'task', field: 'complexity' },
+    ]);
   });
 });

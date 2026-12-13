@@ -1,15 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScannerSetting } from '@factory/contracts';
@@ -26,6 +17,7 @@ import {
   semgrepRules,
   type ChangeRange,
 } from '@factory/quality-gates';
+import { repository } from '../../code-index/test/support.js';
 
 const FAKE_DOCKER = fileURLToPath(new URL('../../../tests/fixtures/scanner-bin/docker', import.meta.url));
 const lock = (v: string) => JSON.stringify({ packages: { 'node_modules/lodash': { version: v } } });
@@ -46,40 +38,21 @@ afterEach(() => {
 });
 const misbehave = (mode: string) => writeFileSync(join(tmp, 'scanner-mode'), mode);
 
-/** A repository with one commit per file set (null deletes a file); returns the last two commits. */
-function repo(...commits: Array<Record<string, string | null>>): ChangeRange {
-  const repoPath = mkdtempSync(join(tmp, 'repo-'));
-  const git = (...a: string[]) =>
-    execFileSync(
-      'git',
-      ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', repoPath, ...a],
-      { encoding: 'utf8' },
-    ).trim();
-  git('init', '-q');
-  const shas = commits.map((files) => {
-    for (const [p, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(repoPath, p)), { recursive: true });
-      if (text === null) rmSync(join(repoPath, p));
-      else writeFileSync(join(repoPath, p), text);
-    }
-    git('add', '-A');
-    git('commit', '-qm', 'c', '--allow-empty');
-    return git('rev-parse', 'HEAD');
-  });
-  return { repoPath, base: shas.at(-2)!, head: shas.at(-1)! };
-}
+const repo = async (...commits: Array<Record<string, string | null>>): Promise<ChangeRange> =>
+  (await repository(...commits)).change;
 const opts = () => ({ scratchRoot: join(tmp, 'scratch'), docker: FAKE_DOCKER });
 const code = (r: ChangeRange) => scanCode(r, { ...opts(), cacheDir: join(tmp, 'cache'), fetcher: rules });
 
 describe('gate E: dependency scan', () => {
   it('reports a vulnerable version the change adds, and blocks or warns as configured', async () => {
     const scan = await scanDependencies(
-      repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.15') }),
+      await repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.15') }),
       opts(),
     );
     expect(scan.introduced).toEqual([
       {
         id: 'GHSA-35jh-r3h4-6jhm',
+        subject: 'lodash',
         severity: 'high',
         detail: 'lodash 4.17.15 has GHSA-35jh-r3h4-6jhm (CVE-2021-23337), high 7.2, in package-lock.json',
       },
@@ -97,32 +70,35 @@ describe('gate E: dependency scan', () => {
   });
 
   it('does not block on a vulnerability the project already had', async () => {
-    const r = repo({ 'package-lock.json': lock('4.17.15') }, { 'package-lock.json': `${lock('4.17.15')} ` });
+    const r = await repo(
+      { 'package-lock.json': lock('4.17.15') },
+      { 'package-lock.json': `${lock('4.17.15')} ` },
+    );
     expect(await scanDependencies(r, opts())).toMatchObject({ status: 'ok', introduced: [] });
   });
 
   it('contacts nobody when no lockfile changed', async () => {
     misbehave('offline');
-    const r = repo({ 'package-lock.json': lock('4.17.15') }, { 'src/a.js': '1' });
+    const r = await repo({ 'package-lock.json': lock('4.17.15') }, { 'src/a.js': '1' });
     expect(await scanDependencies(r, opts())).toMatchObject({ status: 'ok', introduced: [], notes: [] });
   });
 
   it('warns when a manifest changes without a lockfile, also in a workspace', async () => {
-    const r = repo({ 'a.txt': 'x' }, { 'package.json': '{"dependencies":{"lodash":"*"}}' });
+    const r = await repo({ 'a.txt': 'x' }, { 'package.json': '{"dependencies":{"lodash":"*"}}' });
     const scan = await scanDependencies(r, opts());
     expect(scannerGate('dependency scan', block, scan)).toMatchObject({
       status: 'WARNING',
       blocking: false,
       summary: expect.stringContaining('package.json changed but has no lockfile'),
     });
-    const ws = repo({ 'package-lock.json': lock('1') }, { 'packages/a/package.json': '{}' });
+    const ws = await repo({ 'package-lock.json': lock('1') }, { 'packages/a/package.json': '{}' });
     expect((await scanDependencies(ws, opts())).notes).toEqual([]);
   });
 
   it.each(['offline', 'silent'])('never reports a scan that did not happen as clean (%s)', async (mode) => {
     misbehave(mode);
     const scan = await scanDependencies(
-      repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.21') }),
+      await repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.21') }),
       opts(),
     );
     expect(scan.status).toBe('unavailable');
@@ -159,7 +135,7 @@ describe('gate E: dependency scan', () => {
 
 describe('gate E: code scan', () => {
   it('finds a new unsafe pattern and cannot be hidden from by the change itself', async () => {
-    const r = repo(
+    const r = await repo(
       { 'a.js': 'ok()\n' },
       { 'a.js': 'ok()\neval(x) // nosemgrep\n', '.semgrepignore': 'a.js\n', 'sub/.semgrepignore': '*' },
     );
@@ -174,22 +150,22 @@ describe('gate E: code scan', () => {
 
   it('an old problem that moved or was renamed is not new; a second copy is', async () => {
     const old = { 'a.js': 'eval(x)\n' };
-    expect((await code(repo(old, { 'a.js': null, 'b.js': '\n\n  eval(x)\n' }))).introduced).toEqual([]);
-    expect((await code(repo(old, { 'a.js': 'eval(x)\neval(x)\n' }))).introduced).toHaveLength(1);
+    expect((await code(await repo(old, { 'a.js': null, 'b.js': '\n\n  eval(x)\n' }))).introduced).toEqual([]);
+    expect((await code(await repo(old, { 'a.js': 'eval(x)\neval(x)\n' }))).introduced).toHaveLength(1);
   });
 
   it('Codex review of PR #83: an unrelated edit on the same line does not make an old problem new', async () => {
-    const r = repo(
+    const r = await repo(
       { 'a.js': 'eval(x); const timeout = 100;\n' },
       { 'a.js': 'const y = 1; eval(x); const timeout = 200;\n' },
     );
     expect((await code(r)).introduced).toEqual([]);
-    const other = repo({ 'a.js': 'eval(x); go();\n' }, { 'a.js': 'eval(z); go();\n' });
+    const other = await repo({ 'a.js': 'eval(x); go();\n' }, { 'a.js': 'eval(z); go();\n' });
     expect((await code(other)).introduced).toHaveLength(1);
   });
 
   it('says what it did not look at', async () => {
-    const scan = await code(repo({ 'a.js': '' }, { 'big.js': 'x'.repeat(1_000_001), 'a.js': 'ok()' }));
+    const scan = await code(await repo({ 'a.js': '' }, { 'big.js': 'x'.repeat(1_000_001), 'a.js': 'ok()' }));
     expect(scan.notes).toEqual(['big.js is larger than 1 MB and was not scanned']);
     expect(scannerGate('code scan', block, scan)).toMatchObject({ status: 'WARNING', blocking: false });
   });
@@ -219,14 +195,18 @@ describe('gate E: code scan', () => {
 
 describe('gate E: scanners in a gate run', () => {
   it('a vulnerable dependency is not treated as a leaked secret, and the evidence names it', async () => {
-    const change = repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.15') });
+    const change = await repo({ 'a.txt': 'x' }, { 'package-lock.json': lock('4.17.15') });
     const results = await runGates({
       workspacePath: change.repoPath,
       artifactDir: join(tmp, 'art'),
       commands: [],
       patch: '+++ b/package-lock.json\n@@ -0,0 +1 @@\n+{}\n',
       docker: FAKE_DOCKER,
-      scanners: { dependencies: block, staticAnalysis: { mode: 'off', minSeverity: 'high' } },
+      scanners: {
+        dependencies: block,
+        staticAnalysis: { mode: 'off', minSeverity: 'high' },
+        infrastructure: { mode: 'off', minSeverity: 'high' },
+      },
       change,
     });
     expect(results.filter((g) => g.gate === 'E').map((g) => g.status)).toEqual(['PASSED', 'FAILED']);

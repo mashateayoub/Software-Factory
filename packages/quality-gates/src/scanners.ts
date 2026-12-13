@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { CommandEvidence, GateResult, ScannerSeverity, ScannerSetting } from '@factory/contracts';
+import { readBlobs, readTree, type Tree, type TreeFile } from '@factory/code-index';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
 
 /*
@@ -26,6 +27,10 @@ export interface ChangeRange {
 
 export interface ScanFinding {
   id: string;
+  /** The package, file or image it is in. */
+  subject: string;
+  /** The files to change, when the subject is not one itself. */
+  files?: string[];
   severity: ScannerSeverity;
   /** Where and what, for a person and for the repairing agent. */
   detail: string;
@@ -50,34 +55,21 @@ export interface ScanOptions {
 
 const RANK: Record<ScannerSeverity, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 
-interface TreeFile {
-  path: string;
-  oid: string;
-  size: number;
-}
-
-async function git(repoPath: string, args: string[]): Promise<string> {
-  const r = await runProcess(['git', '-C', repoPath, ...args], { env: minimalEnv(), timeoutMs: 60_000 });
-  if (r.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(-300)}`);
-  return r.stdout;
-}
-
-/** Regular files of a commit. Symlinks and submodules are left out: a link could point outside. */
-async function tree(repoPath: string, sha: string): Promise<Map<string, TreeFile>> {
-  const files = new Map<string, TreeFile>();
-  for (const line of (await git(repoPath, ['ls-tree', '-r', '-z', '--long', sha])).split('\0')) {
-    const m = /^100(?:644|755) blob ([0-9a-f]+)\s+(\d+)\t([\s\S]+)$/.exec(line);
-    if (m) files.set(m[3]!, { path: m[3]!, oid: m[1]!, size: Number(m[2]) });
-  }
-  return files;
-}
-
 /** Copy committed files (never the working tree) into `<scratch>/<side>/<path>`. */
-async function materialize(repoPath: string, files: Iterable<TreeFile>, dir: string): Promise<void> {
+export async function materialize(
+  repoPath: string,
+  files: readonly TreeFile[],
+  dir: string,
+  transform: (text: string) => string = (t) => t,
+): Promise<void> {
+  const contents = await readBlobs(
+    repoPath,
+    files.map((f) => f.oid),
+  );
   for (const f of files) {
     const to = join(dir, f.path);
     await mkdir(dirname(to), { recursive: true });
-    await writeFile(to, await git(repoPath, ['cat-file', 'blob', f.oid]));
+    await writeFile(to, transform(contents.get(f.oid)!));
   }
 }
 
@@ -88,7 +80,7 @@ function scannerUser(): string {
   return uid !== undefined && gid !== undefined && uid !== 0 ? `${uid}:${gid}` : '65534:65534';
 }
 
-async function withScratch<T>(opts: ScanOptions, fn: (dir: string) => Promise<T>): Promise<T> {
+export async function withScratch<T>(opts: ScanOptions, fn: (dir: string) => Promise<T>): Promise<T> {
   await mkdir(opts.scratchRoot, { recursive: true });
   const dir = await mkdtemp(join(opts.scratchRoot, 'scan-'));
   try {
@@ -100,11 +92,13 @@ async function withScratch<T>(opts: ScanOptions, fn: (dir: string) => Promise<T>
 }
 
 /** A read-only, unprivileged container that sees only the scratch directory. */
-function scanContainer(o: {
+export function scanContainer(o: {
   docker: string;
   network: 'none' | 'bridge';
   memory: string;
   mounts: Array<[source: string, target: string]>;
+  /** Writable directories, e.g. a vulnerability database kept between runs. */
+  writable?: Array<[source: string, target: string]>;
   env?: Record<string, string>;
   workdir: string;
   image: string;
@@ -133,6 +127,7 @@ function scanContainer(o: {
     'software-factory=scanner',
     ...Object.entries(o.env ?? {}).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
     ...o.mounts.flatMap(([s, t]) => ['--mount', `type=bind,source=${s},target=${t},readonly`]),
+    ...(o.writable ?? []).flatMap(([s, t]) => ['--mount', `type=bind,source=${s},target=${t}`]),
     '-w',
     o.workdir,
     o.image,
@@ -140,7 +135,7 @@ function scanContainer(o: {
   ];
 }
 
-const emptyEvidence = (name: string, stdoutTail = ''): CommandEvidence => ({
+export const emptyEvidence = (name: string, stdoutTail = ''): CommandEvidence => ({
   name,
   argv: [],
   exitCode: 0,
@@ -150,7 +145,7 @@ const emptyEvidence = (name: string, stdoutTail = ''): CommandEvidence => ({
   stderrTail: '',
 });
 
-const unavailable = (name: string, reason: string, evidence?: CommandEvidence): ScanOutcome => ({
+export const unavailable = (name: string, reason: string, evidence?: CommandEvidence): ScanOutcome => ({
   status: 'unavailable',
   introduced: [],
   notes: [],
@@ -238,6 +233,7 @@ export function introducedVulnerabilities(report: OsvReport): ScanFinding[] {
           const id = g.ids?.[0] ?? ids[0] ?? 'unknown';
           head.set(`${where} ${ids.join(' ')}`, {
             id,
+            subject: p.package?.name ?? path ?? 'unknown',
             severity,
             detail: `${p.package?.name} ${p.package?.version} has ${id}${cve && cve !== id ? ` (${cve})` : ''}, ${severity}${g.max_severity ? ` ${g.max_severity}` : ''}, in ${path}`,
           });
@@ -258,10 +254,13 @@ export function introducedVulnerabilities(report: OsvReport): ScanFinding[] {
  */
 export async function scanDependencies(range: ChangeRange, opts: ScanOptions): Promise<ScanOutcome> {
   const name = 'dependency-scan';
-  let base: Map<string, TreeFile>;
-  let head: Map<string, TreeFile>;
+  let base: Tree;
+  let head: Tree;
   try {
-    [base, head] = await Promise.all([tree(range.repoPath, range.base), tree(range.repoPath, range.head)]);
+    [base, head] = await Promise.all([
+      readTree(range.repoPath, range.base),
+      readTree(range.repoPath, range.head),
+    ]);
   } catch (e) {
     return unavailable(name, (e as Error).message);
   }
@@ -279,7 +278,7 @@ export async function scanDependencies(range: ChangeRange, opts: ScanOptions): P
       }
     })
     .map((path) => `${path} changed but has no lockfile, so its dependency versions were not checked`);
-  const locks = (t: Map<string, TreeFile>) => [...t.values()].filter((f) => isLockfile(f.path));
+  const locks = (t: Tree) => [...t.values()].filter((f) => isLockfile(f.path));
   if (!locks(head).some((f) => changed(f.path)))
     return {
       status: 'ok',
@@ -396,7 +395,12 @@ export function introducedCodeFindings(
     const id = x.r.check_id.split('.').pop() ?? x.r.check_id;
     const severity = SEMGREP_SEVERITY[x.r.extra.severity ?? ''] ?? 'high';
     const message = (x.r.extra.message ?? '').replace(/\s+/g, ' ').slice(0, 300);
-    out.push({ id, severity, detail: `${id}, ${severity}, at ${x.path}:${x.r.start.line}: ${message}` });
+    out.push({
+      id,
+      subject: x.path!,
+      severity,
+      detail: `${id}, ${severity}, at ${x.path}:${x.r.start.line}: ${message}`,
+    });
   }
   return out;
 }
@@ -460,12 +464,12 @@ export async function scanCode(
   const name = 'code-scan';
   try {
     const [base, head] = await Promise.all([
-      tree(range.repoPath, range.base),
-      tree(range.repoPath, range.head),
+      readTree(range.repoPath, range.base),
+      readTree(range.repoPath, range.head),
     ]);
     const differs = (f: TreeFile) => base.get(f.path)?.oid !== head.get(f.path)?.oid;
     // A .semgrepignore in the change could hide the change from the scan, so it is never copied.
-    const pick = (t: Map<string, TreeFile>) =>
+    const pick = (t: Tree) =>
       [...t.values()].filter((f) => differs(f) && basename(f.path) !== '.semgrepignore');
     const large = pick(head).filter((f) => f.size > MAX_SOURCE_BYTES);
     const small = (f: TreeFile) => f.size <= MAX_SOURCE_BYTES;

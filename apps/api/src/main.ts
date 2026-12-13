@@ -39,6 +39,12 @@ const prSync =
   process.env.FACTORY_WORKER !== '0' && prSyncMs > 0
     ? setInterval(() => void container.service.syncPullRequests().catch(() => undefined), prSyncMs)
     : null;
+// Approvals nobody decided in time must not look open until someone happens to click on them.
+const expiry =
+  process.env.FACTORY_WORKER !== '0'
+    ? setInterval(() => void container.service.expireApprovals().catch(() => undefined), 5 * 60_000)
+    : null;
+if (expiry) void container.service.expireApprovals().catch(() => undefined);
 // Which model and effort each provider runs with, so it never has to be inferred from logs.
 for (const line of describeModelSettings(container.config.modelSettings ?? {}))
   console.log(`models: ${line}`);
@@ -48,6 +54,7 @@ console.log(
 
 const shutdown = async () => {
   if (prSync) clearInterval(prSync);
+  if (expiry) clearInterval(expiry);
   await container.close();
   await app.close();
   process.exit(0);

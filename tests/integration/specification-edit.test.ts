@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentExecutionRequest, ArchitectureDesign, ProductSpec } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
+import { detailed } from '../support/design.js';
 import { createHarness, type Harness } from '../support/harness.js';
 
 const requirement = (id: string, statement: string, criterion: string) => ({
@@ -13,6 +14,7 @@ const requirement = (id: string, statement: string, criterion: string) => ({
   priority: 'must',
   acceptanceCriteria: [criterion],
   rationale: 'core',
+  sources: ['idea'],
 });
 const PRODUCT = {
   title: 'Notes',
@@ -39,13 +41,13 @@ const planned = (ref: string, requirementIds: string[], dependsOn: string[] = []
   dependsOn,
   requirementIds,
 });
-const DESIGN = {
+const DESIGN = detailed({
   summary: 's',
   components: [],
   decisions: [],
   risks: [],
   tasks: [planned('search', ['FR-1']), planned('remove', ['FR-2'], ['search'])],
-} as unknown as ArchitectureDesign;
+});
 const sound = { verdict: 'sound', summary: 'ok', findings: [], edgeCases: [] };
 
 /**

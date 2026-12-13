@@ -25,6 +25,7 @@ import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
 import type { ContextPreview, FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
 import { DiffView } from './DiffView';
+import { TaskPolicy } from './TaskPolicy';
 import { RiskBadge, StatusBadge } from './status';
 
 const RETRYABLE = new Set([
@@ -128,6 +129,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
         </TabsList>
 
         <TabsContent value="overview" className="grid gap-6 pt-4">
+          <TaskPolicy task={t} />
           <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm">
             <Row label="Agents">
               {t.implementerProvider ?? '—'} implements, {t.reviewerProvider ?? '—'} reviews
@@ -253,6 +255,24 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
         </TabsContent>
 
         <TabsContent value="review" className="grid gap-4 pt-4">
+          {t.checks.length > 0 && (
+            <ul aria-label="Pipeline checks" className="grid gap-1 text-sm">
+              {t.checks.map((c) => (
+                <li key={c.name} className="flex items-center gap-2">
+                  <Badge variant="outline" className="font-normal">
+                    {c.state === 'success' ? 'passed' : c.state === 'failure' ? 'failed' : 'running'}
+                  </Badge>
+                  {c.url ? (
+                    <a href={c.url} target="_blank" rel="noreferrer" className="hover:underline">
+                      {c.name}
+                    </a>
+                  ) : (
+                    c.name
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {d.gates.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {d.gates.map((g) => (
@@ -425,12 +445,12 @@ function AgentContext({ taskId }: { taskId: string }) {
       <h3 className="text-sm font-medium">Context for agents</h3>
       {!manifest.length ? (
         <p className="text-sm text-muted-foreground">
-          No project knowledge or related work applies to this task.
+          No project knowledge, related work or code applies to this task.
         </p>
       ) : (
         <ul className="grid gap-1.5" aria-label="Context for agents">
           {manifest.map((m) => (
-            <li key={m.id} className="flex flex-wrap items-baseline gap-2 text-sm">
+            <li key={`${m.id} ${m.kind} ${m.title}`} className="flex flex-wrap items-baseline gap-2 text-sm">
               <Badge variant="outline" className="font-normal capitalize">
                 {m.source === 'history' ? 'Related task' : m.kind}
               </Badge>

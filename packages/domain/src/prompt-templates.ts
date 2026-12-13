@@ -76,7 +76,12 @@ const REVIEW_RUBRIC = [
 ].join('\n');
 
 /** Roles that write specification documents; each has an assignment, criteria and a charter. */
-export const SPECIFICATION_ROLES = ['product-manager', 'business-analyst', 'solution-architect'] as const;
+export const SPECIFICATION_ROLES = [
+  'product-manager',
+  'business-analyst',
+  'solution-architect',
+  'architecture-reviewer',
+] as const;
 export type SpecificationRole = (typeof SPECIFICATION_ROLES)[number];
 
 const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: string[]; criteria: string[] }> = {
@@ -88,6 +93,7 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'Every requirement is one testable statement with at least one acceptance criterion',
       'Priorities use must for what the idea cannot do without, should and could otherwise',
       'Anything uncertain is an assumption or an open question, never an invented fact',
+      'sources says where each requirement comes from: the ids of supplied documents (S1, S2, …) or idea; empty when you derived it yourself',
     ],
   },
   'business-analyst': {
@@ -109,6 +115,26 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'allowedPaths are repository-relative globs as narrow as the task allows; never the whole repository, .git, .env files, absolute paths or ..',
       'dependsOn lists refs of tasks in this plan only, without cycles',
       'Every task lists the requirement ids it implements; every must requirement is covered',
+      'dataModel, api, accessControl, threats, testing and deployment are each filled in, or listed in notApplicable with the reason; a small library usually needs few of them, and nothing is invented to fill one',
+      'components include the people and outside systems that use the solution, and what each one uses',
+      'Endpoints and entities trace to requirements; every endpoint is named by the task that implements it, written as "METHOD /path"',
+      'Every task delivers one user story, and every must requirement belongs to a story; epics only when the stories form several larger goals',
+      'complexity is a relative size with its reason and uncertainty, never a duration',
+      'architectureRules only for boundaries worth enforcing in TypeScript or JavaScript code; usually none',
+    ],
+  },
+  'architecture-reviewer': {
+    content: `${SPEC_HEAD}
+
+Review the design in the context below independently. You did not write it. Read the repository to judge whether it fits.
+
+${SPEC_IDEA}`,
+    variables: SPEC_VARIABLES,
+    criteria: [
+      'blocking is only for a design that would not meet a must requirement, contradicts itself or the existing code, or is unsafe, in a way a realistic user or operator would hit',
+      'A simpler design that meets the same requirements is a finding; a matter of taste is not',
+      'verdict is needs_revision only when there is at least one blocking finding',
+      'Every finding names what it concerns and suggests a concrete change',
     ],
   },
 };

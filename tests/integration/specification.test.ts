@@ -18,6 +18,7 @@ import {
   type FactoryStore,
 } from '@factory/orchestration';
 import { FactoryError, type AgentExecutionRequest } from '@factory/contracts';
+import { detailed } from '../support/design.js';
 import { approve, createHarness, implReport, type Harness } from '../support/harness.js';
 
 const noop = () => ({ structuredOutput: implReport() });
@@ -74,22 +75,23 @@ const task = (ref: string, requirementIds: string[], extra: Record<string, unkno
   ...extra,
 });
 
-const design = (tasks = [task('store', ['FR-1']), task('remove', ['FR-2'], { dependsOn: ['store'] })]) => ({
-  summary: 'Small module in src/',
-  components: [{ name: 'list', responsibility: 'items' }],
-  decisions: [
-    {
-      id: 'ADR-1',
-      title: 'Keep items in memory',
-      context: 'tiny scope',
-      decision: 'an array in src/list.js',
-      consequences: 'no persistence yet',
-      alternatives: ['sqlite'],
-    },
-  ],
-  risks: [],
-  tasks,
-});
+const design = (tasks = [task('store', ['FR-1']), task('remove', ['FR-2'], { dependsOn: ['store'] })]) =>
+  detailed({
+    summary: 'Small module in src/',
+    components: [{ name: 'list', responsibility: 'items', kind: 'module', uses: [] }] as never,
+    decisions: [
+      {
+        id: 'ADR-1',
+        title: 'Keep items in memory',
+        context: 'tiny scope',
+        decision: 'an array in src/list.js',
+        consequences: 'no persistence yet',
+        alternatives: ['sqlite'],
+      },
+    ],
+    risks: [],
+    tasks,
+  });
 
 const sound = { verdict: 'sound', summary: 'ok', findings: [], edgeCases: ['empty name'] };
 

@@ -1,3 +1,16 @@
+import { readFileSync } from 'node:fs';
+
+declare const __FACTORY_VERSION__: string | undefined;
+/** Set when the command is bundled; read from the repository when it runs from source. */
+export const CLI_VERSION =
+  typeof __FACTORY_VERSION__ === 'string'
+    ? __FACTORY_VERSION__
+    : (
+        JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as {
+          version: string;
+        }
+      ).version;
+
 /** Exit codes: stable contract for scripts and CI. */
 export const EXIT = {
   OK: 0,
@@ -33,7 +46,16 @@ export class FactoryClient {
     readonly baseUrl: string,
     private readonly token?: string,
     private readonly actor?: string,
+    private readonly warn: (message: string) => void = (m) => console.error(m),
   ) {}
+
+  private warned = false;
+  /** Commands can be missing or mean something else in another version. */
+  private checkVersion(api: string | null) {
+    if (this.warned || !api || api === CLI_VERSION) return;
+    this.warned = true;
+    this.warn(`warning: this factory command is version ${CLI_VERSION}, but the API is version ${api}`);
+  }
 
   private headers(): Record<string, string> {
     return {
@@ -58,6 +80,7 @@ export class FactoryClient {
         `cannot reach factory API at ${this.baseUrl} (${(e as Error).message}). Start it with: npm run api`,
       );
     }
+    this.checkVersion(res.headers.get('x-factory-version'));
     const text = await res.text();
     const data = text ? (JSON.parse(text) as unknown) : null;
     if (!res.ok) {
@@ -78,6 +101,9 @@ export class FactoryClient {
   }
   patch<T>(path: string, body: unknown) {
     return this.request<T>('PATCH', path, body);
+  }
+  delete<T>(path: string) {
+    return this.request<T>('DELETE', path);
   }
 
   /** Follow the SSE stream, invoking `onEvent` for each event until `signal` aborts. */

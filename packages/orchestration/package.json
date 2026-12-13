@@ -7,11 +7,13 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@factory/code-index": "*",
     "@factory/contracts": "*",
     "@factory/domain": "*",
-    "@factory/provider-sdk": "*",
     "@factory/policy-engine": "*",
+    "@factory/provider-sdk": "*",
+    "@factory/quality-gates": "*",
     "@factory/workspace-manager": "*",
-    "@factory/quality-gates": "*"
+    "yaml": "^2.8.1"
   }
 }

@@ -49,6 +49,7 @@ const scanDeps = (h: Harness, mode: 'warn' | 'block') =>
       scanners: {
         dependencies: { mode, minSeverity: 'high' },
         staticAnalysis: { mode: 'off', minSeverity: 'high' },
+        infrastructure: { mode: 'off', minSeverity: 'high' },
       },
     },
     'me',
