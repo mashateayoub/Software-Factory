@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import type { ArchitectureRule } from '@factory/contracts';
+import {
+  architectureViolations,
+  indexCommit,
+  introducedViolations,
+  isTestFile,
+  readBlobs,
+  readTree,
+  testCases,
+  weakenedTests,
+} from '@factory/code-index';
+import { repository } from './support.js';
+
+describe('reading a commit', () => {
+  it('reads blobs byte for byte, also with multi-byte text, empty files and odd names', async () => {
+    const { repoPath, shas } = repository({ 'a é.txt': 'héllo → ✓\n', 'empty.txt': '', 'b.txt': 'x' });
+    const tree = await readTree(repoPath, shas[0]!);
+    expect([...tree.keys()].sort()).toEqual(['a é.txt', 'b.txt', 'empty.txt']);
+    const blobs = await readBlobs(
+      repoPath,
+      [...tree.values()].map((f) => f.oid),
+    );
+    expect([...tree.values()].map((f) => blobs.get(f.oid)).sort()).toEqual(['', 'héllo → ✓\n', 'x']);
+  });
+
+  it('resolves relative, workspace, alias and external imports, and finds symbols', async () => {
+    const { repoPath, shas } = repository({
+      'packages/core/package.json': '{"name":"@x/core","exports":{".":"./src/index.ts"}}',
+      'packages/core/src/index.ts': "export { add } from './math.js';\n",
+      'packages/core/src/math.ts':
+        'function add(a: number) { return a; }\nexport { add };\nexport class Sum { total() {} }\nexport const inc = () => 1;\n',
+      'app/tsconfig.json': '{ // comment\n "compilerOptions": { "paths": { "@/*": ["./src/*"] }, }, }',
+      'app/src/main.tsx':
+        "import { add } from '@x/core';\nimport ui from '@/ui';\nimport type { X } from '../../packages/core/src/math';\nimport express from 'express';\nconst y = await import('./lazy.js');\n",
+      'app/src/ui/index.ts': 'export default 1;',
+      'app/src/lazy.ts': '',
+      'node_modules/z/index.js': "import 'nope';",
+    });
+    const index = await indexCommit(repoPath, shas[0]!);
+    expect(index.modules.get('app/src/main.tsx')!.imports.map((i) => i.target)).toEqual([
+      'packages/core/src/index.ts',
+      'app/src/ui/index.ts',
+      'packages/core/src/math.ts',
+      'npm:express',
+      'app/src/lazy.ts',
+    ]);
+    expect(index.importers.get('packages/core/src/math.ts')).toEqual([
+      'app/src/main.tsx',
+      'packages/core/src/index.ts',
+    ]);
+    expect(
+      index.modules
+        .get('packages/core/src/math.ts')!
+        .symbols.map((s) => [s.name, s.kind, s.exported, s.line]),
+    ).toEqual([
+      ['add', 'function', true, 1],
+      ['Sum', 'class', true, 3],
+      ['Sum.total', 'method', false, 3],
+      ['inc', 'function', true, 4],
+    ]);
+    expect(index.modules.has('node_modules/z/index.js')).toBe(false);
+  });
+});
+
+describe('architecture rules', () => {
+  const rule = (r: object) => ({ id: 'r', reason: 'because', ...r }) as ArchitectureRule;
+  const check = async (files: Record<string, string>, ...rules: ArchitectureRule[]) => {
+    const { repoPath, shas } = repository(files);
+    return architectureViolations(await indexCommit(repoPath, shas[0]!), rules);
+  };
+
+  it('forbid, only and entry name the file, line and target', async () => {
+    const files = {
+      'domain/a.ts': "import './b';\nimport '../db/client';\nimport 'express';\n",
+      'domain/b.ts': '',
+      'db/client.ts': '',
+      'db/index.ts': "import './client';\n",
+    };
+    expect(await check(files, rule({ kind: 'forbid', from: ['domain/**'], to: ['db/**'] }))).toEqual([
+      {
+        rule: 'r',
+        file: 'domain/a.ts',
+        line: 2,
+        target: 'db/client.ts',
+        message: 'must not import db/client.ts',
+      },
+    ]);
+    expect(
+      (await check(files, rule({ kind: 'forbid', from: ['domain/**'], to: ['npm:express'] }))).map(
+        (v) => v.line,
+      ),
+    ).toEqual([3]);
+    expect(
+      (await check(files, rule({ kind: 'only', from: ['domain/**'], to: ['shared/**'] }))).map(
+        (v) => v.target,
+      ),
+    ).toEqual(['db/client.ts']);
+    const entry = await check(files, rule({ kind: 'entry', area: 'db/**', entry: ['db/index.ts'] }));
+    expect(entry).toMatchObject([{ file: 'domain/a.ts', target: 'db/client.ts' }]);
+    expect(entry[0]!.message).toContain('import db/index.ts instead');
+  });
+
+  it('finds a cycle once, shows its path, and ignores type-only imports', async () => {
+    const cycle = {
+      'a.ts': "import './b';\n",
+      'b.ts': "import './c';\n",
+      'c.ts': "import './a';\n",
+      'd.ts': "import './a';\n",
+    };
+    const r = rule({ kind: 'no-cycles', within: ['**'] });
+    expect(await check(cycle, r)).toMatchObject([{ message: 'import cycle: a.ts → b.ts → c.ts → a.ts' }]);
+    expect(await check({ ...cycle, 'c.ts': "import type { X } from './a';\n" }, r)).toEqual([]);
+  });
+
+  it('an old violation is not new when its line moves; another one in the same file is', async () => {
+    const r = rule({ kind: 'forbid', from: ['a.ts'], to: ['x/**'] });
+    const { repoPath, shas } = repository(
+      { 'a.ts': "import './x/one';\n", 'x/one.ts': '', 'x/two.ts': '' },
+      { 'a.ts': "\n\nimport './x/one';\nimport './x/two';\n" },
+    );
+    const [base, head] = [await indexCommit(repoPath, shas[0]!), await indexCommit(repoPath, shas[1]!)];
+    expect(
+      introducedViolations(architectureViolations(base, [r]), architectureViolations(head, [r])),
+    ).toMatchObject([{ target: 'x/two.ts', line: 4 }]);
+  });
+});
+
+describe('tests a change weakens', () => {
+  it('reads JavaScript, Python and Go tests', () => {
+    expect(
+      testCases(
+        'a.test.ts',
+        "describe('s', () => { it('one', () => { expect(1).toBe(1); assert.equal(1, 1); }); it.skip('two', () => {}); it.todo('three'); });",
+      ),
+    ).toEqual([
+      { name: 's > one', skipped: false, assertions: 2 },
+      { name: 's > two', skipped: true, assertions: 0 },
+      { name: 's > three', skipped: true, assertions: 0 },
+    ]);
+    expect(
+      testCases(
+        'test_a.py',
+        'def test_one():\n    assert 1\n\n@pytest.mark.skip\ndef test_two():\n    assert 2\n',
+      ),
+    ).toMatchObject([
+      { name: 'test_one', skipped: false },
+      { name: 'test_two', skipped: true },
+    ]);
+    expect(testCases('a_test.go', 'func TestA(t *testing.T) {\n t.Skip()\n}\n')).toMatchObject([
+      { name: 'TestA', skipped: true },
+    ]);
+    expect(['src/a.ts', 'src/latest.ts', 'docs/test.md'].some(isTestFile)).toBe(false);
+    expect(['test/a.js', 'src/a.spec.tsx', 'pkg/test_a.py', 'x_test.go'].every(isTestFile)).toBe(true);
+  });
+
+  it('reports removed, skipped and emptied tests; moving or strengthening one is fine', () => {
+    const file = (path: string, ...tests: Array<[string, number, boolean?]>) => ({
+      path,
+      text: tests
+        .map(([n, a, skip]) => `it${skip ? '.skip' : ''}('${n}', () => { ${'expect(1);'.repeat(a)} });`)
+        .join('\n'),
+    });
+    const base = [file('a.test.js', ['gone', 1], ['off', 1], ['less', 2], ['moved', 1], ['more', 1])];
+    const head = [
+      file('a.test.js', ['off', 1, true], ['less', 1], ['more', 3]),
+      file('b.test.js', ['moved', 1]),
+    ];
+    expect(weakenedTests(base, head).map((w) => [w.kind, w.name])).toEqual([
+      ['removed', 'gone'],
+      ['skipped', 'off'],
+      ['fewer-assertions', 'less'],
+    ]);
+    expect(weakenedTests(base, base)).toEqual([]);
+  });
+});

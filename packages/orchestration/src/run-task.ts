@@ -28,7 +28,7 @@ import {
   type ReviewResult,
   type TaskState,
 } from '@factory/contracts';
-import { ACTIVE_STATES, transition } from '@factory/domain';
+import { ACTIVE_STATES, transition, uncoveredTestTypes, unmetRequirements } from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import {
@@ -405,6 +405,7 @@ class TaskRun {
 
   async execute(): Promise<TaskRecord> {
     try {
+      await this.checkPolicy();
       await this.route();
       this.prompts = await RunPrompts.forRun(this.deps.store, this.task.id, this.task.runNumber);
       await this.acquireWorkspace();
@@ -458,6 +459,42 @@ class TaskRun {
       throw new StopRun();
     }
     this.task = await this.deps.store.updateTask(this.task.id, { reviewCycles: cycle + 1 });
+  }
+
+  /**
+   * What the task's risk level requires, checked before any agent starts (ADR 0021). A task that already
+   * has a workspace is past this point: a policy changed meanwhile applies to its next run.
+   */
+  private async checkPolicy() {
+    if (this.task.state !== 'READY' || this.project.quality.risk.mode !== 'enforce') return;
+    const unmet = unmetRequirements(this.task, this.project);
+    if (!unmet.length) return;
+    await this.to(
+      'BLOCKED',
+      `policy: ${unmet.map((u) => u.message).join('; ')}. Configure this (or correct the risk), then retry`,
+      { unmet },
+    );
+    throw new StopRun();
+  }
+
+  /** Policy gaps that do not stop the task: the approver has to see them. */
+  private policyWarnings(): GateResult[] {
+    const unmet =
+      this.project.quality.risk.mode === 'advise' ? unmetRequirements(this.task, this.project) : [];
+    const types = uncoveredTestTypes(this.project.quality.tests.matrix, this.project.gates);
+    const warning = (gate: GateResult['gate'], summary: string): GateResult => ({
+      gate,
+      status: 'WARNING',
+      summary,
+      blocking: false,
+      evidence: [],
+    });
+    return [
+      ...(unmet.length ? [warning('A', `policy — ${unmet.map((u) => u.message).join('; ')}`)] : []),
+      ...(types.length
+        ? [warning('D', `testing — required for this project but not configured: ${types.join(', ')}`)]
+        : []),
+    ];
   }
 
   private async route() {
@@ -1058,6 +1095,7 @@ class TaskRun {
       await this.to('VALIDATING', 'running deterministic quality gates', { cycle });
       // Gates run in the project's sandbox; gate E scans what this change adds for secrets.
       const { patch, headSha } = await this.deps.workspaces.diff(this.ws!);
+      let weakened: string[] = [];
       const results: GateResult[] = await runGates({
         workspacePath: this.ws!.path,
         commands: this.project.gates,
@@ -1067,7 +1105,13 @@ class TaskRun {
         scanners: this.project.scanners,
         change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head: headSha },
         scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
+        quality: this.project.quality,
+        acceptedTests: this.task.acceptedTests,
+        onWeakenedTests: (open) => (weakened = open.map((w) => w.id)),
       });
+      results.push(...this.policyWarnings());
+      if (JSON.stringify(weakened) !== JSON.stringify(this.task.weakenedTests))
+        this.task = await this.deps.store.updateTask(this.task.id, { weakenedTests: weakened });
       // A required scanner that could not run says nothing about the code: no agent can repair it and
       // no one may approve past it. The job retries from this step; nothing is checkpointed.
       // Except when a secret leaked: that commit must leave the history now, so the repair goes first

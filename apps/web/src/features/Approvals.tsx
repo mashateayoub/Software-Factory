@@ -94,6 +94,7 @@ function ApprovalItem(props: {
   const gates = a.evidence.gates ?? [];
   const review = a.evidence.review;
   const warnings = gates.filter((g) => g.summary);
+  const override = a.evidence.riskReasons?.find((r) => r.startsWith('explicit override: '));
   return (
     <article aria-label={`Approval for ${name}`} className="rounded-lg border bg-card p-4 shadow-xs">
       <button
@@ -121,6 +122,11 @@ function ApprovalItem(props: {
       </dl>
       <div className="mt-3 flex flex-wrap gap-1.5">
         <RiskBadge risk={a.risk} />
+        {override && (
+          <Badge variant="outline" className="border-status-attention/60 font-normal">
+            Risk set by hand: {override.replace('explicit override: ', '').replace('->', '→')}
+          </Badge>
+        )}
         {gates.map((g) => (
           <Badge key={g.gate} variant="outline" className="font-normal">
             Gate {g.gate}: {g.status.toLowerCase().replace('_', ' ')}

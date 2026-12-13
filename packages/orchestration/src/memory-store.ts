@@ -65,7 +65,9 @@ export class InMemoryFactoryStore implements FactoryStore {
   }
   async updateProject(
     id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
+    patch: Partial<
+      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
+    >,
   ) {
     const p = this.projects.get(id);
     if (!p) throw new FactoryError('NOT_FOUND', `project ${id}`);
@@ -101,6 +103,9 @@ export class InMemoryFactoryStore implements FactoryStore {
       worktreePath: null,
       pullRequestUrl: null,
       pullRequestNumber: null,
+      operationalPlan: null,
+      weakenedTests: [],
+      acceptedTests: [],
       createdAt: iso(),
       updatedAt: iso(),
     };

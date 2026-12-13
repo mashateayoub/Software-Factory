@@ -70,6 +70,8 @@ model Project {
   sandbox        Json     @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
   /// Scanners — dependency and static-analysis scans of each change (ADR 0018)
   scanners       Json     @default("{\"dependencies\":{\"mode\":\"off\",\"minSeverity\":\"high\"},\"staticAnalysis\":{\"mode\":\"off\",\"minSeverity\":\"high\"}}")
+  /// Quality — architecture rules, test policy, risk policy (ADR 0021). Existing projects are only advised.
+  quality        Json     @default("{\"architecture\":{\"mode\":\"off\",\"rules\":[]},\"tests\":{\"matrix\":[],\"weakened\":\"warn\"},\"risk\":{\"mode\":\"advise\",\"extra\":{\"low\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"medium\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"high\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"critical\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false}}}}")
   createdAt      DateTime @default(now())
 
   tasks          Task[]
@@ -148,6 +150,11 @@ model Task {
   /// Traceability: the approved specification and requirement ids this task implements
   specificationId     String?   @db.Uuid
   requirementIds      Json      @default("[]")
+  /// OperationalPlan: steps, rollback, verification; needed before a critical task starts
+  operationalPlan     Json?
+  /// Weakened tests the last gate run left open, and those a person accepted (ids)
+  weakenedTests       Json      @default("[]")
+  acceptedTests       Json      @default("[]")
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 

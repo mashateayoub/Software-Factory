@@ -21,6 +21,18 @@ export const CommandEvidenceSchema = z.object({
   stdoutTail: z.string(),
   stderrTail: z.string(),
   artifactPath: z.string().optional(),
+  /** What the tests did, read from their report or their output. */
+  tests: z
+    .object({
+      total: z.number().int(),
+      passed: z.number().int(),
+      failed: z.number().int(),
+      skipped: z.number().int(),
+      failures: z.array(z.string()),
+    })
+    .optional(),
+  /** Changed lines the tests executed, of the changed lines the coverage report knows. */
+  coverage: z.object({ covered: z.number().int(), total: z.number().int() }).optional(),
 });
 export type CommandEvidence = z.infer<typeof CommandEvidenceSchema>;
 

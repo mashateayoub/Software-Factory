@@ -1,6 +1,17 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Cpu, Factory, FileText, FileUp, Moon, MoreHorizontal, Plus, Settings, Sun } from 'lucide-react';
+import {
+  Cpu,
+  Factory,
+  FileText,
+  FileUp,
+  Moon,
+  MoreHorizontal,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react';
 import { Toaster } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,6 +39,7 @@ import { Board } from './features/Board';
 import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dialogs';
 import { ModelSettingsDialog } from './features/ModelSettings';
 import { PromptsDialog } from './features/Prompts';
+import { QualityDialog } from './features/Quality';
 
 // Views that are not on screen at first load are fetched when first shown.
 const DependencyGraph = lazy(() =>
@@ -68,7 +80,9 @@ export function App() {
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
-  const [dialog, setDialog] = useState<'new' | 'import' | 'settings' | 'models' | 'prompts' | null>(null);
+  const [dialog, setDialog] = useState<
+    'new' | 'import' | 'settings' | 'models' | 'prompts' | 'quality' | null
+  >(null);
 
   const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
   const project = list.find((p) => p.id === projectId) ?? list[0] ?? null;
@@ -186,6 +200,9 @@ export function App() {
               <DropdownMenuItem disabled={!project} onSelect={() => setDialog('settings')}>
                 <Settings /> Project settings
               </DropdownMenuItem>
+              <DropdownMenuItem disabled={!project} onSelect={() => setDialog('quality')}>
+                <ShieldCheck /> Quality policy
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setDialog('models')}>
                 <Cpu /> Models and effort
               </DropdownMenuItem>
@@ -256,6 +273,9 @@ export function App() {
           onOpenChange={(o) => setDialog(o ? 'settings' : null)}
           project={project}
         />
+      )}
+      {project && dialog === 'quality' && (
+        <QualityDialog project={project} onOpenChange={(o) => setDialog(o ? 'quality' : null)} />
       )}
       <PromptsDialog open={dialog === 'prompts'} onOpenChange={(o) => setDialog(o ? 'prompts' : null)} />
       <ModelSettingsDialog open={dialog === 'models'} onOpenChange={(o) => setDialog(o ? 'models' : null)} />

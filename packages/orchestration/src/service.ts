@@ -16,6 +16,7 @@ import {
   ProjectCreateSchema,
   ProjectUpdateSchema,
   SpecificationCreateSchema,
+  OperationalPlanInputSchema,
   SpecificationApprovalSchema,
   SpecificationDecisionSchema,
   SpecificationEditInputSchema,
@@ -31,12 +32,15 @@ import {
 import {
   ROLES,
   assertSpecificationTransition,
+  STACK_FILES,
   classifyRisk,
+  proposeTestMatrix,
   humanDecisions,
   specificationChanges,
   topologicalOrder,
   transition,
 } from '@factory/domain';
+import { readBlobs, readTree } from '@factory/code-index';
 import { git } from '@factory/workspace-manager';
 import { ensurePrompts } from './prompts.js';
 import { makeEvent, type EventBus } from './events.js';
@@ -139,6 +143,7 @@ export class FactoryService {
       budget: p.budget,
       sandbox: p.sandbox,
       scanners: p.scanners,
+      quality: p.quality,
     });
     await this.publishAudit(
       makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
@@ -152,11 +157,18 @@ export class FactoryService {
 
   /** Change scheduling or budget. Turning auto-run on starts the project's READY tasks. */
   async updateProject(id: string, input: unknown, actor: string): Promise<ProjectRecord> {
-    const patch = ProjectUpdateSchema.parse(input);
+    const { quality, ...patch } = ProjectUpdateSchema.parse(input);
     const before = await this.getProject(id);
-    const project = await this.store.updateProject(id, patch);
+    const project = await this.store.updateProject(id, {
+      ...patch,
+      // Section by section: rules edited in one place never reset the test or risk policy.
+      ...(quality ? { quality: { ...before.quality, ...quality } } : {}),
+    });
     await this.publishAudit(
-      makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, { ...patch }),
+      makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, {
+        ...patch,
+        ...(quality ? { quality } : {}),
+      }),
     );
     if (project.scheduling.autoRun && !before.scheduling.autoRun)
       for (const t of await this.store.listTasks({ projectId: id, state: 'READY' }))
@@ -722,6 +734,103 @@ export class FactoryService {
     const next = await this.moveSpecification(spec, 'CANCELLED', actor, 'cancelled');
     await this.specifications?.cancel(id);
     return next;
+  }
+
+  /** The kinds of test the project seems to need, from the files on its default branch. Changes nothing. */
+  async proposeTests(projectId: string) {
+    const project = await this.getProject(projectId);
+    const tree = await readTree(project.repositoryPath, project.defaultBranch);
+    const files = [...tree.values()].filter(
+      (f) => STACK_FILES.test(f.path) && !f.path.split('/').includes('node_modules') && f.size < 1_000_000,
+    );
+    const contents = await readBlobs(
+      project.repositoryPath,
+      files.map((f) => f.oid),
+    );
+    const proposal = proposeTestMatrix(
+      files.map((f) => ({ path: f.path, text: contents.get(f.oid)! })),
+      [...tree.keys()],
+    );
+    return {
+      ...proposal,
+      configured: project.gates.filter((g) => g.gate === 'D' && g.type).map((g) => g.type),
+      confirmed: project.quality.tests.matrix,
+    };
+  }
+
+  /** What a critical change will do, how it is verified and how it is undone. Replacing it needs a new approval. */
+  async attachOperationalPlan(taskId: string, actor: string, input: unknown) {
+    const plan = OperationalPlanInputSchema.parse(input);
+    const task = await this.getTask(taskId);
+    if (!['READY', 'BLOCKED', 'PLANNED', 'SPECIFIED'].includes(task.state))
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${task.key} is ${task.state}: too late for an operational plan`,
+      );
+    const updated = await this.store.updateTask(taskId, {
+      operationalPlan: {
+        ...plan,
+        attachedBy: actor,
+        attachedAt: new Date().toISOString(),
+        approvedBy: null,
+        approvedAt: null,
+      },
+    });
+    await this.publishAudit(
+      makeEvent(
+        'task.operational_plan.attached',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, ...plan },
+      ),
+    );
+    return updated;
+  }
+
+  async approveOperationalPlan(taskId: string, actor: string) {
+    const task = await this.getTask(taskId);
+    const plan = task.operationalPlan;
+    if (!plan) throw new FactoryError('VALIDATION_FAILED', `${task.key} has no operational plan`);
+    if (plan.approvedAt) return task;
+    const updated = await this.store.updateTask(taskId, {
+      operationalPlan: { ...plan, approvedBy: actor, approvedAt: new Date().toISOString() },
+    });
+    await this.publishAudit(
+      makeEvent(
+        'task.operational_plan.approved',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, attachedBy: plan.attachedBy },
+      ),
+    );
+    return updated;
+  }
+
+  /** A person accepts that tests were removed, skipped or weakened: exactly the listed ones, nothing later. */
+  async acceptWeakenedTests(taskId: string, actor: string, input: unknown) {
+    const { tests, reason } = z
+      .object({ tests: z.array(z.string().min(1)).min(1), reason: z.string().trim().min(1).max(2000) })
+      .parse(input);
+    const task = await this.getTask(taskId);
+    const unknown = tests.filter((t) => !task.weakenedTests.includes(t));
+    if (unknown.length)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `not a weakened test of ${task.key}: ${unknown.join(', ')}`,
+      );
+    const updated = await this.store.updateTask(taskId, {
+      acceptedTests: [...new Set([...task.acceptedTests, ...tests])],
+      weakenedTests: task.weakenedTests.filter((t) => !tests.includes(t)),
+    });
+    await this.publishAudit(
+      makeEvent(
+        'task.tests.accepted',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, tests, reason },
+      ),
+    );
+    return updated;
   }
 
   async getTask(id: string) {

@@ -196,6 +196,7 @@ test('project settings: security scans are saved and shown again', async ({ page
   expect(saved.scanners).toEqual({
     dependencies: { mode: 'block', minSeverity: 'medium' },
     staticAnalysis: { mode: 'off', minSeverity: 'high' },
+    infrastructure: { mode: 'off', minSeverity: 'high' },
   });
 
   dialog = await open();
@@ -442,4 +443,53 @@ test('specification: edit it before approval, and approve exactly what was edite
   expect(task.allowedPaths).toEqual(['src/small.js']);
   expect(task.description).toContain('it is fast');
   expect(task.description).toContain('Answer: Yes, under a second');
+});
+
+test('quality policy: confirm the tests a project needs, add a rule, and stop high-risk work that lacks them', async ({
+  page,
+}) => {
+  const open = async () => {
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Quality policy' }).click();
+    return page.getByRole('dialog', { name: 'Quality policy' });
+  };
+  let dialog = await open();
+  await dialog.getByRole('tab', { name: 'Tests' }).click();
+  await expect(dialog.getByRole('list', { name: 'Test matrix' })).toContainText('unit');
+  await dialog.getByRole('button', { name: 'Confirm this list' }).click();
+  await expect(dialog.getByText('Confirmed by a person.')).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Architecture' }).click();
+  await dialog.getByLabel('Files').fill('src/ui/**');
+  await dialog.getByLabel('Targets').fill('src/db/**');
+  await dialog.getByLabel('Reason').fill('UI goes through the API');
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect(dialog.getByRole('list', { name: 'Rules' })).toContainText(
+    'src/ui/** must not import src/db/**',
+  );
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  dialog = await open();
+  await dialog.getByRole('tab', { name: 'Architecture' }).click();
+  await expect(dialog.getByRole('list', { name: 'Rules' })).toContainText('ui-goes-through-the-api');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Critical work needs a plan a person approved; everything missing is named.
+  const pid = await projectId(page);
+  const t = (await (
+    await page.request.post('/tasks', {
+      data: { projectId: pid, ...spec('Delete old records', 'cleanup'), risk: 'critical' },
+    })
+  ).json()) as { id: string };
+  await page.request.post(`/tasks/${t.id}/run`, { data: {} });
+  await page.goto(`/ui/#task/${t.id}`);
+  const sheet = page.getByRole('dialog', { name: 'Delete old records' });
+  await expect(sheet.getByText('Blocked', { exact: true })).toBeVisible();
+  await expect(sheet.getByText(/critical risk needs an integration test command/).first()).toBeVisible();
+  const plan = sheet.getByRole('region', { name: 'Operational plan' });
+  await plan.getByLabel('Steps').fill('Delete in batches');
+  await plan.getByLabel('How it is verified').fill('Counts match');
+  await plan.getByLabel('How it is undone').fill('Restore the backup');
+  await plan.getByRole('button', { name: 'Save plan' }).click();
+  await plan.getByRole('button', { name: 'Approve plan' }).click();
+  await expect(plan).toContainText('Approved by');
 });

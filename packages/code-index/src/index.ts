@@ -1,0 +1,148 @@
+import { posix } from 'node:path';
+import { readBlobs, readTree, type Tree } from './git-tree.js';
+import { isModule, parseModule, type ImportRef, type ModuleInfo } from './modules.js';
+
+export * from './git-tree.js';
+export * from './modules.js';
+export * from './tests.js';
+export * from './architecture.js';
+
+/** Generated or vendored bundles: too large to be worth reading. */
+const MAX_MODULE_BYTES = 1_000_000;
+
+export interface ResolvedImport extends ImportRef {
+  /** Repository path, or null for a package from outside (or a file that does not exist). */
+  path: string | null;
+  /** What a rule matches against: the repository path, or `npm:<package>`. */
+  target: string;
+}
+export interface IndexedModule extends Omit<ModuleInfo, 'imports'> {
+  path: string;
+  imports: ResolvedImport[];
+}
+export interface CodeIndex {
+  sha: string;
+  tree: Tree;
+  modules: ReadonlyMap<string, IndexedModule>;
+  /** Files that import a given file. */
+  importers: ReadonlyMap<string, readonly string[]>;
+}
+
+// Parsed files by content: an unchanged file is never parsed twice, whatever the commit.
+const parsed = new Map<string, ModuleInfo>();
+const MAX_PARSED = 20_000;
+
+const EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
+function resolveFile(base: string, tree: Tree): string | null {
+  const clean = posix.normalize(base);
+  const stem = clean.replace(/\.[cm]?jsx?$/, '');
+  for (const c of [
+    clean,
+    ...EXTENSIONS.map((e) => clean + e),
+    ...(stem !== clean ? EXTENSIONS.map((e) => stem + e) : []), // './x.js' written for './x.ts'
+    ...EXTENSIONS.map((e) => `${clean}/index${e}`),
+  ])
+    if (tree.has(c)) return c;
+  return null;
+}
+
+const json = (text: string): Record<string, unknown> | null => {
+  try {
+    // tsconfig files may contain comments and trailing commas.
+    const bare = text.replace(/("(?:\\.|[^"\\])*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_, s: string) => s ?? '');
+    return JSON.parse(bare.replace(/,(\s*[}\]])/g, '$1')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+};
+
+interface Resolver {
+  (from: string, specifier: string): { path: string | null; target: string };
+}
+
+/** Relative paths, workspace packages by name, and `paths` from tsconfig files. */
+function resolver(tree: Tree, contents: ReadonlyMap<string, string>): Resolver {
+  const packages = new Map<string, { dir: string; entry: string | null }>();
+  const aliases: Array<{ dir: string; prefix: string; star: boolean; targets: string[] }> = [];
+  for (const [path, f] of tree) {
+    const dir = posix.dirname(path);
+    if (posix.basename(path) === 'package.json') {
+      const p = json(contents.get(f.oid) ?? '');
+      if (typeof p?.name !== 'string') continue;
+      const root = (p.exports as Record<string, unknown> | undefined)?.['.'] ?? p.exports ?? p.main;
+      const entry = typeof root === 'string' ? resolveFile(posix.join(dir, root), tree) : null;
+      packages.set(p.name, { dir, entry });
+    } else if (/^tsconfig[\w.-]*\.json$/.test(posix.basename(path))) {
+      const o = (json(contents.get(f.oid) ?? '')?.compilerOptions ?? {}) as {
+        baseUrl?: string;
+        paths?: Record<string, string[]>;
+      };
+      for (const [k, targets] of Object.entries(o.paths ?? {}))
+        aliases.push({
+          dir,
+          prefix: k.replace(/\*$/, ''),
+          star: k.endsWith('*'),
+          targets: targets.map((t) => posix.join(dir, o.baseUrl ?? '.', t)),
+        });
+    }
+  }
+  aliases.sort((a, b) => b.dir.length - a.dir.length || b.prefix.length - a.prefix.length);
+  return (from, specifier) => {
+    const found = (path: string | null) => (path ? { path, target: path } : null);
+    if (specifier.startsWith('.')) {
+      const base = posix.join(posix.dirname(from), specifier);
+      return found(resolveFile(base, tree)) ?? { path: null, target: posix.normalize(base) };
+    }
+    for (const a of aliases) {
+      if (a.dir !== '.' && !from.startsWith(`${a.dir}/`)) continue;
+      if (a.star ? !specifier.startsWith(a.prefix) : specifier !== a.prefix) continue;
+      for (const t of a.targets) {
+        const hit = found(resolveFile(t.replace('*', specifier.slice(a.prefix.length)), tree));
+        if (hit) return hit;
+      }
+    }
+    const name = specifier.startsWith('@')
+      ? specifier.split('/').slice(0, 2).join('/')
+      : specifier.split('/')[0]!;
+    const local = packages.get(name);
+    if (local) {
+      const rest = specifier.slice(name.length + 1);
+      const path = rest ? resolveFile(posix.join(local.dir, rest), tree) : local.entry;
+      return { path, target: path ?? `${local.dir}/` };
+    }
+    return { path: null, target: `npm:${name}` };
+  };
+}
+
+/** Modules, symbols and the import graph of a commit. Languages other than TypeScript and JavaScript are skipped. */
+export async function indexCommit(repoPath: string, sha: string): Promise<CodeIndex> {
+  const tree = await readTree(repoPath, sha);
+  const sources = [...tree.values()].filter((f) => isModule(f.path) && f.size <= MAX_MODULE_BYTES);
+  const config = [...tree.values()].filter(
+    (f) =>
+      /(?:^|\/)(?:package|tsconfig[\w.-]*)\.json$/.test(f.path) &&
+      !f.path.split('/').includes('node_modules'),
+  );
+  // The parse depends on the extension too (JSX), so it is part of the key.
+  const key = (f: { oid: string; path: string }) => `${f.oid}${posix.extname(f.path)}`;
+  const contents = await readBlobs(
+    repoPath,
+    [...sources.filter((f) => !parsed.has(key(f))), ...config].map((f) => f.oid),
+  );
+  const resolve = resolver(tree, contents);
+  const modules = new Map<string, IndexedModule>();
+  const importers = new Map<string, string[]>();
+  for (const f of sources) {
+    let info = parsed.get(key(f));
+    if (!info) {
+      info = parseModule(f.path, contents.get(f.oid)!);
+      if (parsed.size >= MAX_PARSED) parsed.delete(parsed.keys().next().value!);
+      parsed.set(key(f), info);
+    }
+    const imports = info.imports.map((i) => ({ ...i, ...resolve(f.path, i.specifier) }));
+    modules.set(f.path, { ...info, path: f.path, imports });
+    for (const target of new Set(imports.map((i) => i.path)))
+      if (target) importers.set(target, [...(importers.get(target) ?? []), f.path]);
+  }
+  return { sha, tree, modules, importers };
+}

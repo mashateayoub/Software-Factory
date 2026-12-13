@@ -29,6 +29,39 @@ export interface ScannerSetting {
   minSeverity: 'low' | 'medium' | 'high' | 'critical';
 }
 
+export type TestType =
+  | 'unit'
+  | 'integration'
+  | 'end-to-end'
+  | 'contract'
+  | 'migration'
+  | 'security'
+  | 'performance'
+  | 'accessibility'
+  | 'smoke';
+export interface GateCommand {
+  gate: 'C' | 'D' | 'E';
+  name: string;
+  argv: string[];
+  timeoutMs: number;
+  type?: TestType;
+}
+export interface TestMatrixEntry {
+  type: TestType;
+  reason: string;
+  required: boolean;
+}
+export interface TestProposal {
+  languages: string[];
+  frameworks: string[];
+  matrix: TestMatrixEntry[];
+}
+export type ArchitectureRule = { id: string; reason: string } & (
+  | { kind: 'forbid' | 'only'; from: string[]; to: string[] }
+  | { kind: 'entry'; area: string; entry: string[] }
+  | { kind: 'no-cycles'; within: string[] }
+);
+
 export interface Project {
   id: string;
   slug: string;
@@ -46,7 +79,13 @@ export interface Project {
     cpus: number;
     pidsLimit: number;
   };
-  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting };
+  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting; infrastructure: ScannerSetting };
+  gates: GateCommand[];
+  quality: {
+    architecture: { mode: 'off' | 'warn' | 'block'; rules: ArchitectureRule[] };
+    tests: { matrix: TestMatrixEntry[]; weakened: 'off' | 'warn' | 'block' };
+    risk: { mode: 'advise' | 'enforce'; extra: Record<string, unknown> };
+  };
 }
 
 export interface Task {
@@ -62,6 +101,16 @@ export interface Task {
   riskReasons: string[];
   implementerProvider: string | null;
   reviewerProvider: string | null;
+  operationalPlan: {
+    steps: string;
+    rollback: string;
+    verification: string;
+    attachedBy: string;
+    approvedBy: string | null;
+    approvedAt: string | null;
+  } | null;
+  /** Tests the last change weakened and nobody accepted yet, as `kind:file:name`. */
+  weakenedTests: string[];
   dependsOn: string[];
   planning: string;
   state: TaskState;

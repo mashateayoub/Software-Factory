@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
-const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep/.test(a)) ?? '';
+const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep|trivy/.test(a)) ?? '';
 if (image.includes('gitleaks')) {
   // Like gitleaks, exit 1 and report the line of every leak.
   const lines = readFileSync(0, 'utf8').split('\n');
@@ -14,6 +14,17 @@ if (image.includes('gitleaks')) {
     l.includes('LEAKED-SECRET') ? [{ RuleID: 'stand-in', StartLine: i + 1 }] : [],
   );
   process.stdout.write(JSON.stringify(leaks), () => process.exit(leaks.length ? 1 : 0));
+} else if (image.includes('trivy') && args.includes('image')) {
+  // An image named …:old has one known problem; …:bad has it and a new one; …:gone cannot be read.
+  const ref = args.at(-1);
+  if (ref.endsWith(':gone')) {
+    process.stderr.write('manifest unknown\n');
+    process.exit(1);
+  }
+  const vuln = (VulnerabilityID, Severity) => ({ VulnerabilityID, PkgName: 'zlib', InstalledVersion: '1', Severity });
+  const found = /:(?:old|bad)$/.test(ref) ? [vuln('CVE-1', 'CRITICAL')] : [];
+  if (ref.endsWith(':bad')) found.push(vuln('CVE-2', 'CRITICAL'));
+  process.stdout.write(JSON.stringify({ SchemaVersion: 2, Results: [{ Target: ref, Vulnerabilities: found }] }));
 } else {
   const dir = /source=([^,]+),target=\/scan/.exec(args.join(' '))[1];
   const flag = process.env.TMPDIR && join(process.env.TMPDIR, 'scanner-mode');
@@ -27,7 +38,17 @@ if (image.includes('gitleaks')) {
     .filter((f) => f.isFile())
     .map((f) => join(f.parentPath ?? f.path ?? dirname(dir), f.name).slice(dir.length + 1));
   const read = (f) => readFileSync(join(dir, f), 'utf8');
-  if (image.includes('osv-scanner')) {
+  if (image.includes('trivy')) {
+    const Results = files
+      .filter((f) => /privileged: true/.test(read(f)) && !/compose/.test(f) && !/trivy:ignore/.test(read(f)))
+      .map((f) => ({
+        Target: f,
+        Misconfigurations: [
+          { ID: 'KSV017', Title: 'Privileged', Message: 'Container a is privileged', Severity: 'HIGH' },
+        ],
+      }));
+    process.stdout.write(JSON.stringify({ SchemaVersion: 2, Results }));
+  } else if (image.includes('osv-scanner')) {
     const results = files
       .filter((f) => f.endsWith('package-lock.json') && read(f).includes('"4.17.15"'))
       .map((f) => ({

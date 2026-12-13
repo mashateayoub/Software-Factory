@@ -110,6 +110,11 @@ export class ProjectsController {
     return this.svc.projectUsage(id);
   }
   /** Project knowledge (conventions, decisions, skills, lessons). */
+  /** Kinds of test this project seems to need; a person confirms them in the quality policy. */
+  @Get(':id/test-proposal')
+  testProposal(@Param('id') id: string) {
+    return this.svc.proposeTests(id);
+  }
   @Get(':id/knowledge')
   knowledge(@Param('id') id: string, @Query('status') status?: string, @Query('kind') kind?: string) {
     return this.svc.listKnowledge(id, { ...(status ? { status } : {}), ...(kind ? { kind } : {}) });
@@ -170,6 +175,19 @@ export class TasksController {
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @Headers() h: H) {
     return this.svc.cancelTask(id, actorOf(h));
+  }
+  @Put(':id/operational-plan')
+  attachPlan(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.attachOperationalPlan(id, actorOf(h), body);
+  }
+  @Post(':id/operational-plan/approve')
+  approvePlan(@Param('id') id: string, @Headers() h: H) {
+    return this.svc.approveOperationalPlan(id, actorOf(h));
+  }
+  /** Accept tests this change removed, skipped or weakened. */
+  @Post(':id/accept-tests')
+  acceptTests(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.acceptWeakenedTests(id, actorOf(h), body);
   }
   @Post(':id/retry')
   retry(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {

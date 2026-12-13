@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scanCode, scanDependencies } from '@factory/quality-gates';
+import { scanCode, scanDependencies, scanInfrastructure } from '@factory/quality-gates';
 
 const lock = (version: string) =>
   JSON.stringify({
@@ -91,5 +91,30 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')('real scanners', { ti
     expect(scan).toMatchObject({ status: 'ok' });
     expect(scan.introduced.length).toBeGreaterThan(0);
     expect(scan.introduced.some((f) => f.detail.includes('a.js:3'))).toBe(true);
+  });
+
+  it('Trivy: unsafe settings offline, and the vulnerabilities of a changed base image', async () => {
+    const pod =
+      'apiVersion: v1\nkind: Pod\nmetadata: {name: a}\nspec:\n  containers:\n  - name: a\n    image: busybox:1.36.1\n    securityContext: {privileged: true}\n';
+    const cacheDir = join(tmpdir(), 'factory-trivy-test-cache'); // the database is large: keep it between runs
+    const unsafe = await scanInfrastructure(repo({ 'a.txt': 'x' }, { 'pod.yaml': pod }), {
+      ...opts(),
+      cacheDir,
+    });
+    expect(unsafe.status, unsafe.reason).toBe('ok');
+    expect(unsafe.introduced.map((f) => f.id)).toContain('KSV017');
+
+    const old = await scanInfrastructure(
+      repo({ Dockerfile: 'FROM alpine:3.21\nUSER 1\n' }, { Dockerfile: 'FROM alpine:3.12.0\nUSER 1\n' }),
+      { ...opts(), cacheDir },
+    );
+    expect(old.status, old.reason).toBe('ok');
+    expect(old.introduced.some((f) => f.id.startsWith('CVE-') && f.severity === 'critical')).toBe(true);
+
+    const missing = await scanInfrastructure(
+      repo({ 'a.txt': 'x' }, { Dockerfile: 'FROM alpine:this-tag-does-not-exist\n' }),
+      { ...opts(), cacheDir },
+    );
+    expect(missing.status).toBe('unavailable');
   });
 });

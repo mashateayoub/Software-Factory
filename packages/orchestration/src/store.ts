@@ -23,6 +23,8 @@ import type {
   PromptRef,
   PromptVersion,
   Scanners,
+  Quality,
+  OperationalPlan,
   TaskKind,
   TaskState,
 } from '@factory/contracts';
@@ -61,6 +63,7 @@ export interface ProjectRecord {
   budget: Budget;
   sandbox: Sandbox;
   scanners: Scanners;
+  quality: Quality;
   createdAt: string;
 }
 
@@ -96,6 +99,11 @@ export interface TaskRecord {
   /** Traceability: the approved specification this task came from, and the requirements it implements. */
   specificationId: string | null;
   requirementIds: string[];
+  /** Required for critical risk before any agent starts. */
+  operationalPlan: OperationalPlan | null;
+  /** Weakened tests (see `weakenedTests`) the last gate run found open, and those a person accepted. */
+  weakenedTests: string[];
+  acceptedTests: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -276,6 +284,9 @@ export type NewTask = Omit<
   | 'updatedAt'
   | 'specificationId'
   | 'requirementIds'
+  | 'operationalPlan'
+  | 'weakenedTests'
+  | 'acceptedTests'
 > &
   Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds'>>;
 
@@ -294,7 +305,9 @@ export interface FactoryStore {
   listProjects(): Promise<ProjectRecord[]>;
   updateProject(
     id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
+    patch: Partial<
+      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
+    >,
   ): Promise<ProjectRecord>;
   /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
   projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;

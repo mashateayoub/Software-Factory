@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_QUALITY, QualitySchema, TestReportSchema, TestTypeSchema } from './quality.js';
 import { AgentRoleSchema, IdSchema, ProviderIdSchema, RiskLevelSchema } from './common.js';
 
 export const TASK_STATES = [
@@ -111,13 +112,33 @@ export type ScannerSetting = z.infer<typeof ScannerSettingSchema>;
  * dependency scan sends package names and versions to api.osv.dev. No inner defaults: an update must
  * say both, so a section left out can never be reset silently.
  */
+const OFF = { mode: 'off', minSeverity: 'high' } as const;
 export const ScannersSchema = z
-  .object({ dependencies: ScannerSettingSchema, staticAnalysis: ScannerSettingSchema })
-  .default({
-    dependencies: { mode: 'off', minSeverity: 'high' },
-    staticAnalysis: { mode: 'off', minSeverity: 'high' },
-  });
+  .object({
+    dependencies: ScannerSettingSchema,
+    staticAnalysis: ScannerSettingSchema,
+    /** Dockerfiles, Compose, Kubernetes, Terraform, and the base images they name. */
+    infrastructure: ScannerSettingSchema,
+  })
+  .default({ dependencies: OFF, staticAnalysis: OFF, infrastructure: OFF });
+/** Settings stored before the infrastructure scan existed have it off. */
+export const StoredScannersSchema = ScannersSchema.unwrap().extend({
+  infrastructure: ScannerSettingSchema.default(OFF),
+});
 export type Scanners = z.infer<typeof ScannersSchema>;
+
+/** A quality-gate command. Test commands can say what they test and where they leave their results. */
+export const GateCommandSchema = CommandSpecSchema.extend({
+  gate: z.enum(['C', 'D', 'E']),
+  type: TestTypeSchema.optional(),
+  report: TestReportSchema.optional(),
+  /** lcov file with the coverage of this run. */
+  coverage: z.string().min(1).max(300).optional(),
+  /** Files or directories to keep as evidence (screenshots, traces). */
+  artifacts: z.array(z.string().min(1).max(300)).max(10).optional(),
+});
+
+export type GateCommandSpec = z.infer<typeof GateCommandSchema>;
 
 export const ProjectCreateSchema = z.object({
   name: z.string().min(1).max(120),
@@ -125,7 +146,7 @@ export const ProjectCreateSchema = z.object({
   repositoryPath: z.string().min(1).describe('Absolute path to a local git repository the factory may use'),
   defaultBranch: z.string().min(1).default('main'),
   gates: z
-    .array(CommandSpecSchema.extend({ gate: z.enum(['C', 'D', 'E']) }))
+    .array(GateCommandSchema)
     .default([])
     .describe('Deterministic quality-gate commands run in each task worktree'),
   integration: IntegrationSchema.describe('How approved work reaches the default branch'),
@@ -133,6 +154,7 @@ export const ProjectCreateSchema = z.object({
   budget: BudgetSchema,
   sandbox: SandboxSchema,
   scanners: ScannersSchema,
+  quality: QualitySchema.default(DEFAULT_QUALITY),
 });
 
 /**
@@ -145,6 +167,8 @@ export const ProjectUpdateSchema = z
     budget: BudgetSchema.unwrap().optional(),
     sandbox: SandboxSchema.unwrap().optional(),
     scanners: ScannersSchema.unwrap().optional(),
+    gates: z.array(GateCommandSchema).optional(),
+    quality: QualitySchema.partial().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'nothing to update');
 export type ProjectUpdate = z.infer<typeof ProjectUpdateSchema>;

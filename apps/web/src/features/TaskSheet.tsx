@@ -25,6 +25,7 @@ import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
 import type { ContextPreview, FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
 import { DiffView } from './DiffView';
+import { TaskPolicy } from './TaskPolicy';
 import { RiskBadge, StatusBadge } from './status';
 
 const RETRYABLE = new Set([
@@ -128,6 +129,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
         </TabsList>
 
         <TabsContent value="overview" className="grid gap-6 pt-4">
+          <TaskPolicy task={t} />
           <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm">
             <Row label="Agents">
               {t.implementerProvider ?? '—'} implements, {t.reviewerProvider ?? '—'} reviews

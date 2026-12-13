@@ -226,7 +226,11 @@ describe('gate E: scanners in a gate run', () => {
       commands: [],
       patch: '+++ b/package-lock.json\n@@ -0,0 +1 @@\n+{}\n',
       docker: FAKE_DOCKER,
-      scanners: { dependencies: block, staticAnalysis: { mode: 'off', minSeverity: 'high' } },
+      scanners: {
+        dependencies: block,
+        staticAnalysis: { mode: 'off', minSeverity: 'high' },
+        infrastructure: { mode: 'off', minSeverity: 'high' },
+      },
       change,
     });
     expect(results.filter((g) => g.gate === 'E').map((g) => g.status)).toEqual(['PASSED', 'FAILED']);

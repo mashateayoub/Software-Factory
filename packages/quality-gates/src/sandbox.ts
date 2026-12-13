@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { cp, lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { FactoryError } from '@factory/contracts';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
 
@@ -24,8 +26,14 @@ export const DEFAULT_GATE_SANDBOX: GateSandbox = {
 export interface GateExecutor {
   readonly description: string;
   exec(argv: readonly string[], opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ProcessOutcome>;
+  /** A text file left by a command; null when it does not exist or is too large. */
+  read(path: string, maxBytes?: number): Promise<string | null>;
+  /** Copy a file or directory out as evidence. Returns false when there is nothing to copy. */
+  collect(path: string, to: string): Promise<boolean>;
   close(): Promise<void>;
 }
+
+const MAX_REPORT_BYTES = 20 * 1024 * 1024;
 
 const GATE_ENV = { CI: 'true', FORCE_COLOR: '0' };
 
@@ -40,11 +48,23 @@ export function hostExecutor(workspacePath: string): GateExecutor {
         timeoutMs: o.timeoutMs,
         signal: o.signal,
       }),
+    read: async (path, max = MAX_REPORT_BYTES) => {
+      const file = join(workspacePath, path);
+      const s = await lstat(file).catch(() => null); // never through a link that leaves the worktree
+      return s?.isFile() && s.size <= max ? readFile(file, 'utf8') : null;
+    },
+    collect: async (path, to) => {
+      const from = join(workspacePath, path);
+      if (!(await lstat(from).catch(() => null))) return false;
+      await cp(from, to, { recursive: true, verbatimSymlinks: true });
+      return true;
+    },
     close: async () => undefined,
   };
 }
 
 const WORKDIR = '/tmp/work';
+const MAX_ARTIFACT_KB = 200 * 1024;
 const GATE_HOME = '/tmp/home';
 
 /**
@@ -147,6 +167,17 @@ export async function containerExecutor(
       description: `container ${sandbox.image} (no network, read-only source)`,
       setup,
       exec: (argv, o) => d(['exec', '-w', WORKDIR, ...envArgs(), name, ...argv], o.timeoutMs, o.signal),
+      read: async (path, max = MAX_REPORT_BYTES) => {
+        const r = await d(['exec', '-w', WORKDIR, name, 'head', '-c', String(max + 1), '--', path]);
+        return r.exitCode === 0 && Buffer.byteLength(r.stdout) <= max ? r.stdout : null;
+      },
+      collect: async (path, to) => {
+        // Size first: a test must not be able to fill the host's disk through its "evidence".
+        const size = await d(['exec', '-w', WORKDIR, name, 'du', '-sk', '--', path]);
+        const kb = Number(/^(\d+)/.exec(size.stdout)?.[1] ?? NaN);
+        if (size.exitCode !== 0 || !(kb <= MAX_ARTIFACT_KB)) return false;
+        return (await d(['cp', `${name}:${WORKDIR}/${path}`, to])).exitCode === 0;
+      },
       close,
     };
   } catch (e) {

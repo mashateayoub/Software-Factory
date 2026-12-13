@@ -1,0 +1,64 @@
+[
+  {
+    "kind": "only",
+    "id": "contracts-stand-alone",
+    "reason": "Contracts are the shared vocabulary: they depend on nothing of ours (architecture policy)",
+    "from": ["packages/contracts/src/**"],
+    "to": ["packages/contracts/src/**"]
+  },
+  {
+    "kind": "only",
+    "id": "domain-is-pure",
+    "reason": "Domain rules depend only on contracts (architecture policy)",
+    "from": ["packages/domain/src/**"],
+    "to": ["packages/contracts/src/**"]
+  },
+  {
+    "kind": "forbid",
+    "id": "packages-never-import-apps",
+    "reason": "Dependencies point from apps to packages (architecture policy)",
+    "from": ["packages/*/src/**"],
+    "to": ["apps/**"]
+  },
+  {
+    "kind": "forbid",
+    "id": "orchestration-knows-no-provider",
+    "reason": "Business logic never depends on one AI provider (ADR 0002)",
+    "from": ["packages/orchestration/src/**"],
+    "to": [
+      "packages/codex-provider/**",
+      "packages/claude-provider/**",
+      "packages/mock-provider/**",
+      "packages/db/**"
+    ]
+  },
+  {
+    "kind": "forbid",
+    "id": "one-way-to-start-processes",
+    "reason": "Subprocesses go through the provider SDK: no shell, minimal environment, timeouts",
+    "from": [
+      "packages/codex-provider/src/**",
+      "packages/claude-provider/src/**",
+      "packages/orchestration/src/**",
+      "packages/quality-gates/src/**",
+      "packages/code-index/src/**",
+      "packages/workspace-manager/src/**",
+      "apps/api/src/**"
+    ],
+    "to": ["npm:execa", "npm:child_process", "npm:node:child_process"]
+  },
+  {
+    "kind": "no-cycles",
+    "id": "no-cycles-between-modules",
+    "reason": "A cycle makes load order matter",
+    "within": [
+      "packages/contracts/src/**",
+      "packages/domain/src/**",
+      "packages/policy-engine/src/**",
+      "packages/provider-sdk/src/**",
+      "packages/quality-gates/src/**",
+      "packages/workspace-manager/src/**",
+      "apps/web/src/**"
+    ]
+  }
+]

@@ -38,11 +38,16 @@ const collect = (v: string, prev: string[]) => [...prev, v];
 
 /** "D:unit:node --test" → { gate, name, argv } (argv is split on spaces; no shell is ever used). */
 function parseGate(spec: string) {
-  const [gate, name, ...cmd] = spec.split(':');
+  const [kind, name, ...cmd] = spec.split(':');
+  const [gate, type] = (kind ?? '').split('/'); // e.g. D/integration
   const argv = cmd.join(':').trim().split(/\s+/).filter(Boolean);
   if ((gate !== 'C' && gate !== 'D') || !name || !argv.length)
-    throw new ApiError(400, 'VALIDATION_FAILED', `invalid --gate "${spec}" (expected C|D:name:command args)`);
-  return { gate, name, argv, timeoutMs: 600_000 };
+    throw new ApiError(
+      400,
+      'VALIDATION_FAILED',
+      `invalid --gate "${spec}" (expected C|D[/test type]:name:command args)`,
+    );
+  return { gate, name, argv, timeoutMs: 600_000, ...(type ? { type } : {}) };
 }
 
 const SUCCESS_STATES = new Set(['APPROVAL_PENDING', 'APPROVED', 'MERGED', 'COMPLETED']);
@@ -125,24 +130,38 @@ const scanOptions = (c: Command) =>
     )
     .addOption(
       new Option(
+        '--scan-infrastructure <mode>',
+        'check Docker, Kubernetes and Terraform files, and the base images they name (Trivy)',
+      ).choices(SCAN_MODES),
+    )
+    .addOption(
+      new Option(
         '--scan-min-severity <level>',
-        'lowest severity that warns or blocks, for both scans',
+        'lowest severity that warns or blocks, for every scan',
       ).choices(['low', 'medium', 'high', 'critical']),
     );
 interface ScanFlags {
   scanDependencies?: string;
   scanCode?: string;
+  scanInfrastructure?: string;
   scanMinSeverity?: string;
 }
+const anyScan = (o: ScanFlags) =>
+  !!(o.scanDependencies || o.scanCode || o.scanInfrastructure || o.scanMinSeverity);
 const SCANS_OFF = {
+  infrastructure: { mode: 'off', minSeverity: 'high' },
   dependencies: { mode: 'off', minSeverity: 'high' },
   staticAnalysis: { mode: 'off', minSeverity: 'high' },
 };
 /** The complete scanner settings after applying the given flags, or nothing when none was given. */
 const scannersFrom = (o: ScanFlags, current: Json) =>
-  o.scanDependencies || o.scanCode || o.scanMinSeverity
+  anyScan(o)
     ? {
         scanners: {
+          infrastructure: {
+            mode: o.scanInfrastructure ?? current.infrastructure.mode,
+            minSeverity: o.scanMinSeverity ?? current.infrastructure.minSeverity,
+          },
           dependencies: {
             mode: o.scanDependencies ?? current.dependencies.mode,
             minSeverity: o.scanMinSeverity ?? current.dependencies.minSeverity,
@@ -160,7 +179,12 @@ scanOptions(project.command('create'))
   .requiredOption('--repo <path>', 'absolute path to a local git repository')
   .option('--branch <branch>', 'base branch', 'main')
   .option('--description <text>', '', '')
-  .option('--gate <spec>', 'quality gate "C|D:name:command args" (repeatable)', collect, [])
+  .option(
+    '--gate <spec>',
+    'quality gate "C|D:name:command args" (repeatable); D/integration names what a test command tests',
+    collect,
+    [],
+  )
   .addOption(
     new Option('--integration <mode>', 'how approved work reaches the base branch')
       .choices(['local-merge', 'pull-request'])
@@ -229,7 +253,7 @@ project.command('list').action(async () => {
   );
 });
 const scansText = (p: Json) =>
-  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity})`;
+  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity}) infrastructure-scan=${p.scanners.infrastructure.mode}(${p.scanners.infrastructure.minSeverity})`;
 const num = (v: string) => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
@@ -259,8 +283,7 @@ scanOptions(project.command('update <id>'))
               ...(o.budgetTokens !== undefined ? { tokens: Math.round(o.budgetTokens) } : {}),
             }
           : undefined;
-      const scans = o.scanDependencies || o.scanCode || o.scanMinSeverity;
-      const before = scans ? await client().get<Json>(`/projects/${id}`) : null;
+      const before = anyScan(o) ? await client().get<Json>(`/projects/${id}`) : null;
       const p = await client().patch<Json>(`/projects/${id}`, {
         ...(o.autoRun !== undefined ? { scheduling: { autoRun: o.autoRun } } : {}),
         ...(budget ? { budget } : {}),
@@ -273,6 +296,33 @@ scanOptions(project.command('update <id>'))
       );
     },
   );
+project
+  .command('quality <id>')
+  .description('Show the quality policy as JSON, or replace parts of it (and the gate commands) from a file')
+  .option('--file <path>', '{"gates": [...], "quality": {"architecture": ..., "tests": ..., "risk": ...}}')
+  .action(async (id: string, o: { file?: string }) => {
+    const p = o.file
+      ? await client().patch<Json>(`/projects/${id}`, JSON.parse(readFileSync(o.file, 'utf8')))
+      : await client().get<Json>(`/projects/${id}`);
+    console.log(JSON.stringify({ gates: p.gates, quality: p.quality }, null, 2));
+  });
+project
+  .command('propose-tests <id>')
+  .description('The kinds of test the project seems to need, judged from its files')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`/projects/${id}/test-proposal`);
+    out(r, () => {
+      console.log([...r.languages, ...r.frameworks].join(', ') || 'no known stack');
+      table(
+        r.matrix.map((m: Json) => ({
+          type: m.type,
+          required: m.required,
+          command: r.configured.includes(m.type) ? 'yes' : 'no',
+          reason: m.reason,
+        })),
+      );
+    });
+  });
 project.command('usage <id>').action(async (id: string) => {
   const u = await client().get<Json>(`/projects/${id}/usage`);
   out(u, () =>
@@ -542,6 +592,33 @@ task.command('cancel <id>').action(async (id: string) => {
   const t = await client().post<Json>(`/tasks/${id}/cancel`);
   out(t, () => console.log(`${t.key}: ${t.state} (cancellation requested if running)`));
 });
+task
+  .command('plan <id>')
+  .description('Attach the operational plan a critical task needs, or approve it')
+  .option('--file <path>', '{"steps": ..., "rollback": ..., "verification": ...}')
+  .option('--approve', 'approve the attached plan', false)
+  .action(async (id: string, o: { file?: string; approve: boolean }) => {
+    if (!o.file && !o.approve) throw new ApiError(400, 'VALIDATION_FAILED', 'give --file or --approve');
+    let t: Json = {};
+    if (o.file)
+      t = await client().put<Json>(`/tasks/${id}/operational-plan`, JSON.parse(readFileSync(o.file, 'utf8')));
+    if (o.approve) t = await client().post<Json>(`/tasks/${id}/operational-plan/approve`, {});
+    out(t, () => console.log(`${t.key}: plan ${t.operationalPlan.approvedAt ? 'approved' : 'attached'}`));
+  });
+task
+  .command('accept-tests <id>')
+  .description('Accept the tests this change removed, skipped or weakened')
+  .requiredOption('--reason <text>')
+  .action(async (id: string, o: { reason: string }) => {
+    const { task: before } = await client().get<Json>(`/tasks/${id}`);
+    const t = await client().post<Json>(`/tasks/${id}/accept-tests`, {
+      tests: before.weakenedTests,
+      reason: o.reason,
+    });
+    out(t, () =>
+      console.log(`${t.key}: accepted\n${before.weakenedTests.map((x: string) => `  ${x}`).join('\n')}`),
+    );
+  });
 task
   .command('retry <id>')
   .description('Start a new run, beginning with the problems that stopped the last one')

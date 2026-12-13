@@ -5,7 +5,8 @@ import {
   FactoryError,
   IntegrationSchema,
   SandboxSchema,
-  ScannersSchema,
+  QualitySchema,
+  StoredScannersSchema,
   SchedulingSchema,
   type AgentExecutionResult,
   type FactoryEvent,
@@ -73,6 +74,9 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     pullRequestNumber: r.pullRequestNumber,
     specificationId: r.specificationId,
     requirementIds: r.requirementIds as string[],
+    operationalPlan: (r.operationalPlan as TaskRecord['operationalPlan']) ?? null,
+    weakenedTests: r.weakenedTests as string[],
+    acceptedTests: r.acceptedTests as string[],
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -118,6 +122,10 @@ function taskPatch(patch: Partial<TaskRecord>): Prisma.TaskUpdateInput {
   if (patch.pullRequestNumber !== undefined) out.pullRequestNumber = patch.pullRequestNumber;
   if (patch.risk !== undefined) out.risk = patch.risk;
   if (patch.riskReasons !== undefined) out.riskReasons = json(patch.riskReasons);
+  if (patch.operationalPlan !== undefined)
+    out.operationalPlan = patch.operationalPlan ? json(patch.operationalPlan) : Prisma.DbNull;
+  if (patch.weakenedTests !== undefined) out.weakenedTests = json(patch.weakenedTests);
+  if (patch.acceptedTests !== undefined) out.acceptedTests = json(patch.acceptedTests);
   return out;
 }
 
@@ -286,6 +294,7 @@ export class PrismaFactoryStore implements FactoryStore {
         budget: json(p.budget),
         sandbox: json(p.sandbox),
         scanners: json(p.scanners),
+        quality: json(p.quality),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -303,13 +312,16 @@ export class PrismaFactoryStore implements FactoryStore {
       scheduling: SchedulingSchema.parse(r.scheduling),
       budget: BudgetSchema.parse(r.budget),
       sandbox: SandboxSchema.parse(r.sandbox),
-      scanners: ScannersSchema.parse(r.scanners),
+      scanners: StoredScannersSchema.parse(r.scanners),
+      quality: QualitySchema.parse(r.quality),
       createdAt: r.createdAt.toISOString(),
     };
   }
   async updateProject(
     id: string,
-    patch: Partial<Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners'>>,
+    patch: Partial<
+      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
+    >,
   ) {
     const r = await this.prisma.project.update({
       where: { id },
@@ -318,6 +330,8 @@ export class PrismaFactoryStore implements FactoryStore {
         ...(patch.budget ? { budget: json(patch.budget) } : {}),
         ...(patch.sandbox ? { sandbox: json(patch.sandbox) } : {}),
         ...(patch.scanners ? { scanners: json(patch.scanners) } : {}),
+        ...(patch.gates ? { gates: json(patch.gates) } : {}),
+        ...(patch.quality ? { quality: json(patch.quality) } : {}),
       },
     });
     return this.toProject(r);

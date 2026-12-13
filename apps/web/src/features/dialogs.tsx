@@ -497,6 +497,13 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
             value={f.scanners.staticAnalysis}
             onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, staticAnalysis: v } }))}
           />
+          <ScannerField
+            id="st-scan-infra"
+            label="Infrastructure scan"
+            hint="Unsafe container, Kubernetes and Terraform settings, and vulnerable base images (read from their registry)."
+            value={f.scanners.infrastructure}
+            onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, infrastructure: v } }))}
+          />
           <Field
             id="st-actor"
             label="Your name"

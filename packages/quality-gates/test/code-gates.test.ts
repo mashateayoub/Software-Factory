@@ -1,0 +1,229 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_QUALITY, type GateCommandSpec, type ScannerSetting } from '@factory/contracts';
+import {
+  architectureGate,
+  changedLineCoverage,
+  composeFindings,
+  countsFromOutput,
+  imageReferences,
+  parseTestReport,
+  runGates,
+  scanInfrastructure,
+  scannerGate,
+  weakenedTestsGate,
+} from '@factory/quality-gates';
+import { repository } from '../../code-index/test/support.js';
+
+const docker = fileURLToPath(new URL('../../../tests/fixtures/scanner-bin/docker', import.meta.url));
+const tmp = () => mkdtempSync(join(tmpdir(), 'code-gates-'));
+
+describe('test results', () => {
+  it('reads JUnit, Vitest and Playwright reports, and refuses anything else', () => {
+    const xml =
+      '<testsuites><testsuite tests="99"><testcase classname="a" name="x &amp; y"/><testcase name="bad"><failure>no</failure></testcase><testcase name="s"><skipped/></testcase></testsuite></testsuites>';
+    expect(parseTestReport('junit', xml)).toEqual({
+      total: 3,
+      passed: 1,
+      failed: 1,
+      skipped: 1,
+      failures: ['bad'],
+    });
+    const vitest = {
+      testResults: [
+        {
+          assertionResults: [
+            { status: 'passed', fullName: 'a' },
+            { status: 'pending', fullName: 'b' },
+          ],
+        },
+      ],
+    };
+    expect(parseTestReport('vitest-json', JSON.stringify(vitest))).toMatchObject({
+      total: 2,
+      passed: 1,
+      skipped: 1,
+    });
+    const pw = {
+      suites: [{ suites: [{ specs: [{ title: 't', ok: false, tests: [{ status: 'unexpected' }] }] }] }],
+    };
+    expect(parseTestReport('playwright-json', JSON.stringify(pw))).toMatchObject({
+      failed: 1,
+      failures: ['t'],
+    });
+    for (const f of ['junit', 'vitest-json', 'playwright-json'] as const)
+      expect(() => parseTestReport(f, '{}')).toThrow();
+  });
+
+  it('reads the summary of common runners, and says nothing when there is none', () => {
+    const c = (out: string) => {
+      const r = countsFromOutput(out);
+      return r && [r.total, r.passed, r.failed, r.skipped];
+    };
+    expect(c('# tests 3\n# suites 0\n# pass 2\n# fail 0\n# skipped 1\n# todo 0\n')).toEqual([3, 2, 0, 1]);
+    expect(c(' Test Files  1 passed (1)\n      Tests  1 failed | 2 passed | 1 skipped (4)\n')).toEqual([
+      4, 2, 1, 1,
+    ]);
+    expect(c('Tests:       1 failed, 2 passed, 3 total\n')).toEqual([3, 2, 1, 0]);
+    expect(c('===== 2 passed, 1 skipped in 0.10s =====\n')).toEqual([3, 2, 0, 1]);
+    expect(c('===== no tests ran in 0.01s =====\n')).toEqual([0, 0, 0, 0]);
+    expect(c('--- PASS: TestA (0.0s)\n--- SKIP: TestB (0.0s)\n')).toEqual([2, 1, 0, 1]);
+    expect(c('built in 2s\n')).toBeNull();
+  });
+
+  it('coverage counts only changed lines the report knows', () => {
+    const lcov = 'SF:/work/src/a.js\nDA:1,1\nDA:2,0\nDA:9,1\nend_of_record\n';
+    const added = new Map([['src/a.js', new Set([1, 2, 3])]]);
+    expect(changedLineCoverage(lcov, added)).toEqual({ covered: 1, total: 2 });
+    expect(changedLineCoverage('', added)).toBeNull();
+  });
+
+  const run = (script: string, extra: Partial<GateCommandSpec> = {}) => {
+    const workspacePath = tmp();
+    writeFileSync(join(workspacePath, 'run.mjs'), script);
+    const artifactDir = tmp();
+    return runGates({
+      workspacePath,
+      artifactDir,
+      docker: '/nonexistent',
+      commands: [{ gate: 'D', name: 't', argv: ['node', 'run.mjs'], timeoutMs: 20_000, ...extra }],
+    }).then((rs) => ({ d: rs.find((r) => r.gate === 'D')!, artifactDir }));
+  };
+  it('exit code 0 without an executed test is a failure', async () => {
+    expect((await run("console.log('# tests 0\\n# pass 0\\n# fail 0')")).d).toMatchObject({
+      status: 'FAILED',
+      blocking: true,
+      summary: expect.stringContaining('ran no tests'),
+    });
+    expect((await run("console.log('# tests 2\\n# pass 0\\n# skipped 2')")).d.status).toBe('FAILED');
+    expect((await run("console.log('# tests 2\\n# pass 2')")).d).toMatchObject({
+      status: 'PASSED',
+      evidence: [{ tests: { total: 2, passed: 2 } }],
+    });
+  });
+  it('an unreadable report is a visible warning; kept files are evidence', async () => {
+    const report = { format: 'junit', path: 'out.xml' } as const;
+    const missing = await run("console.log('# tests 1\\n# pass 1')", { report });
+    expect(missing.d).toMatchObject({
+      status: 'WARNING',
+      summary: expect.stringContaining('no test report at out.xml'),
+    });
+    const bad = await run(
+      "import fs from 'node:fs'; fs.writeFileSync('out.xml','oops'); console.log('# tests 1\\n# pass 1')",
+      { report },
+    );
+    expect(bad.d.summary).toContain('not readable as junit');
+    const kept = await run(
+      "import fs from 'node:fs'; fs.mkdirSync('shots'); fs.writeFileSync('shots/a.png','x'); console.log('# tests 1\\n# pass 1')",
+      { artifacts: ['shots', 'none'] },
+    );
+    expect(kept.d.summary).toContain('nothing kept from none');
+  });
+});
+
+describe('code gates', () => {
+  it('architecture: only what the change introduces blocks, with rule and reason', async () => {
+    const { change } = repository(
+      { 'a.ts': "import './db/x';\n", 'db/x.ts': '', 'db/y.ts': '' },
+      { 'a.ts': "import './db/x';\nimport './db/y';\n" },
+    );
+    const rules = [
+      { kind: 'forbid', id: 'no-db', reason: 'use the repository', from: ['a.ts'], to: ['db/**'] },
+    ] as const;
+    const gate = await architectureGate(
+      { mode: 'block', rules: [...rules].map((r) => ({ ...r, from: [...r.from], to: [...r.to] })) },
+      change,
+    );
+    expect(gate).toMatchObject({ gate: 'C', status: 'FAILED', blocking: true });
+    expect(gate!.summary).toBe(
+      'architecture — a.ts:2 must not import db/y.ts [rule no-db: use the repository]; 1 older violation not counted',
+    );
+    expect(await architectureGate(DEFAULT_QUALITY.architecture, change)).toBeNull();
+  });
+
+  it('weakened tests need a person, for exactly the accepted ones', async () => {
+    const { change } = repository(
+      { 'a.test.js': "it('one', () => { expect(1); });\nit('two', () => { expect(1); });\n" },
+      { 'a.test.js': '' },
+    );
+    const gate = (accepted: string[], weakened: 'block' | 'warn' = 'block') =>
+      weakenedTestsGate({ weakened }, change, accepted);
+    const first = (await gate([]))!;
+    expect(first.result).toMatchObject({ gate: 'D', status: 'APPROVAL_REQUIRED', blocking: true });
+    expect(first.weakened).toHaveLength(2);
+    expect((await gate([first.weakened[0]!.id]))!.weakened.map((w) => w.name)).toEqual(['two']);
+    expect((await gate(first.weakened.map((w) => w.id)))!.result).toMatchObject({
+      status: 'WARNING',
+      blocking: false,
+    });
+    expect((await gate([], 'warn'))!.result.blocking).toBe(false);
+  });
+});
+
+describe('gate E: infrastructure scan', () => {
+  const block: ScannerSetting = { mode: 'block', minSeverity: 'high' };
+  const scan = (...commits: Array<Record<string, string | null>>) =>
+    scanInfrastructure(repository(...commits).change, { scratchRoot: tmp(), cacheDir: tmp(), docker });
+  const pod = (extra = '') =>
+    `${extra}kind: Pod\nspec:\n  containers:\n  - name: a\n    image: app:1\n    securityContext: {privileged: true}\n`;
+
+  it('a container made privileged is blocked; one that already was is not', async () => {
+    const added = await scan({ 'k/a.yaml': 'kind: Pod\n' }, { 'k/a.yaml': pod() });
+    expect(scannerGate('infrastructure scan', block, added)).toMatchObject({
+      status: 'FAILED',
+      blocking: true,
+    });
+    expect(added.introduced[0]!.detail).toContain('KSV017');
+    expect((await scan({ 'k/a.yaml': pod() }, { 'k/a.yaml': `${pod()}# touched\n` })).introduced).toEqual([]);
+    // An inline "ignore" in the change is defused before scanning.
+    expect(
+      (await scan({ 'k/a.yaml': '' }, { 'k/a.yaml': pod('# trivy:ignore:KSV017\n') })).introduced,
+    ).toHaveLength(1);
+  });
+
+  it('Compose: finds what hands a container control of the host', () => {
+    const text =
+      'services:\n  a:\n    image: x:1\n    privileged: true\n    network_mode: host\n    cap_add: [SYS_ADMIN]\n    volumes: ["/var/run/docker.sock:/s", "/etc:/e", "data:/d", "./src:/src"]\n  b: {image: y}\n';
+    expect(composeFindings('compose.yml', text).map((f) => f.id)).toEqual([
+      'compose-privileged',
+      'compose-host-network',
+      'compose-capability',
+      'compose-docker-socket',
+      'compose-host-path',
+    ]);
+    expect(composeFindings('compose.yml', ': : not yaml [')).toEqual([]);
+  });
+
+  it('finds the images a file uses, not build stages or values in other places', () => {
+    expect(
+      imageReferences(
+        'Dockerfile',
+        'ARG V=20\nARG X\nFROM --platform=linux/amd64 node:${V} AS build\nFROM build AS test\nFROM scratch\nFROM base:$X\nFROM a/b:${T:-1}\n',
+      ),
+    ).toEqual({ images: ['node:20', 'a/b:1'], unresolved: ['base:$X'] });
+    expect(
+      imageReferences('pod.yaml', 'image: logo.png\nspec:\n  containers:\n  - image: app:1\n').images,
+    ).toEqual(['app:1']);
+  });
+
+  it('a base image with a new critical vulnerability is blocked; one that already had it is not', async () => {
+    const from = (tag: string) => ({ Dockerfile: `FROM img:${tag}\n` });
+    const worse = await scan(from('old'), from('bad'));
+    expect(worse.introduced.map((f) => f.id)).toEqual(['CVE-2']);
+    expect((await scan({ 'a.txt': '' }, from('old'))).introduced.map((f) => f.id)).toEqual(['CVE-1']);
+    expect((await scan(from('bad'), from('old'))).introduced).toEqual([]);
+    expect((await scan(from('old'), { Dockerfile: 'FROM img:old\nUSER x\n' })).introduced).toEqual([]);
+  });
+
+  it('an image that cannot be read is never reported as clean', async () => {
+    const gone = await scan({ 'a.txt': '' }, { Dockerfile: 'FROM img:gone\n' });
+    expect(gone).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('img:gone') });
+    expect(scannerGate('infrastructure scan', block, gone).unavailable).toBe(true);
+    expect((await scan({ 'a.txt': '' }, { 'b.txt': '' })).evidence.stdoutTail).toContain(
+      'no infrastructure file',
+    );
+  });
+});

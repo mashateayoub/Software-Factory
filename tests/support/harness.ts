@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_QUALITY, NO_EXTRA, type GateCommandSpec, type Quality } from '@factory/contracts';
 import {
   MockAgentProvider,
   mockConfirmAll,
@@ -115,7 +116,9 @@ export async function createHarness(opts: {
   /** Script for planning executions on either provider (default: a plan touching src/math.js). */
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
   sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
-  gates?: Array<{ gate: 'C' | 'D' | 'E'; name: string; argv: string[]; timeoutMs: number }>;
+  /** Default: the factory's, except that the risk policy only advises (most tests are not about it). */
+  quality?: Partial<Quality>;
+  gates?: GateCommandSpec[];
   /** Script for specification executions on either provider (default: schema-valid mock output). */
   specify?: (
     ...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']
@@ -192,6 +195,7 @@ export async function createHarness(opts: {
       ...(opts.budget ? { budget: opts.budget } : {}),
       // Gates run on the host unless a test asks for the container sandbox (Docker may be absent in CI).
       sandbox: opts.sandbox ?? { mode: 'host' },
+      quality: { ...DEFAULT_QUALITY, risk: { mode: 'advise', extra: NO_EXTRA }, ...opts.quality },
     },
     'test',
   );

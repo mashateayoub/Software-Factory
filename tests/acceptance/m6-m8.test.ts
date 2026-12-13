@@ -6,14 +6,20 @@
  *   the audit once the gap is closed.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { JobWorker } from '@factory/orchestration';
+import { architectureViolations, indexCommit } from '@factory/code-index';
+import { ArchitecturePolicySchema, DEFAULT_QUALITY, NO_EXTRA } from '@factory/contracts';
+import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { riskRequirement } from '@factory/domain';
+import { JobWorker, makeEvent } from '@factory/orchestration';
 import { buildPrompt } from '@factory/provider-sdk';
-import { runGates } from '@factory/quality-gates';
+import { architectureGate, runGates, scanInfrastructure, scannerGate } from '@factory/quality-gates';
+import { repository } from '../../packages/code-index/test/support.js';
 import { CORRECT_MATH, approve, createHarness, implReport, multiplyTask } from '../support/harness.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -33,16 +39,6 @@ function rulesCache(): string {
   mkdirSync(join(dir, 'semgrep-rules'));
   writeFileSync(join(dir, 'semgrep-rules/default.yml'), 'rules:\n- id: x\n');
   return dir;
-}
-
-/** Every `@factory/*` package a package or app imports, from its source. */
-function factoryImports(dir: string): string[] {
-  const src = join(root, dir, 'src');
-  const found = new Set<string>();
-  for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((x) => /\.tsx?$/.test(x)))
-    for (const m of readFileSync(join(src, f), 'utf8').matchAll(/from '@factory\/([a-z-]+)'/g))
-      found.add(m[1]!);
-  return [...found].sort();
 }
 
 describe('M6–M8 together: from an idea to an approvable change', () => {
@@ -147,18 +143,12 @@ describe('M7 quality and security', () => {
     expect(JSON.stringify(created!.payload)).toContain('explicit override: high -> low');
   });
 
-  it('the factory follows its own dependency direction (.factory/architecture-policy.md)', () => {
-    expect(factoryImports('packages/contracts')).toEqual([]);
-    expect(factoryImports('packages/domain')).toEqual(['contracts']);
-    const allowed = [
-      'contracts',
-      'domain',
-      'policy-engine',
-      'provider-sdk',
-      'quality-gates',
-      'workspace-manager',
-    ];
-    expect(factoryImports('packages/orchestration').filter((p) => !allowed.includes(p))).toEqual([]);
+  it('the factory respects its own architecture rules, checked as it checks other projects', async () => {
+    const rules = ArchitecturePolicySchema.shape.rules.parse(
+      JSON.parse(readFileSync(join(root, '.factory/architecture-rules.json'), 'utf8')),
+    );
+    const violations = architectureViolations(await indexCommit(root, 'HEAD'), rules);
+    expect(violations.map((v) => `${v.file}:${v.line} ${v.message} [${v.rule}]`)).toEqual([]);
   });
 
   it('a change that adds a known vulnerability is stopped, with the advisory named', async () => {
@@ -186,6 +176,7 @@ describe('M7 quality and security', () => {
       scanners: {
         dependencies: { mode: 'block', minSeverity: 'high' },
         staticAnalysis: { mode: 'block', minSeverity: 'high' },
+        infrastructure: { mode: 'off', minSeverity: 'high' },
       },
       change: { repoPath: dir, base, head: git('rev-parse', 'HEAD') },
       scannerCacheDir: rulesCache(),
@@ -195,11 +186,76 @@ describe('M7 quality and security', () => {
     ]);
   });
 
-  it.todo('container image and infrastructure configuration scans');
-  it.todo('test matrix derived from the project stack');
-  it.todo('architecture fitness functions as a gate for target projects');
-  it.todo('quality policy per risk level (high risk needs security analysis and integration tests)');
-  it.todo('audit events cannot be updated or deleted, enforced by the database');
+  it('an infrastructure change that hands a container control of its host is stopped', async () => {
+    const { change } = repository(
+      { 'compose.yml': 'services: {}\n' },
+      { 'compose.yml': 'services:\n  a:\n    image: app:1\n    privileged: true\n' },
+    );
+    const scan = await scanInfrastructure(change, {
+      scratchRoot: mkdtempSync(join(tmpdir(), 'acceptance-infra-')),
+      cacheDir: mkdtempSync(join(tmpdir(), 'acceptance-infra-')),
+      docker: join(root, 'tests/fixtures/scanner-bin/docker'),
+    });
+    expect(scannerGate('infrastructure scan', { mode: 'block', minSeverity: 'high' }, scan)).toMatchObject({
+      blocking: true,
+      summary: expect.stringContaining('compose-privileged'),
+    });
+  });
+
+  it('a test matrix is proposed from the stack, and a missing required type reaches the approver', async () => {
+    const h = await harness();
+    const { matrix } = await h.service.proposeTests(h.projectId);
+    expect(matrix.length).toBeGreaterThan(0);
+    const required = { type: 'integration' as const, reason: 'agreed', required: true };
+    await h.service.updateProject(
+      h.projectId,
+      { quality: { tests: { weakened: 'block', matrix: [...matrix, required] } } },
+      'me',
+    );
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    await h.service.runNow(t.id);
+    const [a] = await h.service.listApprovals({ taskId: t.id, status: 'pending' });
+    expect(JSON.stringify(a!.evidence.gates)).toContain('not configured: unit, integration');
+  });
+
+  it('a target project has its own architecture rules, checked by a gate', async () => {
+    const { change } = repository({ 'db.ts': '' }, { 'ui.ts': "import './db';\n" });
+    const rules = [
+      { kind: 'forbid' as const, id: 'ui-db', reason: 'go through the API', from: ['ui.ts'], to: ['db.ts'] },
+    ];
+    expect(await architectureGate({ mode: 'block', rules }, change)).toMatchObject({
+      gate: 'C',
+      status: 'FAILED',
+    });
+  });
+
+  it('each risk level has its own minimum, which no project can lower', () => {
+    const quality = { ...DEFAULT_QUALITY, risk: { mode: 'enforce' as const, extra: NO_EXTRA } };
+    expect(riskRequirement('low', quality)).toEqual({ tests: [], scans: [], operationalPlan: false });
+    expect(riskRequirement('high', quality)).toEqual({
+      tests: ['integration'],
+      scans: ['dependencies', 'staticAnalysis'],
+      operationalPlan: false,
+    });
+    expect(riskRequirement('critical', quality).operationalPlan).toBe(true);
+  });
+
+  it.skipIf(!process.env.DATABASE_URL)('PostgreSQL refuses to change or delete an audit event', async () => {
+    const prisma = new PrismaClient();
+    const id = randomUUID();
+    await new PrismaFactoryStore(prisma).appendAudit(
+      makeEvent('project.created', { projectId: id, correlationId: id }, 'me', { name: 'x' }),
+    );
+    const where = { projectId: id };
+    await expect(prisma.auditEvent.updateMany({ where, data: { actor: 'other' } })).rejects.toThrow(
+      /cannot be changed/,
+    );
+    await expect(prisma.auditEvent.deleteMany({ where })).rejects.toThrow(/cannot be changed/);
+    await expect(prisma.$executeRaw`TRUNCATE "AuditEvent"`).rejects.toThrow(/cannot be changed/);
+    expect(await prisma.auditEvent.count({ where: { ...where, actor: 'me' } })).toBe(1);
+    await prisma.$disconnect();
+  });
+
   it.todo('agent CLIs run in a dedicated container rather than on the host');
 });
 

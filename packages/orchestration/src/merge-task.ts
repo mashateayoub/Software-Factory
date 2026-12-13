@@ -356,6 +356,8 @@ export class TaskMerge {
       scanners: this.project.scanners,
       change: { repoPath: path, base: `${mergeSha}^1`, head: mergeSha },
       scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
+      quality: this.project.quality,
+      acceptedTests: this.task.acceptedTests,
     });
     const missing = unavailableGates(results);
     if (missing.length) throw new FactoryError('GATE_UNAVAILABLE', missing.map((r) => r.summary).join('; '));
