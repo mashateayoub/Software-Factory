@@ -56,22 +56,50 @@ const json = (text: string): Record<string, unknown> | null => {
   }
 };
 
+const CONDITIONS = new Set(['import', 'module-sync', 'node', 'module', 'require', 'default']);
+/** The files an `exports` value can stand for at run time, in the order Node.js would take them. */
+function targets(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(targets);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) => (CONDITIONS.has(k) ? targets(v) : []));
+}
+/** What a package offers under a name: `.` or `./part`, also through a pattern such as `./*`. */
+function exported(manifest: Record<string, unknown>, subpath: string): string[] {
+  const e = manifest.exports;
+  if (e === undefined || e === null)
+    return subpath === '.' ? targets(manifest.main ?? './index.js') : [subpath];
+  // Without names of parts, the whole value is about the package itself.
+  const parts =
+    typeof e === 'object' && !Array.isArray(e) && Object.keys(e).some((k) => k.startsWith('.'))
+      ? (e as Record<string, unknown>)
+      : { '.': e };
+  if (subpath in parts) return targets(parts[subpath]);
+  const patterns = Object.keys(parts).filter((k) => k.includes('*'));
+  for (const k of patterns.sort((a, b) => b.indexOf('*') - a.indexOf('*'))) {
+    const [start, end] = k.split('*') as [string, string];
+    if (subpath.length >= k.length && subpath.startsWith(start) && subpath.endsWith(end)) {
+      const part = subpath.slice(start.length, subpath.length - end.length);
+      return targets(parts[k]).map((t) => t.replaceAll('*', part));
+    }
+  }
+  return [];
+}
+
 interface Resolver {
   (from: string, specifier: string): { path: string | null; target: string };
 }
 
 /** Relative paths, workspace packages by name, and `paths` from tsconfig files. */
 function resolver(tree: Tree, contents: ReadonlyMap<string, string>): Resolver {
-  const packages = new Map<string, { dir: string; entry: string | null }>();
+  const packages = new Map<string, { dir: string; manifest: Record<string, unknown> }>();
   const aliases: Array<{ dir: string; prefix: string; star: boolean; targets: string[] }> = [];
   for (const [path, f] of tree) {
     const dir = posix.dirname(path);
     if (posix.basename(path) === 'package.json') {
       const p = json(contents.get(f.oid) ?? '');
       if (typeof p?.name !== 'string') continue;
-      const root = (p.exports as Record<string, unknown> | undefined)?.['.'] ?? p.exports ?? p.main;
-      const entry = typeof root === 'string' ? resolveFile(posix.join(dir, root), tree) : null;
-      packages.set(p.name, { dir, entry });
+      packages.set(p.name, { dir, manifest: p });
     } else if (/^tsconfig[\w.-]*\.json$/.test(posix.basename(path))) {
       const o = (json(contents.get(f.oid) ?? '')?.compilerOptions ?? {}) as {
         baseUrl?: string;
@@ -107,8 +135,18 @@ function resolver(tree: Tree, contents: ReadonlyMap<string, string>): Resolver {
     const local = packages.get(name);
     if (local) {
       const rest = specifier.slice(name.length + 1);
-      const path = rest ? resolveFile(posix.join(local.dir, rest), tree) : local.entry;
-      return { path, target: path ?? `${local.dir}/` };
+      for (const file of exported(local.manifest, rest ? `./${rest}` : '.')) {
+        const at = posix.join(local.dir, file);
+        // Built files are not in the repository: the source they are made from is what matters here.
+        const path =
+          resolveFile(at, tree) ??
+          resolveFile(
+            posix.join(local.dir, file.replace(/^(?:\.\/)?(?:dist|build|lib|out)\//, 'src/')),
+            tree,
+          );
+        if (path) return { path, target: path };
+      }
+      return { path: null, target: `${local.dir}/` };
     }
     return { path: null, target: `npm:${name}` };
   };

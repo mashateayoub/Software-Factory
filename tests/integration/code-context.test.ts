@@ -26,7 +26,7 @@ const task = (title: string, allowedPaths: string[]) => ({
 
 describe('code context', () => {
   it('selects exactly the expected files, with a reason for each', async () => {
-    const { repoPath, shas } = repository(FILES);
+    const { repoPath, shas } = await repository(FILES);
     const index = await commitIndex(repoPath, shas[0]!);
     const pick = (t: ReturnType<typeof task>) =>
       selectCode(index, t).map((s) => [s.kind, s.symbol ? `${s.path} ${s.symbol.name}` : s.path, s.reason]);
@@ -44,7 +44,7 @@ describe('code context', () => {
   });
 
   it('is the code of the named commit, and leaves out what does not fit', async () => {
-    const { repoPath, shas } = repository(FILES, {
+    const { repoPath, shas } = await repository(FILES, {
       'src/cart/total.ts': 'export function total() {\n  return "CHANGED";\n}\n',
     });
     const t = task('Make total round to cents', ['src/cart/**']);

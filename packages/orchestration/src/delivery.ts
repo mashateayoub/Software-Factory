@@ -816,11 +816,13 @@ export class DeliveryWorkflow {
     if (up.exitCode !== 0) return `${r.version} did not start`;
     const probe = this.deps.probe ?? answers;
     const until = Date.now() + env.healthTimeoutMs;
-    // Two good answers in a row: one can come from the version that is being replaced.
-    for (let good = 0; Date.now() < until;) {
+    const pause = Math.min(this.deps.probeEveryMs ?? 2_000, env.healthTimeoutMs / 4);
+    // Two good answers in a row: one can come from the version that is being replaced. A first one that
+    // came in time is always followed by the second question, however slow the answers are.
+    for (let good = 0; good === 1 || Date.now() < until;) {
       good = (await probe(env.healthUrl)) ? good + 1 : 0;
       if (good >= 2) return null;
-      await new Promise((ok) => setTimeout(ok, this.deps.probeEveryMs ?? 2_000));
+      await new Promise((ok) => setTimeout(ok, pause));
     }
     return `${r.version} was not healthy within ${Math.round(env.healthTimeoutMs / 1000)} s`;
   }

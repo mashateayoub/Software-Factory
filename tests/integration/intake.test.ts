@@ -154,7 +154,7 @@ describe('an existing repository', () => {
   };
 
   it('is described with how to build and test it, and nothing in it changes', async () => {
-    const { repoPath } = repository(FILES);
+    const { repoPath } = await repository(FILES);
     const state = async () =>
       [
         (await git(repoPath, ['status', '--porcelain', '--ignored'])).stdout,
@@ -194,7 +194,9 @@ describe('an existing repository', () => {
   it('is refused when it is not a repository or the branch is missing', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'no-repo-'));
     await expect(inspectRepository(empty)).rejects.toThrow(/not a git repository/);
-    await expect(inspectRepository(repository(FILES).repoPath, 'nope')).rejects.toThrow(/no commit on nope/);
+    await expect(inspectRepository((await repository(FILES)).repoPath, 'nope')).rejects.toThrow(
+      /no commit on nope/,
+    );
   });
 });
 

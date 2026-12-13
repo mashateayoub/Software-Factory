@@ -1,7 +1,15 @@
 // What a hostile agent can reach from its container (ADR 0026). The "agent" is a shell script: the point
 // is the container, not the CLI. Real Docker, no AI quota.
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -14,15 +22,9 @@ import { ContainerLauncher, runProcess, type BlockedRequest } from '@factory/pro
 import { WorkspaceManager } from '@factory/workspace-manager';
 import { createTinyRepo } from '../support/harness.js';
 import { makeRequest as request } from '../support/request.js';
+import { dockerAvailable, run as exec } from '../support/run.js';
 
-const docker = (() => {
-  try {
-    execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 20_000 });
-    return true;
-  } catch {
-    return false;
-  }
-})();
+const docker = await dockerAvailable();
 const required = process.env.FACTORY_REQUIRE_SANDBOX_TESTS === '1';
 const IMAGE = 'node:20-bookworm';
 const SECCOMP = fileURLToPath(new URL('../../docker/agent/seccomp.json', import.meta.url));
@@ -49,7 +51,7 @@ describe.skipIf(!docker && !required)('an agent in its container', { timeout: 18
   };
 
   beforeAll(async () => {
-    execFileSync('docker', ['pull', '-q', IMAGE], { stdio: 'ignore' });
+    await exec(['docker', 'pull', '-q', IMAGE], { timeoutMs: 300_000 });
     const repo = await createTinyRepo();
     const ws = new WorkspaceManager(mkdtempSync(join(tmpdir(), 'agent-ws-')));
     const acquire = (taskKey: string) =>
@@ -187,16 +189,14 @@ describe.skipIf(!docker && !required)('an agent in its container', { timeout: 18
     expect(memory.stopped).toContain('256 MB of memory');
     expect(disk.stopped).toContain('more than 20 MB');
     expect(neighbour).toMatchObject({ exitCode: 0, stopped: null });
-    execFileSync('sh', ['-c', `rm -f ${workspace}/big-*`]);
+    for (const f of readdirSync(workspace)) if (f.startsWith('big-')) rmSync(join(workspace, f));
   });
 
-  it('leaves nothing behind', () => {
+  it('leaves nothing behind', async () => {
     const left = (args: string[]) =>
-      execFileSync('docker', [...args, '--filter', 'label=software-factory=agent', '-q'], {
-        encoding: 'utf8',
-      }).trim();
-    expect(left(['ps', '-a'])).toBe('');
-    expect(left(['network', 'ls'])).toBe('');
+      exec(['docker', ...args, '--filter', 'label=software-factory=agent', '-q']);
+    expect(await left(['ps', '-a'])).toBe('');
+    expect(await left(['network', 'ls'])).toBe('');
   });
 
   it('starts in less than 5 seconds at the median', async () => {
@@ -230,7 +230,7 @@ else if (a[0] === 'exec') {
     );
     chmodSync(join(dir, 'codex'), 0o755); // COPY keeps it, also with Docker's old builder
     writeFileSync(join(dir, 'Dockerfile'), `FROM ${IMAGE}\nCOPY codex /usr/local/bin/codex\n`);
-    const image = execFileSync('docker', ['build', '-q', dir], { encoding: 'utf8' }).trim();
+    const image = await exec(['docker', 'build', '-q', dir]);
     const codex = new CodexProvider({ launcher: launcher({ image }) });
     expect(await codex.getCapabilities()).toMatchObject({ installed: true, version: '9.9.9' });
     let result;

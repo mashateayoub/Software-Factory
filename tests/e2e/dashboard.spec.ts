@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { richDesign, richProduct } from '../support/rich-design.js';
+import { gitIn } from '../support/run.js';
 
 /** Scopes are unique per test so file ownership never makes tasks wait on each other. */
 const spec = (title: string, scope: string, extra: Record<string, unknown> = {}) => ({
@@ -649,21 +649,10 @@ test('add an existing repository, start a bug fix and a specification from a doc
     JSON.stringify({ name: 'shop', type: 'module', scripts: { test: 'node --test' } }),
   );
   writeFileSync(join(repo, 'test/a.test.js'), "import { test } from 'node:test';\ntest('a', () => {});\n");
-  const git = (...a: string[]) =>
-    execFileSync('git', [
-      '-C',
-      repo,
-      '-c',
-      'user.name=t',
-      '-c',
-      'user.email=t@t',
-      '-c',
-      'commit.gpgsign=false',
-      ...a,
-    ]);
-  git('init', '-q', '-b', 'main');
-  git('add', '.');
-  git('commit', '-qm', 'init');
+  const git = gitIn(repo);
+  await git('init', '-q', '-b', 'main');
+  await git('add', '.');
+  await git('commit', '-qm', 'init');
 
   const menu = (item: string) =>
     page

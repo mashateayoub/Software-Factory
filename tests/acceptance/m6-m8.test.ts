@@ -4,7 +4,6 @@
  * Each test proves one deliverable of the roadmap, end to end with the mock provider. The details are in the
  * test files the audit names.
  */
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +31,7 @@ import {
 } from '../support/harness.js';
 import { makeRequest } from '../support/request.js';
 import { richDesign, richProduct } from '../support/rich-design.js';
+import { gitIn } from '../support/run.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -235,21 +235,16 @@ describe('M7 quality and security', () => {
 
   it('a change that adds a known vulnerability is stopped, with the advisory named', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'acceptance-scan-'));
-    const git = (...a: string[]) =>
-      execFileSync(
-        'git',
-        ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', dir, ...a],
-        { encoding: 'utf8' },
-      ).trim();
-    git('init', '-q');
-    git('commit', '-qm', 'base', '--allow-empty');
-    const base = git('rev-parse', 'HEAD');
+    const git = gitIn(dir);
+    await git('init', '-q');
+    await git('commit', '-qm', 'base', '--allow-empty');
+    const base = await git('rev-parse', 'HEAD');
     writeFileSync(
       join(dir, 'package-lock.json'),
       '{"packages":{"node_modules/lodash":{"version":"4.17.15"}}}',
     );
-    git('add', '.');
-    git('commit', '-qm', 'change');
+    await git('add', '.');
+    await git('commit', '-qm', 'change');
     const results = await runGates({
       workspacePath: dir,
       artifactDir: mkdtempSync(join(tmpdir(), 'acceptance-art-')),
@@ -260,7 +255,7 @@ describe('M7 quality and security', () => {
         staticAnalysis: { mode: 'block', minSeverity: 'high' },
         infrastructure: { mode: 'off', minSeverity: 'high' },
       },
-      change: { repoPath: dir, base, head: git('rev-parse', 'HEAD') },
+      change: { repoPath: dir, base, head: await git('rev-parse', 'HEAD') },
       scannerCacheDir: rulesCache(),
     });
     expect(results.filter((r) => r.blocking)).toMatchObject([
@@ -269,7 +264,7 @@ describe('M7 quality and security', () => {
   });
 
   it('an infrastructure change that hands a container control of its host is stopped', async () => {
-    const { change } = repository(
+    const { change } = await repository(
       { 'compose.yml': 'services: {}\n' },
       { 'compose.yml': 'services:\n  a:\n    image: app:1\n    privileged: true\n' },
     );
@@ -301,7 +296,7 @@ describe('M7 quality and security', () => {
   });
 
   it('a target project has its own architecture rules, checked by a gate', async () => {
-    const { change } = repository({ 'db.ts': '' }, { 'ui.ts': "import './db';\n" });
+    const { change } = await repository({ 'db.ts': '' }, { 'ui.ts': "import './db';\n" });
     const rules = [
       { kind: 'forbid' as const, id: 'ui-db', reason: 'go through the API', from: ['ui.ts'], to: ['db.ts'] },
     ];
@@ -438,7 +433,7 @@ describe('M8 complete lifecycle', () => {
     const [a] = await p.service.listApprovals({ taskId: task.id, status: 'pending' });
     await p.service.decideApproval(a!.id, 'approve', 'me', null);
     await p.service.mergeNow(task.id, 'me');
-    mergeCommit = execFileSync('git', ['-C', p.repo, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    mergeCommit = await gitIn(p.repo)('rev-parse', 'main');
     await p.service.syncPullRequests();
     expect((await p.service.getTask(task.id)).state).toBe('MERGING');
     state = 'success';
@@ -466,13 +461,12 @@ describe('M8 complete lifecycle', () => {
         probe: async () => running() !== bad,
       },
     });
-    const commit = (files: Record<string, string>, message: string) => {
+    const commit = async (files: Record<string, string>, message: string) => {
       for (const [p, text] of Object.entries(files)) writeFileSync(join(h.repo, p), text);
-      const who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
-      execFileSync('git', ['-C', h.repo, 'add', '-A']);
-      execFileSync('git', ['-C', h.repo, ...who, 'commit', '-qm', message]);
+      await gitIn(h.repo)('add', '-A');
+      await gitIn(h.repo)('commit', '-qm', message);
     };
-    commit({ 'compose.yml': 'services:\n  app:\n    image: app:1\n' }, 'feat: compose');
+    await commit({ 'compose.yml': 'services:\n  app:\n    image: app:1\n' }, 'feat: compose');
     await h.service.updateProject(
       h.projectId,
       {
@@ -516,7 +510,7 @@ describe('M8 complete lifecycle', () => {
     };
     const first = await release();
     expect(await deploy(first.id)).toBe('HEALTHY');
-    commit({ 'b.txt': 'b' }, 'fix: b');
+    await commit({ 'b.txt': 'b' }, 'fix: b');
     const second = await release();
     bad = second.version;
     expect(await deploy(second.id)).toBe('ROLLED_BACK');

@@ -4,7 +4,7 @@ import { repository } from './support.js';
 
 describe('who uses a symbol', () => {
   it('follows re-exports, renames, namespaces and cycles', async () => {
-    const { repoPath, shas } = repository({
+    const { repoPath, shas } = await repository({
       'lib/price.ts': 'export function price() {}\nexport const other = 1;\n',
       'lib/index.ts':
         "export * from './price.js';\nexport { price as cost } from './price.js';\nexport * from './loop.js';\n",
@@ -32,7 +32,7 @@ describe('who uses a symbol', () => {
         `import { f${(i + 1) % 2_000} } from './m${(i + 1) % 2_000}.js';\nexport function f${i}(a: number) {\n  return a + ${i};\n}\nexport class C${i} {\n  run() {\n    return f${(i + 1) % 2_000}(1);\n  }\n}\n`,
       ]),
     );
-    const { repoPath, shas } = repository(files, { 'src/new.ts': 'export {};\n' });
+    const { repoPath, shas } = await repository(files, { 'src/new.ts': 'export {};\n' });
     const started = performance.now();
     const index = await commitIndex(repoPath, shas[0]!);
     expect(performance.now() - started).toBeLessThan(30_000);

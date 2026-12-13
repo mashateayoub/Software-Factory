@@ -133,7 +133,7 @@ describe('test results', () => {
 
 describe('code gates', () => {
   it('architecture: only what the change introduces blocks, with rule and reason', async () => {
-    const { change } = repository(
+    const { change } = await repository(
       { 'a.ts': "import './db/x';\n", 'db/x.ts': '', 'db/y.ts': '' },
       { 'a.ts': "import './db/x';\nimport './db/y';\n" },
     );
@@ -159,7 +159,7 @@ describe('code gates', () => {
     });
     const compose = (...images: string[]) =>
       `services:\n${images.map((x, i) => `  s${i}:\n    image: ${x}\n`).join('')}`;
-    const { repoPath, shas } = repository(
+    const { repoPath, shas } = await repository(
       { 'compose.yml': compose('app:old', 'db:1') },
       { 'compose.yml': compose('app:bad', 'db:1') }, // another tag with the same problem
       { 'compose.yml': compose('other:old', 'db:1') }, // another image with it
@@ -181,7 +181,7 @@ describe('code gates', () => {
 
     // A file that is renamed takes its problem with it.
     const bad = 'services:\n  a:\n    image: a:1\n    privileged: true\n';
-    const moved = repository({ 'compose.yml': bad }, { 'compose.yml': null, 'compose.new.yml': bad });
+    const moved = await repository({ 'compose.yml': bad }, { 'compose.yml': null, 'compose.new.yml': bad });
     const at = (n: number) => ({ repoPath: moved.repoPath, sha: moved.shas[n]! });
     const found = (await scanCommit(at(0), opts(), 'infrastructure')).findings.find(
       (f) => f.id === 'compose-privileged',
@@ -192,7 +192,7 @@ describe('code gates', () => {
   it('accepting one weakening does not accept a further one', async () => {
     const test = (n: number) =>
       `it('adds', () => {\n${'  expect(1).toBe(1);\n'.repeat(n)}});\nit('other', () => { expect(1).toBe(1); });\n`;
-    const { repoPath, shas } = repository(
+    const { repoPath, shas } = await repository(
       { 'a.test.ts': test(3) },
       { 'a.test.ts': test(2) },
       { 'a.test.ts': `// moved\n\n${test(2)}` },
@@ -211,7 +211,7 @@ describe('code gates', () => {
   });
 
   it('weakened tests need a person, for exactly the accepted ones', async () => {
-    const { change } = repository(
+    const { change } = await repository(
       { 'a.test.js': "it('one', () => { expect(1); });\nit('two', () => { expect(1); });\n" },
       { 'a.test.js': '' },
     );
@@ -231,8 +231,12 @@ describe('code gates', () => {
 
 describe('gate E: infrastructure scan', () => {
   const block: ScannerSetting = { mode: 'block', minSeverity: 'high' };
-  const scan = (...commits: Array<Record<string, string | null>>) =>
-    scanInfrastructure(repository(...commits).change, { scratchRoot: tmp(), cacheDir: tmp(), docker });
+  const scan = async (...commits: Array<Record<string, string | null>>) =>
+    scanInfrastructure((await repository(...commits)).change, {
+      scratchRoot: tmp(),
+      cacheDir: tmp(),
+      docker,
+    });
   const pod = (extra = '') =>
     `${extra}kind: Pod\nspec:\n  containers:\n  - name: a\n    image: app:1\n    securityContext: {privileged: true}\n`;
 

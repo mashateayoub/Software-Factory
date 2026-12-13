@@ -1,6 +1,5 @@
 // What a project knows and how it stays correct: versions, expiry, staleness, deletion, skills and
 // instruction files (ADR 0025).
-import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,6 +17,7 @@ import { buildPrompt } from '@factory/provider-sdk';
 import { skillScriptsGate } from '@factory/quality-gates';
 import { repository } from '../../packages/code-index/test/support.js';
 import { CORRECT_MATH, approve, createHarness, implReport, multiplyTask } from '../support/harness.js';
+import { gitIn, run } from '../support/run.js';
 
 const SKILLS = fileURLToPath(new URL('../../skills', import.meta.url));
 const enabled = Boolean(process.env.DATABASE_URL);
@@ -47,19 +47,15 @@ const setup = async (store: FactoryStore = new InMemoryFactoryStore(), skillsDir
       .join('\n');
   return { ...h, memory, add, given };
 };
-const commit = (repo: string, files: Record<string, string | null>) => {
+const commit = async (repo: string, files: Record<string, string | null>) => {
   for (const [p, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repo, p)), { recursive: true });
     if (text === null) rmSync(join(repo, p));
     else writeFileSync(join(repo, p), text);
   }
-  const git = (...a: string[]) =>
-    execFileSync('git', [
-      ...['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', repo],
-      ...a,
-    ]);
-  git('add', '-A');
-  git('commit', '-qm', 'c');
+  const git = gitIn(repo);
+  await git('add', '-A');
+  await git('commit', '-qm', 'c');
 };
 
 describe.each(stores)('versions, expiry, staleness and deletion: %s', (_n, make) => {
@@ -137,7 +133,7 @@ describe.each(stores)('versions, expiry, staleness and deletion: %s', (_n, make)
     expect(await h.given()).not.toContain('EXPIRED TEXT');
     expect(await h.given()).toContain('Look again');
 
-    commit(h.repo, {
+    await commit(h.repo, {
       'src/math.js': Array.from({ length: 60 }, (_, i) => `export const v${i} = ${i};`).join('\n'),
     });
     const review = await h.memory.review(h.projectId);
@@ -153,7 +149,7 @@ describe.each(stores)('versions, expiry, staleness and deletion: %s', (_n, make)
     const math = review.find((r) => r.entry.title === 'Math helpers')!.entry;
     await h.memory.confirm(math.id, 'lead');
     expect((await h.memory.review(h.projectId)).map((r) => r.entry.title)).not.toContain('Math helpers');
-    commit(h.repo, { 'src/math.js': null });
+    await commit(h.repo, { 'src/math.js': null });
     expect(
       (await h.memory.review(h.projectId)).find((r) => r.entry.title === 'Math helpers')!.reasons,
     ).toEqual(['no file matches src/math.js any more']);
@@ -251,7 +247,10 @@ describe('skills', () => {
     const text = readFileSync(join(SKILLS, 'unit-tests/SKILL.md'), 'utf8')
       .replace('id: unit-tests', 'id: house-style')
       .replace('name: Unit tests', 'name: House style');
-    commit(h.repo, { '.factory/skills/house-style/SKILL.md': text, '.factory/skills/broken/SKILL.md': 'x' });
+    await commit(h.repo, {
+      '.factory/skills/house-style/SKILL.md': text,
+      '.factory/skills/broken/SKILL.md': 'x',
+    });
     const { skills, invalid } = await h.memory.skills(h.projectId);
     expect(skills.find((s) => s.id === 'house-style')).toMatchObject({ origin: 'project', used: null });
     expect(invalid).toMatchObject([{ id: 'broken', reason: expect.stringContaining('header') }]);
@@ -284,26 +283,20 @@ describe('skills', () => {
     expect(() => readFileSync(marker)).toThrow();
   });
 
-  it('the migration check refuses unexplained data loss', () => {
-    const { repoPath } = repository({
+  it('the migration check refuses unexplained data loss', async () => {
+    const { repoPath } = await repository({
       'db/migrations/1.sql': 'DROP TABLE a;\n',
       'db/migrations/2.sql': '-- destructive: nothing reads it since 1.4\nDROP TABLE b;\n',
       'db/migrations/3.sql': 'CREATE TABLE c (id int); -- not DROP TABLE\n',
     });
-    const run = (f: string) => {
-      try {
-        execFileSync('node', [join(SKILLS, 'migration-validation/check.mjs'), f], {
-          cwd: repoPath,
-          stdio: 'pipe',
-        });
-        return 'ok';
-      } catch (e) {
-        return String((e as { stderr: Buffer }).stderr);
-      }
-    };
-    expect(run('db/migrations/1.sql')).toContain('db/migrations/1.sql:1: DROP TABLE a;');
-    expect(run('db/migrations/2.sql')).toBe('ok');
-    expect(run('db/migrations/3.sql')).toBe('ok');
+    const check = (f: string) =>
+      run(['node', join(SKILLS, 'migration-validation/check.mjs'), f], { cwd: repoPath }).then(
+        () => 'ok',
+        (e: Error) => e.message,
+      );
+    expect(await check('db/migrations/1.sql')).toContain('db/migrations/1.sql:1: DROP TABLE a;');
+    expect(await check('db/migrations/2.sql')).toBe('ok');
+    expect(await check('db/migrations/3.sql')).toBe('ok');
   });
 });
 
@@ -354,7 +347,9 @@ describe('AGENTS.md and CLAUDE.md', () => {
     // The second time there is nothing to do; new knowledge makes the files outdated.
     expect((await h.memory.instructions(h.projectId)).upToDate).toBe(true);
     await expect(h.memory.proposeInstructions(h.projectId, 'me')).rejects.toThrow(/up to date/);
-    commit(h.repo, { 'CLAUDE.md': `${readFileSync(join(h.repo, 'CLAUDE.md'), 'utf8')}\nMy own note.\n` });
+    await commit(h.repo, {
+      'CLAUDE.md': `${readFileSync(join(h.repo, 'CLAUDE.md'), 'utf8')}\nMy own note.\n`,
+    });
     expect((await h.memory.instructions(h.projectId)).upToDate).toBe(true);
     await h.add({ title: 'New rule', body: 'x' });
     const after = await h.memory.instructions(h.projectId);
@@ -372,7 +367,7 @@ describe('AGENTS.md and CLAUDE.md', () => {
     });
     const t = await h.service.createTask(multiplyTask(h.projectId, { allowedPaths: ['**/*.md'] }), 'me');
     expect((await h.service.runNow(t.id)).state).toBe('POLICY_VIOLATION');
-    commit(h.repo, { 'AGENTS.md': '<!-- software-factory:begin -->\nno end\n' });
+    await commit(h.repo, { 'AGENTS.md': '<!-- software-factory:begin -->\nno end\n' });
     const memory = new ProjectMemory({ store: h.store, service: h.service, bus: h.bus, skillsDir: SKILLS });
     await expect(memory.instructions(h.projectId)).rejects.toThrow(/markers .* are damaged/);
   });

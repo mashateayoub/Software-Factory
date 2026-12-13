@@ -16,7 +16,7 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
   { timeout: 600_000 },
   () => {
     it('finds a newer version, updates the manifest and lockfile only, and reads the release notes', async () => {
-      const { repoPath, shas } = repository({
+      const { repoPath, shas } = await repository({
         'package.json': '{\n  "name": "x",\n  "version": "1.0.0",\n  "dependencies": { "ms": "^2.1.1" }\n}\n',
         'package-lock.json': JSON.stringify({
           name: 'x',

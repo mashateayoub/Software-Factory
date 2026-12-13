@@ -1,6 +1,5 @@
 // A release and its deployment with the real Docker Compose and Trivy. Needs Docker and the images
 // node:20-bookworm and aquasec/trivy; uses no AI quota: FACTORY_SCANNER_TESTS=1 npx vitest run tests/live/deploy.test.ts
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -8,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { JobWorker } from '@factory/orchestration';
 import { git } from '@factory/workspace-manager';
 import { createHarness, type Harness } from '../support/harness.js';
+import { run } from '../support/run.js';
 
 const freePort = () =>
   new Promise<number>((ok) => {
@@ -85,11 +85,10 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
         expect(second, second.log).toMatchObject({ state: 'ROLLED_BACK' });
         expect(await served()).toBe('0.1.0');
       } finally {
-        execFileSync(
-          'docker',
-          ['compose', '-p', `factory-${h.projectId.slice(0, 8)}-staging`, 'down', '-t', '1'],
-          { stdio: 'ignore' },
-        );
+        await run([
+          ...['docker', 'compose', '-p', `factory-${h.projectId.slice(0, 8)}-staging`],
+          ...['down', '-t', '1'],
+        ]);
       }
     });
   },

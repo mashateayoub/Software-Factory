@@ -43,7 +43,10 @@
       "packages/quality-gates/src/**",
       "packages/code-index/src/**",
       "packages/workspace-manager/src/**",
-      "apps/api/src/**"
+      "apps/api/src/**",
+      "apps/cli/**",
+      "packages/*/test/**",
+      "tests/**"
     ],
     "to": ["npm:execa", "npm:child_process", "npm:node:child_process"]
   },

@@ -77,7 +77,10 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
         })
       : { running: null, log: [] };
   };
-  const setup = async (delivery: Partial<Delivery> = {}) => {
+  const setup = async (
+    delivery: Partial<Delivery> = {},
+    timing: { probeEveryMs?: number | undefined; slowMs?: number } = { probeEveryMs: 20 },
+  ) => {
     const h: Harness = await createHarness({
       store: make(),
       implement: () => ({
@@ -90,9 +93,10 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
       review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
       delivery: {
         docker,
-        probeEveryMs: 20,
+        ...(timing.probeEveryMs ? { probeEveryMs: timing.probeEveryMs } : {}),
         // A release whose compose file says "broken" never becomes healthy.
         probe: async () => {
+          if (timing.slowMs) await new Promise((r) => setTimeout(r, timing.slowMs));
           const { running } = host(h);
           return !!running && !running.compose.includes('broken');
         },
@@ -319,6 +323,12 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
       expect((await deployed(b, (await released(b)).id)).state).toBe('HEALTHY');
       expect(readFileSync(join(outside, 'sbom.cdx.json'), 'utf8')).toBe('MINE');
     }
+  });
+
+  it('the shortest allowed time is enough for an application that is healthy', async () => {
+    // With the real pause between two questions, and answers that take a while.
+    const h = await setup({}, { probeEveryMs: undefined, slowMs: 400 });
+    expect(await deployed(h, (await released(h)).id)).toMatchObject({ state: 'HEALTHY' });
   });
 
   it('an unhealthy first deployment is stopped, not left running', async () => {

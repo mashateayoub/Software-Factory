@@ -14,7 +14,7 @@ import { repository } from './support.js';
 
 describe('reading a commit', () => {
   it('reads blobs byte for byte, also with multi-byte text, empty files and odd names', async () => {
-    const { repoPath, shas } = repository({ 'a é.txt': 'héllo → ✓\n', 'empty.txt': '', 'b.txt': 'x' });
+    const { repoPath, shas } = await repository({ 'a é.txt': 'héllo → ✓\n', 'empty.txt': '', 'b.txt': 'x' });
     const tree = await readTree(repoPath, shas[0]!);
     expect([...tree.keys()].sort()).toEqual(['a é.txt', 'b.txt', 'empty.txt']);
     const blobs = await readBlobs(
@@ -25,7 +25,7 @@ describe('reading a commit', () => {
   });
 
   it('resolves relative, workspace, alias and external imports, and finds symbols', async () => {
-    const { repoPath, shas } = repository({
+    const { repoPath, shas } = await repository({
       'packages/core/package.json': '{"name":"@x/core","exports":{".":"./src/index.ts"}}',
       'packages/core/src/index.ts': "export { add } from './math.js';\n",
       'packages/core/src/math.ts':
@@ -66,7 +66,7 @@ describe('reading a commit', () => {
 describe('architecture rules', () => {
   const rule = (r: object) => ({ id: 'r', reason: 'because', ...r }) as ArchitectureRule;
   const check = async (files: Record<string, string>, ...rules: ArchitectureRule[]) => {
-    const { repoPath, shas } = repository(files);
+    const { repoPath, shas } = await repository(files);
     return architectureViolations(await indexCommit(repoPath, shas[0]!), rules);
   };
 
@@ -101,10 +101,53 @@ describe('architecture rules', () => {
     expect(entry[0]!.message).toContain('import db/index.ts instead');
   });
 
+  it('finds what a workspace package offers, as Node.js would', async () => {
+    const offers = async (manifest: object, specifier: string, files: string[]) => {
+      const { repoPath, shas } = await repository({
+        'p/package.json': JSON.stringify({ name: '@x/p', ...manifest }),
+        'app.ts': `import '${specifier}';\n`,
+        ...Object.fromEntries(files.map((f) => [`p/${f}`, 'export {};\n'])),
+      });
+      return (await indexCommit(repoPath, shas[0]!)).modules.get('app.ts')!.imports[0]!.path;
+    };
+    const js = './src/index.js';
+    for (const exports of [
+      js,
+      { '.': js },
+      { import: js, default: './other.js' },
+      { '.': { types: './index.d.ts', import: { node: js }, require: './index.cjs' } },
+      { '.': [{ browser: './web.js' }, js] },
+    ])
+      expect(await offers({ exports }, '@x/p', ['src/index.ts', 'other.ts'])).toBe('p/src/index.ts');
+    // Built files are not committed; a package without `exports` offers every file.
+    expect(await offers({ main: './dist/index.js' }, '@x/p', ['src/index.ts'])).toBe('p/src/index.ts');
+    expect(await offers({}, '@x/p', ['index.js'])).toBe('p/index.js');
+    expect(await offers({}, '@x/p/src/a', ['src/a.ts'])).toBe('p/src/a.ts');
+    const parts = { './*': './src/*.js', './ui/*': { default: './src/ui/*.tsx' } };
+    expect(await offers({ exports: parts }, '@x/p/a', ['src/a.ts'])).toBe('p/src/a.ts');
+    expect(await offers({ exports: parts }, '@x/p/ui/button', ['src/ui/button.tsx'])).toBe(
+      'p/src/ui/button.tsx',
+    );
+    expect(await offers({ exports: { '.': js } }, '@x/p/src/a', ['src/a.ts'])).toBeNull(); // not offered
+  });
+
+  it('two packages with conditional exports that need each other are a cycle', async () => {
+    const manifest = (name: string) =>
+      JSON.stringify({ name, exports: { '.': { import: './src/index.js', default: './src/index.js' } } });
+    const { repoPath, shas } = await repository({
+      'a/package.json': manifest('@x/a'),
+      'b/package.json': manifest('@x/b'),
+      'a/src/index.ts': "import '@x/b';\n",
+      'b/src/index.ts': "import '@x/a';\n",
+    });
+    const index = await indexCommit(repoPath, shas[0]!);
+    expect(architectureViolations(index, [rule({ kind: 'no-cycles', within: ['**'] })])).toHaveLength(1);
+  });
+
   it('a new cycle is found also where files were already in one', async () => {
     const r = [rule({ kind: 'no-cycles', within: ['**'] })];
     const introduced = async (before: Record<string, string>, after: Record<string, string>) => {
-      const { repoPath, shas } = repository(before, after);
+      const { repoPath, shas } = await repository(before, after);
       const [base, head] = [await indexCommit(repoPath, shas[0]!), await indexCommit(repoPath, shas[1]!)];
       return introducedViolations(architectureViolations(base, r), architectureViolations(head, r));
     };
@@ -143,7 +186,7 @@ describe('architecture rules', () => {
 
   it('an old violation is not new when its line moves; another one in the same file is', async () => {
     const r = rule({ kind: 'forbid', from: ['a.ts'], to: ['x/**'] });
-    const { repoPath, shas } = repository(
+    const { repoPath, shas } = await repository(
       { 'a.ts': "import './x/one';\n", 'x/one.ts': '', 'x/two.ts': '' },
       { 'a.ts': "\n\nimport './x/one';\nimport './x/two';\n" },
     );
