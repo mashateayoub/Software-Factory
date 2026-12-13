@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Cpu,
   Factory,
@@ -11,8 +11,11 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Archive,
+  FolderPlus,
+  Wrench,
 } from 'lucide-react';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -40,6 +43,8 @@ import { ImportGraphDialog, NewTaskDialog, SettingsDialog } from './features/dia
 import { ModelSettingsDialog } from './features/ModelSettings';
 import { PromptsDialog } from './features/Prompts';
 import { QualityDialog } from './features/Quality';
+import { AddProjectDialog } from './features/AddProject';
+import { MaintenanceDialog } from './features/Maintenance';
 
 // Views that are not on screen at first load are fetched when first shown.
 const DependencyGraph = lazy(() =>
@@ -82,10 +87,19 @@ export function App() {
       : 'board') as View,
   );
   const [dialog, setDialog] = useState<
-    'new' | 'import' | 'settings' | 'models' | 'prompts' | 'quality' | null
+    'new' | 'import' | 'settings' | 'models' | 'prompts' | 'quality' | 'maintain' | 'add-project' | null
   >(null);
 
-  const list = useMemo(() => [...(projects.data ?? [])].reverse(), [projects.data]);
+  const list = useMemo(() => (projects.data ?? []).filter((p) => !p.archivedAt).reverse(), [projects.data]);
+  const archived = (projects.data ?? []).filter((p) => p.archivedAt);
+  const archive = useMutation<Project, ApiError, string>({
+    mutationFn: (id) => api.post(`/projects/${id}/archive`, { archived: true }),
+    onSuccess: (p) => {
+      toast.success(`${p.name} archived. Bring it back under “Add a project”.`);
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
   const project = list.find((p) => p.id === projectId) ?? list[0] ?? null;
   const pid = project?.id ?? null;
   useEffect(() => {
@@ -198,6 +212,12 @@ export function App() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setDialog('add-project')}>
+                <FolderPlus /> Add a project
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!pid} onSelect={() => setDialog('maintain')}>
+                <Wrench /> Maintain
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!pid} onSelect={() => setDialog('import')}>
                 <FileUp /> Import task graph
               </DropdownMenuItem>
@@ -207,6 +227,13 @@ export function App() {
               <DropdownMenuItem disabled={!project} onSelect={() => setDialog('quality')}>
                 <ShieldCheck /> Quality policy
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!pid || archive.isPending}
+                onSelect={() => pid && archive.mutate(pid)}
+              >
+                <Archive /> Archive project
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setDialog('models')}>
                 <Cpu /> Models and effort
               </DropdownMenuItem>
@@ -242,7 +269,7 @@ export function App() {
             </Suspense>
           ) : (
             <Suspense fallback={null}>
-              <Knowledge projectId={project.id} />
+              <Knowledge key={project.id} projectId={project.id} onOpenTask={openTask} />
             </Suspense>
           )}
         </main>
@@ -284,6 +311,20 @@ export function App() {
       )}
       {project && dialog === 'quality' && (
         <QualityDialog project={project} onOpenChange={(o) => setDialog(o ? 'quality' : null)} />
+      )}
+      {pid && dialog === 'maintain' && (
+        <MaintenanceDialog
+          projectId={pid}
+          onClose={() => setDialog(null)}
+          onCreated={(t) => openTask(t.id)}
+        />
+      )}
+      {dialog === 'add-project' && (
+        <AddProjectDialog
+          archived={archived}
+          onClose={() => setDialog(null)}
+          onCreated={(p) => setProjectId(p.id)}
+        />
       )}
       <PromptsDialog open={dialog === 'prompts'} onOpenChange={(o) => setDialog(o ? 'prompts' : null)} />
       <ModelSettingsDialog open={dialog === 'models'} onOpenChange={(o) => setDialog(o ? 'models' : null)} />

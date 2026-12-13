@@ -157,11 +157,13 @@ describe.skipIf(!docker && !required)('an agent in its container', { timeout: 18
   });
 
   it('a process bomb, too much memory or a full disk stop only their own execution', async () => {
-    const small = launcher({ pidsLimit: 64, memoryMb: 256, diskMb: 20, diskCheckMs: 200 });
+    // They share a workspace here, so only the one that fills the disk has the small disk limit.
+    const small = launcher({ pidsLimit: 64, memoryMb: 256 });
+    const tight = launcher({ diskMb: 20, diskCheckMs: 200 });
     const [bomb, memory, disk, neighbour] = await Promise.all([
       run('for i in $(seq 1 500); do sleep 5 & done; wait', small),
       run(`node -e "const a=[]; for(;;) a.push(Buffer.alloc(1e7,1))"`, small),
-      run('for i in $(seq 1 60); do head -c 5000000 /dev/zero > big-$i; sleep 0.2; done', small),
+      run('for i in $(seq 1 60); do head -c 5000000 /dev/zero > big-$i; sleep 0.2; done', tight),
       run('sleep 4; echo fine'),
     ]);
     expect(bomb.stderr).toMatch(/Cannot fork|Resource temporarily unavailable/i);

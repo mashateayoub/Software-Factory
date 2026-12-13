@@ -34,6 +34,8 @@ import { ago, usd } from '@/format';
 import type { Specification, SpecificationDetail, SpecificationStage, SpecificationState } from '@/model';
 import { SpecificationChanges, SpecificationEditor } from './SpecificationEditor';
 import { Choice } from './Quality';
+import { DocumentPicker, type PickedDocument } from './DocumentPicker';
+import { Field, lines } from './dialogs';
 import { Backlog, DesignDetails, DesignReviewFindings, TraceView } from './SpecificationDesign';
 import { StatusBadge } from './status';
 
@@ -752,13 +754,28 @@ function NewSpecificationDialog(props: {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
   const [idea, setIdea] = useState('');
+  const [documents, setDocuments] = useState<PickedDocument[]>([]);
+  const [issues, setIssues] = useState('');
+  const [constraints, setConstraints] = useState('');
   const [designReview, setDesignReview] = useState('auto');
   const create = useMutation<Specification, ApiError>({
-    mutationFn: () => api.post('/specifications', { projectId: props.projectId, title, idea, designReview }),
+    mutationFn: () =>
+      api.post('/specifications', {
+        projectId: props.projectId,
+        title,
+        idea,
+        designReview,
+        documents,
+        issues: lines(issues),
+        intake: { constraints: lines(constraints) },
+      }),
     onSuccess: (s) => {
       toast.success(`${s.key} started`);
       setTitle('');
       setIdea('');
+      setDocuments([]);
+      setIssues('');
+      setConstraints('');
       props.onOpenChange(false);
       props.onCreated(s);
       void qc.invalidateQueries({ queryKey: ['specs', props.projectId] });
@@ -767,7 +784,7 @@ function NewSpecificationDialog(props: {
   });
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>New specification</DialogTitle>
           <DialogDescription>
@@ -792,11 +809,34 @@ function NewSpecificationDialog(props: {
               id="spec-idea"
               value={idea}
               onChange={(e) => setIdea(e.target.value)}
-              rows={8}
+              rows={5}
               placeholder="Who is it for, what problem does it solve, what must it do?"
-              required
+              required={!documents.length && !issues.trim()}
             />
           </div>
+          <DocumentPicker id="spec-documents" label="Documents" value={documents} onChange={setDocuments} />
+          <Field
+            id="spec-issues"
+            label="GitHub issues"
+            hint="One address per line. Read once, with your own login."
+          >
+            <Textarea
+              id="spec-issues"
+              rows={1}
+              className="font-mono text-xs"
+              placeholder="https://github.com/owner/repo/issues/1"
+              value={issues}
+              onChange={(e) => setIssues(e.target.value)}
+            />
+          </Field>
+          <Field id="spec-constraints" label="Constraints" hint="What must be respected, one per line.">
+            <Textarea
+              id="spec-constraints"
+              rows={2}
+              value={constraints}
+              onChange={(e) => setConstraints(e.target.value)}
+            />
+          </Field>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm">
               Design review by a second provider
@@ -818,7 +858,12 @@ function NewSpecificationDialog(props: {
             <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending || !title.trim() || !idea.trim()}>
+            <Button
+              type="submit"
+              disabled={
+                create.isPending || !title.trim() || !(idea.trim() || documents.length || issues.trim())
+              }
+            >
               Start
             </Button>
           </DialogFooter>

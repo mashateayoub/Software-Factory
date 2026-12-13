@@ -445,12 +445,12 @@ function AgentContext({ taskId }: { taskId: string }) {
       <h3 className="text-sm font-medium">Context for agents</h3>
       {!manifest.length ? (
         <p className="text-sm text-muted-foreground">
-          No project knowledge or related work applies to this task.
+          No project knowledge, related work or code applies to this task.
         </p>
       ) : (
         <ul className="grid gap-1.5" aria-label="Context for agents">
           {manifest.map((m) => (
-            <li key={m.id} className="flex flex-wrap items-baseline gap-2 text-sm">
+            <li key={`${m.id} ${m.kind} ${m.title}`} className="flex flex-wrap items-baseline gap-2 text-sm">
               <Badge variant="outline" className="font-normal capitalize">
                 {m.source === 'history' ? 'Related task' : m.kind}
               </Badge>

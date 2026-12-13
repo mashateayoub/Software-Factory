@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { richDesign, richProduct } from '../support/rich-design.js';
 
@@ -330,7 +334,9 @@ test('knowledge: add an entry, see it in a task context, archive it', async ({ p
   await entry.getByRole('button', { name: 'Archive' }).click();
   await expect(entry).toHaveCount(0);
   await page.goto(`/ui/#task/${t.id}`);
-  await expect(page.getByText('No project knowledge or related work applies to this task.')).toBeVisible();
+  await expect(
+    page.getByText('No project knowledge, related work or code applies to this task.'),
+  ).toBeVisible();
 });
 
 test('specification: idea to approved plan, traced tasks and active decisions', async ({ page }) => {
@@ -567,4 +573,119 @@ test('releases: prepare, approve, and refuse to deploy where nothing is configur
   await expect(panel.getByText('There is no earlier release to go back to')).toHaveCount(2);
   await panel.getByRole('button', { name: 'Reject' }).click();
   await expect(panel.getByText('Rejected', { exact: true })).toBeVisible();
+});
+
+test('knowledge: earlier versions stay readable, a skill is used, and deleting removes the text', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await page.getByRole('button', { name: 'Add knowledge' }).click();
+  const add = page.getByRole('dialog', { name: 'Add knowledge' });
+  await add.getByLabel('Title').fill('Rounding of totals');
+  await add.getByLabel('Content').fill('Round half up.');
+  await add.getByRole('button', { name: 'Add' }).click();
+  const entry = page.getByRole('article', { name: 'Rounding of totals' });
+
+  await entry.getByRole('button', { name: 'Details' }).click();
+  const details = page.getByRole('dialog', { name: 'Rounding of totals' });
+  await details.getByLabel('Content').fill('Round half to even.');
+  await details.getByLabel('Why it changes').fill('Bank rules');
+  await details.getByLabel('Valid until').fill('2020-01-01');
+  await details.getByRole('button', { name: 'Save' }).click();
+  await expect(entry).toContainText('Round half to even.');
+  await expect(entry).toContainText('Expired');
+  const review = page.getByText('To look at again').locator('xpath=ancestor::*[@data-slot="card"]');
+  await expect(review).toContainText('it has expired, so agents no longer get it');
+
+  await entry.getByRole('button', { name: 'Details' }).click();
+  await expect(details.getByLabel('Valid until')).toHaveValue('2020-01-01');
+  await details.getByText(/Version 1,/).click();
+  await expect(details.getByRole('region', { name: 'Earlier versions' })).toContainText('Round half up.');
+  await details.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete for good' }).click();
+  await expect(entry).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Use Unit tests' }).click();
+  await expect(page.getByRole('article', { name: 'Unit tests' })).toContainText('Skill version 1');
+  await expect(page.getByRole('button', { name: 'Use Unit tests' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Instruction files' })).toContainText(
+    'AGENTS.md does not exist yet',
+  );
+  // Leave nothing behind for the other tests.
+  await page.getByRole('article', { name: 'Unit tests' }).getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByRole('article', { name: 'Unit tests' })).toHaveCount(0);
+});
+
+test('add an existing repository, start a bug fix and a specification from a document, archive it', async ({
+  page,
+}) => {
+  const repo = join(mkdtempSync(join(tmpdir(), 'e2e-shop-')), 'shop');
+  mkdirSync(join(repo, 'test'), { recursive: true });
+  writeFileSync(
+    join(repo, 'package.json'),
+    JSON.stringify({ name: 'shop', type: 'module', scripts: { test: 'node --test' } }),
+  );
+  writeFileSync(join(repo, 'test/a.test.js'), "import { test } from 'node:test';\ntest('a', () => {});\n");
+  const git = (...a: string[]) =>
+    execFileSync('git', [
+      '-C',
+      repo,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'commit.gpgsign=false',
+      ...a,
+    ]);
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-qm', 'init');
+
+  const menu = (item: string) =>
+    page
+      .getByRole('button', { name: 'More actions' })
+      .click()
+      .then(() => page.getByRole('menuitem', { name: item }).click());
+  await menu('Add a project');
+  const dialog = page.getByRole('dialog', { name: 'Add a project' });
+  await dialog.getByLabel('Path').fill(repo);
+  await dialog.getByRole('button', { name: 'Inspect' }).click();
+  const found = dialog.getByRole('region', { name: 'What was found' });
+  await expect(found).toContainText('D npm run test');
+  await expect(found).toContainText('Add a pipeline');
+  await dialog.getByRole('button', { name: 'Add project' }).click();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
+
+  await menu('Maintain');
+  const maintain = page.getByRole('dialog', { name: 'Maintain' });
+  await maintain.getByLabel('Title').fill('Totals are wrong');
+  await maintain.getByLabel('Description').fill('1 + 2 gives 12');
+  await maintain.getByLabel('Files it may change').fill('src/**\ntest/**');
+  await maintain
+    .getByLabel('Logs or reports')
+    .setInputFiles({ name: 'api.log', mimeType: 'text/plain', buffer: Buffer.from('ERROR total=12') });
+  await expect(maintain.getByText('api.log')).toBeVisible();
+  await maintain.getByRole('button', { name: 'Create task' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Totals are wrong' });
+  await expect(sheet.getByRole('list', { name: 'Context for agents' })).toContainText('api.log');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page.getByRole('button', { name: 'New specification' }).first().click();
+  const create = page.getByRole('dialog', { name: 'New specification' });
+  await create.getByLabel('Title').fill('Discounts');
+  await create
+    .getByLabel('Documents')
+    .setInputFiles({ name: 'brief.md', mimeType: 'text/markdown', buffer: Buffer.from('# Discounts') });
+  await create.getByLabel('Constraints').fill('No new dependency');
+  await create.getByRole('button', { name: /Start|Create/ }).click();
+  await expect(page.getByRole('article', { name: /SPEC-001 Discounts/ })).toContainText('Awaiting approval');
+
+  await menu('Archive project');
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('E2E line');
+  await menu('Add a project');
+  await dialog.getByRole('tab', { name: 'Archived' }).click();
+  await dialog.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
 });

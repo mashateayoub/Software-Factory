@@ -87,6 +87,7 @@ export interface Project {
       envFile: string;
     }>;
   };
+  archivedAt: string | null;
   scheduling: { autoRun: boolean };
   budget: { usd?: number; tokens?: number };
   sandbox: {
@@ -111,6 +112,8 @@ export interface Task {
   projectId: string;
   key: string;
   kind: string;
+  /** The maintenance workflow that made it, if any. */
+  workflow: { id: string; version: number } | null;
   title: string;
   objective: string;
   acceptanceCriteria: string[];
@@ -272,17 +275,91 @@ export interface KnowledgeEntry {
   roles: string[];
   taskKinds: string[];
   tags: string[];
-  status: 'active' | 'proposed' | 'archived';
+  status: 'active' | 'proposed' | 'archived' | 'deleted';
+  expiresAt: string | null;
+  reviewAt: string | null;
+  version: number;
+  skill: { manifest: { id: string; version: number }; origin: SkillOrigin } | null;
   source: 'human' | 'factory';
   provenance: { taskKey?: string; findingId?: string };
   createdBy: string;
   createdAt: string;
 }
 
+export type SkillOrigin = 'factory' | 'project';
+export interface KnowledgeVersion {
+  version: number;
+  content: { title: string; body: string } | null;
+  author: string;
+  reason: string | null;
+  createdAt: string;
+}
+export interface SkillList {
+  invalid: Array<{ id: string; origin: SkillOrigin; reason: string }>;
+  skills: Array<{
+    id: string;
+    name: string;
+    description: string;
+    version: number;
+    origin: SkillOrigin;
+    text: string;
+    used: {
+      knowledgeId: string;
+      version: number;
+      status: KnowledgeEntry['status'];
+      origin: SkillOrigin;
+    } | null;
+    update: boolean;
+  }>;
+}
+export interface InstructionFiles {
+  upToDate: boolean;
+  files: Array<{ path: string; state: 'current' | 'missing' | 'outdated' | 'unmanaged'; content: string }>;
+}
+export interface OutdatedPackages {
+  packages: Array<{
+    name: string;
+    current: string;
+    latest: string;
+    kind: 'patch' | 'minor' | 'major';
+    group: string;
+  }>;
+  notes: string[];
+}
+export interface ScanReport {
+  findings: Array<{
+    scan: 'dependencies' | 'staticAnalysis' | 'infrastructure';
+    id: string;
+    subject: string;
+    severity: 'low' | 'medium' | 'high' | 'critical';
+    detail: string;
+    count: number;
+  }>;
+  problems: Array<{ scan: string; reason: string }>;
+  notes: string[];
+}
+export interface RepositoryReport {
+  path: string;
+  branch: string;
+  commit: string;
+  files: number;
+  languages: Array<{ name: string; files: number }>;
+  frameworks: string[];
+  tests: { files: number };
+  improvements: Array<{ priority: 'high' | 'medium' | 'low'; title: string; why: string }>;
+  project: {
+    name: string;
+    repositoryPath: string;
+    defaultBranch: string;
+    gates: GateCommand[];
+    sandbox: { image?: string; setup?: string[] };
+  };
+}
+
 export interface ContextPreview {
   items: Array<{ kind: string; title: string; content: string; trusted: boolean }>;
   manifest: Array<{
-    source: 'knowledge' | 'history';
+    source: 'knowledge' | 'history' | 'specification' | 'code' | 'document';
     id: string;
     title: string;
     kind: string;

@@ -20,13 +20,13 @@ import { api, session, type ApiError } from '@/api';
 import type { Project, ScannerSetting, Task } from '@/model';
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
-const lines = (s: string) =>
+export const lines = (s: string) =>
   s
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
 
-function Field(props: { id: string; label: string; hint?: string; children: ReactNode }) {
+export function Field(props: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor={props.id}>{props.label}</Label>
