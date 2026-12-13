@@ -267,6 +267,11 @@ async function runCommandGates(
         status = 'FAILED';
         notes.push(`${cmd.name}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`);
         if (tests?.counts?.failures.length) notes.push(`failing: ${tests.counts.failures.join(', ')}`);
+      } else if (tests?.counts?.failed) {
+        // A wrapper can end with 0 although its own report names failed tests.
+        status = 'FAILED';
+        const names = tests.counts.failures.join(', ');
+        notes.push(`${cmd.name}: exit 0, but ${tests.counts.failed} failed${names ? ` (${names})` : ''}`);
       } else if (tests?.counts && tests.counts.total - tests.counts.skipped === 0) {
         // Exit code 0 with nothing executed is the easiest way to look green.
         status = 'FAILED';

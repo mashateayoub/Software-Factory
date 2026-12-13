@@ -80,7 +80,7 @@ async function runOnOldCode(o: OldCodeOptions, files: readonly string[]): Promis
         });
         if (r.timedOut) out.broken = `${cmd.name} timed out on the old code`;
         const { counts } = await readTests(cmd, r.stdout, executor);
-        out.ok &&= r.exitCode === 0;
+        out.ok &&= r.exitCode === 0 && !counts?.failed;
         out.ran += counts ? counts.total - counts.skipped : 1;
         out.failures.push(...(counts?.failures ?? []), ...failuresFromOutput(`${r.stdout}\n${r.stderr}`));
         out.evidence.push({

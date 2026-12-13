@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { NO_EXTRA } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { InMemoryFactoryStore, MaintenanceWorkflow, type FactoryStore } from '@factory/orchestration';
 import type { MockScript } from '@factory/mock-provider';
@@ -201,6 +202,31 @@ describe.each(stores)('maintenance workflows: %s', (_n, make) => {
     expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
     const { gates } = await h.service.taskDetail(t.id);
     expect(gates.map((g) => g.result.summary).join('\n')).toContain(`${finding.id} in lodash is gone`);
+  });
+
+  it('security patch: what a high risk requires applies to it, unlike to a generated pipeline', async () => {
+    const h = await setup(make, () => ({}), {
+      quality: { risk: { mode: 'enforce', extra: NO_EXTRA } },
+    });
+    await commit(h.repo, { 'package-lock.json': LOCK });
+    const { findings } = await h.maintenance.scan(h.projectId);
+    const finding = findings.find((f) => f.scan === 'dependencies')!;
+    const t = await h.maintenance.start(
+      h.projectId,
+      {
+        workflow: 'security-patch',
+        finding: { scan: 'dependencies', id: finding.id, subject: 'lodash' },
+        to: '4.17.21',
+      },
+      'me',
+    );
+    expect(t).toMatchObject({ risk: 'high', generated: [{ path: 'package-lock.json' }] });
+    expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
+    const reason = (await h.service.taskDetail(t.id)).audit.at(-1)!.payload.reason as string;
+    expect(reason).toContain('integration test command');
+    expect(reason).toContain('set to block');
+    const pipeline = await h.service.proposePipeline(h.projectId, 'me', { system: 'github-actions' });
+    expect((await h.service.runNow(pipeline.id)).state).toBe('APPROVAL_PENDING');
   });
 
   it('image patch: the task may change the files that name the image', async () => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { cp, lstat, readFile, realpath, rm } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { FactoryError } from '@factory/contracts';
+import { evaluateGateCommand } from '@factory/policy-engine';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
 
 /** Where gate commands run. `container` is the default for new projects; `host` is explicit opt-out. */
@@ -111,6 +112,10 @@ export async function containerExecutor(
 ): Promise<
   GateExecutor & { setup: ProcessOutcome | null; put(path: string, content: string): Promise<void> }
 > {
+  // Checked here as well as by the callers: the setup is the one command that has a network.
+  const allowed = sandbox.setup?.length ? evaluateGateCommand(sandbox.setup) : null;
+  if (allowed && allowed.decision !== 'allow')
+    throw new FactoryError('POLICY_VIOLATION', `setup command ${allowed.decision}: ${allowed.reason}`);
   const docker = opts.docker ?? 'docker';
   const name = `factory-gates-${randomUUID().slice(0, 12)}`;
   const env = minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']);

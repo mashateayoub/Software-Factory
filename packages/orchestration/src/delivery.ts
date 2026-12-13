@@ -382,6 +382,12 @@ export class DeliveryWorkflow {
       ...o,
     });
     if (policy.decision !== 'allow') return evidence(null, { stderrTail: `policy: ${policy.reason}` });
+    const setup =
+      project.sandbox.mode === 'container' && project.sandbox.setup
+        ? evaluateGateCommand(project.sandbox.setup)
+        : null;
+    if (setup && setup.decision !== 'allow')
+      return evidence(null, { stderrTail: `policy: setup command: ${setup.reason}` });
     const container =
       project.sandbox.mode === 'container'
         ? await containerExecutor(

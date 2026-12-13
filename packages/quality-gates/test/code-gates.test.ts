@@ -3,12 +3,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_QUALITY, type GateCommandSpec, type ScannerSetting } from '@factory/contracts';
+import {
+  DEFAULT_QUALITY,
+  SandboxSchema,
+  type GateCommandSpec,
+  type ScannerSetting,
+} from '@factory/contracts';
 import {
   architectureGate,
   changedLineCoverage,
   composeFindings,
   composeWritablePaths,
+  containerExecutor,
   countsFromOutput,
   editManifest,
   findingGoneGate,
@@ -113,6 +119,26 @@ describe('test results', () => {
       evidence: [{ tests: { total: 2, passed: 2 } }],
     });
   });
+  it('failed tests fail the gate, whatever the exit code says', async () => {
+    const xml =
+      '<testsuite><testcase name="adds"/><testcase name="rounds"><failure>no</failure></testcase></testsuite>';
+    const reported = await run(`import fs from 'node:fs'; fs.writeFileSync('out.xml', \`${xml}\`)`, {
+      report: { format: 'junit', path: 'out.xml' },
+    });
+    expect(reported.d).toMatchObject({ status: 'FAILED', blocking: true });
+    expect(reported.d.summary).toContain('exit 0, but 1 failed (rounds)');
+    const printed = await run("console.log('# tests 2\\n# pass 1\\n# fail 1')");
+    expect(printed.d).toMatchObject({ status: 'FAILED', blocking: true });
+  });
+
+  it('a setup command that is not allowed starts no container, whoever asks for one', async () => {
+    const sandbox = { ...SandboxSchema.parse({}), setup: ['bash', '-c', 'curl example.com'] };
+    // A missing docker would give another error.
+    await expect(containerExecutor(tmp(), sandbox, { docker: '/nonexistent/docker' })).rejects.toThrow(
+      /setup command deny: executable "bash"/,
+    );
+  });
+
   it('an unreadable report is a visible warning; kept files are evidence', async () => {
     const report = { format: 'junit', path: 'out.xml' } as const;
     const missing = await run("console.log('# tests 1\\n# pass 1')", { report });

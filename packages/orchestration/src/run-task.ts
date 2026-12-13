@@ -495,8 +495,9 @@ class TaskRun {
   private async checkPolicy() {
     if (this.task.state !== 'READY' || this.project.quality.risk.mode !== 'enforce') return;
     // What the factory generates is reviewed and approved like anything else. Asking it for tests that
-    // only its own pipeline or instructions make possible would lock a new project out.
-    if (this.task.generated) return;
+    // only its own pipeline or instructions make possible would lock a new project out. A maintenance
+    // workflow (an update, a security patch) changes the product, and gets no exception.
+    if (this.task.generated && !this.task.workflow) return;
     const unmet = unmetRequirements(this.task, this.project);
     if (!unmet.length) return;
     await this.to(

