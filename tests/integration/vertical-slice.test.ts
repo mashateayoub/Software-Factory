@@ -199,17 +199,27 @@ describe('vertical slice: project → task → implement → gates → independe
     expect(h.implementer.requests).toHaveLength(1); // implementation was not repeated
   });
 
-  it('cancels a running execution', async () => {
-    const h = await createHarness({
-      implement: () => ({ delayMs: 5_000 }),
-      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
-    });
-    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
-    const run = h.service.runNow(task.id);
-    await new Promise((r) => setTimeout(r, 300));
-    await h.service.cancelTask(task.id, 'alice');
-    expect((await run).state).toBe('CANCELLED');
-  });
+  it.each(['task.assigned', 'workspace.created', 'agent.execution.started'])(
+    'a run cancelled at %s ends as cancelled',
+    async (moment) => {
+      const h = await createHarness({
+        implement: () => ({ delayMs: 5_000 }),
+        review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      });
+      const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+      let cancelled: Promise<unknown> | undefined;
+      h.bus.subscribe((e) => {
+        const assigned = e.type === 'task.transitioned' && e.payload.to === 'ASSIGNED';
+        if (!cancelled && (e.type === moment || (moment === 'task.assigned' && assigned)))
+          cancelled = h.service.cancelTask(task.id, 'alice');
+      });
+      expect((await h.service.runNow(task.id)).state).toBe('CANCELLED');
+      await cancelled;
+      expect((await h.service.getTask(task.id)).state).toBe('CANCELLED');
+      expect(await h.service.listApprovals({ taskId: task.id })).toEqual([]);
+      if (moment !== 'agent.execution.started') expect(h.implementer.requests).toEqual([]);
+    },
+  );
 
   it('expires an approval when the branch moved after the request', async () => {
     const h = await createHarness({

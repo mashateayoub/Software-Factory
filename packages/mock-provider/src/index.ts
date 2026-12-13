@@ -302,7 +302,8 @@ export class MockAgentProvider implements AgentProvider {
   }
 
   private wait(ms: number, timeoutMs: number, signal: AbortSignal): Promise<'timeout' | 'cancelled' | null> {
-    if (ms <= 0) return Promise.resolve(signal.aborted ? 'cancelled' : null);
+    // An abort that came before this does not fire again.
+    if (ms <= 0 || signal.aborted) return Promise.resolve(signal.aborted ? 'cancelled' : null);
     return new Promise((res) => {
       const done = (v: 'timeout' | 'cancelled' | null) => {
         clearTimeout(t1);

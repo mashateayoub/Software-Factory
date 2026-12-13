@@ -187,26 +187,34 @@ export class Orchestrator {
 
   /** Request cancellation of a task. Running executions are aborted; idle tasks move to CANCELLED. */
   async cancel(taskId: string, actor: string, reason = 'cancelled by user'): Promise<TaskRecord> {
-    const task = await this.mustTask(taskId);
-    const running = this.running.get(taskId);
-    if (running) {
-      this.cancelRequested.add(taskId);
-      await this.deps.providers.get(running.provider).cancel(running.executionId);
-      return task;
+    for (let attempt = 0; ; attempt++) {
+      const task = await this.mustTask(taskId);
+      // A run that is between two executions has nothing to abort yet: it must not start the next one.
+      if (this.activeRuns.has(taskId)) this.cancelRequested.add(taskId);
+      const running = this.running.get(taskId);
+      if (running) {
+        await this.deps.providers.get(running.provider).cancel(running.executionId);
+        return task;
+      }
+      if (task.state === 'CANCELLED') return task;
+      transition(task.state, 'CANCELLED', reason);
+      try {
+        return await this.deps.store.transitionTask(
+          task.id,
+          task.state,
+          'CANCELLED',
+          makeEvent(
+            'task.transitioned',
+            { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() },
+            actor,
+            { from: task.state, to: 'CANCELLED', reason },
+          ),
+        );
+      } catch (e) {
+        // The run moved on in this very moment: look again.
+        if (!(e instanceof FactoryError && e.code === 'INVALID_TRANSITION') || attempt >= 5) throw e;
+      }
     }
-    if (task.state === 'CANCELLED') return task;
-    transition(task.state, 'CANCELLED', reason);
-    return this.deps.store.transitionTask(
-      task.id,
-      task.state,
-      'CANCELLED',
-      makeEvent(
-        'task.transitioned',
-        { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() },
-        actor,
-        { from: task.state, to: 'CANCELLED', reason },
-      ),
-    );
   }
 
   /**
@@ -454,6 +462,11 @@ class TaskRun {
       return this.task;
     } catch (e) {
       if (e instanceof StopRun) return this.task;
+      // Cancelled while the run was between two executions: its next step was refused, as it should be.
+      if (e instanceof FactoryError && e.code === 'INVALID_TRANSITION') {
+        const now = await this.deps.store.getTask(this.task.id);
+        if (now?.state === 'CANCELLED') return now;
+      }
       throw e;
     } finally {
       if (this.ws) await this.deps.workspaces.release(this.ws);
