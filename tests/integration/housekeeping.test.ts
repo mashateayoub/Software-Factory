@@ -11,6 +11,7 @@ import {
 } from '@factory/orchestration';
 import { git } from '@factory/workspace-manager';
 import { CORRECT_MATH, approve, createHarness, implReport, multiplyTask } from '../support/harness.js';
+import { privateQueue } from '../support/private-queue.js';
 
 const DAY = 24 * 3600_000;
 const enabled = Boolean(process.env.DATABASE_URL);
@@ -102,7 +103,9 @@ describe('cleanup', () => {
 const stores: Array<[string, () => FactoryStore]> = [
   ['memory', () => new InMemoryFactoryStore()],
   ...(enabled
-    ? ([['PostgreSQL', () => new PrismaFactoryStore(prisma)]] as Array<[string, () => FactoryStore]>)
+    ? ([['PostgreSQL', () => privateQueue(new PrismaFactoryStore(prisma))]] as Array<
+        [string, () => FactoryStore]
+      >)
     : []),
 ];
 describe.each(stores)('approvals and archive: %s', (_n, make) => {

@@ -17,6 +17,7 @@ import {
   multiplyTask,
   type Harness,
 } from '../support/harness.js';
+import { privateQueue } from '../support/private-queue.js';
 
 const docker = fileURLToPath(new URL('../fixtures/scanner-bin/docker', import.meta.url));
 const enabled = Boolean(process.env.DATABASE_URL);
@@ -29,18 +30,6 @@ const stores: Array<[string, () => FactoryStore]> = [
       >)
     : []),
 ];
-/** Other test files claim from the same PostgreSQL queue: keep these jobs in memory. */
-function privateQueue(store: FactoryStore): FactoryStore {
-  const jobs = new InMemoryFactoryStore();
-  return new Proxy(store, {
-    get(target, name) {
-      const from = String(name).endsWith('Job') ? jobs : target;
-      const value = Reflect.get(from, name) as unknown;
-      return typeof value === 'function' ? (value.bind(from) as unknown) : value;
-    },
-  });
-}
-
 let tmp: string;
 const oldTmp = process.env.TMPDIR;
 beforeEach(() => {

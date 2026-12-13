@@ -16,13 +16,16 @@ import {
 import { GhCliPullRequestHost, git } from '@factory/workspace-manager';
 import { repository } from '../../packages/code-index/test/support.js';
 import { createHarness, type Harness } from '../support/harness.js';
+import { privateQueue } from '../support/private-queue.js';
 
 const enabled = Boolean(process.env.DATABASE_URL);
 const prisma = enabled ? new PrismaClient() : (undefined as unknown as PrismaClient);
 const stores: Array<[string, () => FactoryStore]> = [
   ['memory', () => new InMemoryFactoryStore()],
   ...(enabled
-    ? ([['PostgreSQL', () => new PrismaFactoryStore(prisma)]] as Array<[string, () => FactoryStore]>)
+    ? ([['PostgreSQL', () => privateQueue(new PrismaFactoryStore(prisma))]] as Array<
+        [string, () => FactoryStore]
+      >)
     : []),
 ];
 const HOSTILE = [
