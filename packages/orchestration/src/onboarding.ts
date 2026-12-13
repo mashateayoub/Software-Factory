@@ -5,6 +5,7 @@ import { STACK_FILES, proposeTestMatrix } from '@factory/domain';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { isLockfile } from '@factory/quality-gates';
 import { git } from '@factory/workspace-manager';
+import { nodeSetup, pythonSetup } from './dependency-setup.js';
 
 export interface Improvement {
   priority: 'high' | 'medium' | 'low';
@@ -70,21 +71,31 @@ const gate = (
 /** How the repository says it is built and tested. */
 function commands(
   text: (path: string) => string | undefined,
-  has: (path: string) => boolean,
-): { gates: GateCommandSpec[]; setup?: string[]; image?: string } {
+  paths: readonly string[],
+): { gates: GateCommandSpec[]; setup?: string[]; image?: string; needsSetup?: boolean } {
+  const has = (p: string) => paths.includes(p);
   const gates: GateCommandSpec[] = [];
   const manifest = text('package.json');
   if (manifest !== undefined) {
     let scripts: Record<string, string> = {};
     let engine = '';
+    let manager = '';
+    let installs = false;
     try {
-      const p = JSON.parse(manifest) as { scripts?: typeof scripts; engines?: { node?: string } };
+      const p = JSON.parse(manifest) as {
+        scripts?: typeof scripts;
+        engines?: { node?: string };
+        packageManager?: string;
+        dependencies?: object;
+        devDependencies?: object;
+      };
       scripts = p.scripts ?? {};
       engine = p.engines?.node ?? '';
+      manager = p.packageManager ?? '';
+      installs = Object.keys({ ...p.dependencies, ...p.devDependencies }).length > 0;
     } catch {
       /* unreadable: nothing to propose */
     }
-    const runner = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     for (const [names, kind] of [
       [['lint'], 'C'],
       [['typecheck', 'type-check', 'check-types'], 'C'],
@@ -99,27 +110,37 @@ function commands(
       // The placeholder npm writes is not a test.
       if (/no test specified/.test(scripts[name]!)) continue;
       const type = name === 'test:integration' ? 'integration' : kind === 'D' ? 'unit' : undefined;
-      gates.push(gate(kind, name.replace(':', '-'), [runner, 'run', name], type));
+      gates.push(gate(kind, name.replace(':', '-'), ['npm', 'run', name], type));
     }
+    // npm runs the scripts whatever installed the packages; the image has no other package manager.
+    const setup = nodeSetup(has, text, manager);
     const major = /(\d+)/.exec(text('.nvmrc') ?? engine)?.[1];
     return {
       gates,
       image: `node:${major && Number(major) >= 18 ? major : 20}-bookworm`,
-      ...(runner === 'npm' && has('package-lock.json') ? { setup: ['npm', 'ci'] } : {}),
+      ...(setup ? { setup } : { needsSetup: installs }),
     };
   }
   if (has('go.mod'))
     return {
       gates: [gate('C', 'vet', ['go', 'vet', './...']), gate('D', 'test', ['go', 'test', './...'], 'unit')],
+      ...(has('go.sum') ? { setup: ['go', 'mod', 'download'] } : {}),
       image: `golang:${/^go (\d+\.\d+)/m.exec(text('go.mod') ?? '')?.[1] ?? '1.23'}-bookworm`,
     };
   if (has('pyproject.toml') || has('requirements.txt')) {
-    const all = `${text('pyproject.toml') ?? ''}\n${text('requirements.txt') ?? ''}`;
+    const all = paths
+      .filter((p) => /^[^/]*requirements[^/]*\.txt$|^pyproject\.toml$/.test(p))
+      .map((p) => text(p) ?? '')
+      .join('\n');
+    const tools = ['ruff', 'mypy', 'pytest'].filter((t) => new RegExp(`\\b${t}\\b`).test(all));
+    const setup = pythonSetup(paths, text, tools);
+    // As modules: pip puts the commands of a user without rights to the image outside the PATH.
     return {
+      ...(setup ? { setup } : {}),
       gates: [
-        ...(/\bruff\b/.test(all) ? [gate('C', 'ruff', ['ruff', 'check', '.'])] : []),
-        ...(/\bmypy\b/.test(all) ? [gate('C', 'mypy', ['mypy', '.'])] : []),
-        ...(/\bpytest\b/.test(all) ? [gate('D', 'pytest', ['python', '-m', 'pytest'], 'unit')] : []),
+        ...(tools.includes('ruff') ? [gate('C', 'ruff', ['python', '-m', 'ruff', 'check', '.'])] : []),
+        ...(tools.includes('mypy') ? [gate('C', 'mypy', ['python', '-m', 'mypy', '.'])] : []),
+        ...(tools.includes('pytest') ? [gate('D', 'pytest', ['python', '-m', 'pytest'], 'unit')] : []),
       ],
       image: 'python:3.12-bookworm',
     };
@@ -145,9 +166,10 @@ export async function inspectRepository(path: string, branch?: string): Promise<
   const paths = [...index.tree.keys()].filter((p) => !p.split('/').includes('node_modules'));
   const wanted = [...index.tree.values()].filter(
     (f) =>
-      (STACK_FILES.test(f.path) || /^(?:\.nvmrc|requirements\.txt)$/.test(f.path)) &&
+      (STACK_FILES.test(f.path) ||
+        /^(?:\.nvmrc|[\w-]*requirements[\w.-]*\.txt|pnpm-lock\.yaml|yarn\.lock)$/.test(f.path)) &&
       !f.path.split('/').includes('node_modules') &&
-      f.size < 1_000_000,
+      f.size < 5_000_000,
   );
   const contents = await readBlobs(
     top,
@@ -164,10 +186,7 @@ export async function inspectRepository(path: string, branch?: string): Promise<
     [...texts].map(([p, text]) => ({ path: p, text })),
     paths,
   );
-  const how = commands(
-    (p) => texts.get(p),
-    (p) => index.tree.has(p),
-  );
+  const how = commands((p) => texts.get(p), paths);
   const gates = how.gates.filter((g) => evaluateGateCommand(g.argv).decision === 'allow');
   const lockfiles = paths.filter(isLockfile);
   const manifests = wanted
@@ -224,6 +243,15 @@ export async function inspectRepository(path: string, branch?: string): Promise<
             priority: 'high' as const,
             title: 'Add a command that runs the tests',
             why: 'None was found; gate D needs one',
+          },
+        ]
+      : []),
+    ...(how.needsSetup && gates.length
+      ? [
+          {
+            priority: 'high' as const,
+            title: 'Say how the dependencies are installed',
+            why: 'No install command could be proposed, so the checks would run without the packages they need: set the setup command of the project first',
           },
         ]
       : []),

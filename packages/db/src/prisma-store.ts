@@ -380,25 +380,28 @@ async function activatePrompt(tx: Prisma.TransactionClient, template: string, ve
 export class PrismaFactoryStore implements FactoryStore {
   constructor(readonly prisma: PrismaClient) {}
 
-  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt' | 'archivedAt'>) {
-    const r = await this.prisma.project.create({
-      data: {
-        id: randomUUID(),
-        slug: p.slug,
-        name: p.name,
-        description: p.description,
-        repositoryPath: p.repositoryPath,
-        defaultBranch: p.defaultBranch,
-        gates: json(p.gates),
-        integration: json(p.integration),
-        scheduling: json(p.scheduling),
-        budget: json(p.budget),
-        sandbox: json(p.sandbox),
-        scanners: json(p.scanners),
-        quality: json(p.quality),
-        delivery: json(p.delivery),
-      },
-    });
+  async createProject(p: Omit<ProjectRecord, 'createdAt' | 'archivedAt'>, audit: FactoryEvent) {
+    const [r] = await this.prisma.$transaction([
+      this.prisma.project.create({
+        data: {
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          description: p.description,
+          repositoryPath: p.repositoryPath,
+          defaultBranch: p.defaultBranch,
+          gates: json(p.gates),
+          integration: json(p.integration),
+          scheduling: json(p.scheduling),
+          budget: json(p.budget),
+          sandbox: json(p.sandbox),
+          scanners: json(p.scanners),
+          quality: json(p.quality),
+          delivery: json(p.delivery),
+        },
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
     return { ...p, archivedAt: null, id: r.id, createdAt: r.createdAt.toISOString() };
   }
   private toProject(r: Prisma.ProjectGetPayload<object>): ProjectRecord {

@@ -197,6 +197,64 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     expect((await git(h.repo, ['tag'])).stdout.trim()).toBe('');
   });
 
+  it('a commit made outside the factory is held to the architecture rules of the project', async () => {
+    const h = await setup();
+    const { quality } = await h.service.getProject(h.projectId);
+    const rule = {
+      kind: 'forbid' as const,
+      id: 'no-db',
+      reason: 'use the api',
+      from: ['src/**'],
+      to: ['db/**'],
+    };
+    await h.service.updateProject(
+      h.projectId,
+      { quality: { ...quality, architecture: { mode: 'block', rules: [rule] } } },
+      'me',
+    );
+    await commit(h, { 'db/a.js': '', 'db/b.js': '', 'src/old.js': "require('../db/a');\n" }, 'old');
+    const first = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    const r = await h.delivery.get(first.id);
+    expect(r.readiness.find((c) => c.check === 'Code checks')).toMatchObject({
+      status: 'note',
+      detail: expect.stringContaining('src/old.js:1'),
+    });
+    await h.delivery.approve(r.id, 'lead');
+
+    await commit(h, { 'src/new.js': "require('../db/b');\n" }, 'pushed by hand');
+    const second = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    await expect(h.delivery.approve(second.id, 'lead')).rejects.toThrow(
+      /Code checks \(architecture — src\/new\.js:1.*1 older violation not counted/,
+    );
+  });
+
+  it('a check that changes the source stops the release, and nothing is built from the change', async () => {
+    const h = await setup({
+      build: [
+        'node',
+        '-e',
+        "require('fs').mkdirSync('dist');require('fs').copyFileSync('src/math.js','dist/app.js')",
+      ],
+      artifacts: ['dist/app.js'],
+    });
+    const { gates } = await h.service.getProject(h.projectId);
+    const fix = ['node', '-e', "require('fs').appendFileSync('src/math.js','// fixed')"];
+    await h.service.updateProject(
+      h.projectId,
+      { gates: [...gates, { gate: 'C', name: 'format', argv: fix, timeoutMs: 60_000 }] },
+      'me',
+    );
+    const r = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    const built = (await h.delivery.get(r.id)).artifacts.find((a) => a.name === 'dist/app.js')!;
+    expect(readFileSync(built.path, 'utf8')).toBe((await git(h.repo, ['show', 'HEAD:src/math.js'])).stdout);
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(
+      /modified the code under test \(.*src\/math\.js\)/,
+    );
+  });
+
   it('deploys an approved release, and goes back by itself when the next one is unhealthy', async () => {
     const h = await setup();
     const one = await released(h);

@@ -191,6 +191,63 @@ describe('an existing repository', () => {
     expect(titles).not.toContain('Commit a lockfile');
   });
 
+  it('gets a setup command that brings what its checks need', async () => {
+    const proposed = async (files: Record<string, string>) => {
+      const r = await inspectRepository((await repository(files)).repoPath);
+      return {
+        setup: r.project.sandbox.setup?.join(' '),
+        gates: r.project.gates.map((g) => g.argv.join(' ')),
+        asks: r.improvements.some((i) => i.title === 'Say how the dependencies are installed'),
+      };
+    };
+    expect(
+      await proposed({ 'requirements.txt': 'flask\n', 'requirements-dev.txt': 'pytest==8.0\nruff\n' }),
+    ).toEqual({
+      setup: 'python -m pip install -r requirements-dev.txt -r requirements.txt',
+      gates: ['python -m ruff check .', 'python -m pytest'],
+      asks: false,
+    });
+    const build = '[build-system]\nrequires = ["hatchling"]\n';
+    expect(
+      (
+        await proposed({
+          'pyproject.toml': `${build}[project]\nname = "x"\ndependencies = ["uvicorn[standard]", "flask"]\n[project.optional-dependencies]\ndocs = ["mkdocs"]\ntest = [\n  "pytest[x]>=8", # runner\n  "pytest-cov",\n]\n[dependency-groups]\ndev = ["mypy"]\n`,
+        })
+      ).setup,
+    ).toBe('python -m pip install -e .[test] mypy');
+    // Only the settings of a tool: there is nothing to build.
+    expect((await proposed({ 'pyproject.toml': '[tool.ruff]\nline-length = 100\n' })).setup).toBe(
+      'python -m pip install ruff',
+    );
+    expect((await proposed({ 'go.mod': 'module x\n\ngo 1.23\n', 'go.sum': 'x\n' })).setup).toBe(
+      'go mod download',
+    );
+    const pkg = (extra = {}) =>
+      JSON.stringify({ scripts: { test: 'vitest run' }, devDependencies: { vitest: '^3.0.0' }, ...extra });
+    expect(await proposed({ 'package.json': pkg(), 'pnpm-lock.yaml': "lockfileVersion: '6.0'\n" })).toEqual({
+      setup: 'npx --yes pnpm@8 install --frozen-lockfile',
+      gates: ['npm run test'],
+      asks: false,
+    });
+    expect(
+      (
+        await proposed({
+          'package.json': pkg({ packageManager: 'pnpm@9.15.0+sha512.abc' }),
+          'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+        })
+      ).setup,
+    ).toBe('npx --yes pnpm@9.15.0 install --frozen-lockfile');
+    expect((await proposed({ 'package.json': pkg(), 'yarn.lock': '# yarn lockfile v1\n' })).setup).toBe(
+      'npx --yes yarn@1.22.22 install --frozen-lockfile',
+    );
+    // No safe proposal: the report says so instead of presenting checks that cannot pass.
+    for (const files of [{ 'yarn.lock': '__metadata:\n  version: 8\n' }, {}] as Array<Record<string, string>>)
+      expect(await proposed({ 'package.json': pkg(), ...files })).toMatchObject({
+        setup: undefined,
+        asks: true,
+      });
+  });
+
   it('is refused when it is not a repository or the branch is missing', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'no-repo-'));
     await expect(inspectRepository(empty)).rejects.toThrow(/not a git repository/);
@@ -247,6 +304,32 @@ describe('a new repository', () => {
     await expect(w.createRepository(input(empty), 'me')).rejects.toThrow(/database away/);
     expect(readdirSync(empty)).toEqual([]);
     expect(readdirSync(parent)).toHaveLength(2);
+  });
+
+  it('keeps the repository when the project may have been saved although registering it failed', async () => {
+    const { h, w } = await intake();
+    const parent = mkdtempSync(join(tmpdir(), 'new-'));
+    const create = h.service.createProject.bind(h.service);
+    const savesAndFails = async (...a: Parameters<typeof create>) => {
+      await create(...a);
+      throw new Error('connection lost');
+    };
+    const spy = vi.spyOn(h.service, 'createProject');
+    spy.mockImplementationOnce(savesAndFails);
+    const { project } = await w.createRepository(input(join(parent, 'saved')), 'me');
+    expect(await h.service.getProject(project.id)).toMatchObject({ repositoryPath: join(parent, 'saved') });
+    expect(existsSync(join(parent, 'saved/README.md'))).toBe(true);
+
+    const list = h.service.listProjects.bind(h.service);
+    spy.mockImplementationOnce(async (...a) => {
+      vi.spyOn(h.service, 'listProjects').mockRejectedValueOnce(new Error('still away'));
+      return savesAndFails(...a);
+    });
+    await expect(w.createRepository(input(join(parent, 'unknown')), 'me')).rejects.toThrow(
+      /The repository stays at .*unknown/,
+    );
+    expect((await list()).map((p) => p.repositoryPath)).toContain(join(parent, 'unknown'));
+    expect(readdirSync(parent).sort()).toEqual(['saved', 'unknown']);
   });
 
   it('leaves nothing behind when the gates cannot run, and never writes into a used folder', async () => {

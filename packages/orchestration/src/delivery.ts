@@ -266,12 +266,38 @@ export class DeliveryWorkflow {
         patch,
         scanners: project.scanners,
         change: { repoPath: repo, base, head: r.sha },
+        quality: {
+          ...project.quality,
+          // A first release has nothing to compare with: what every task was allowed to leave as it was
+          // is named, and does not stop it.
+          architecture:
+            project.quality.architecture.mode === 'block' && !r.fromSha
+              ? { ...project.quality.architecture, mode: 'warn' }
+              : project.quality.architecture,
+          // A person accepts a weakened test in its task. Here it is named, for changes without a task.
+          tests: {
+            ...project.quality.tests,
+            weakened: project.quality.tests.weakened === 'off' ? 'off' : 'warn',
+          },
+        },
         scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
         ...(this.deps.docker ? { docker: this.deps.docker } : {}),
       });
       const missing = unavailableGates(gates);
       if (missing.length)
         throw new FactoryError('GATE_UNAVAILABLE', missing.map((g) => g.summary).join('; '));
+      // On the host, a command can change the files it checks: what is built has to be the commit.
+      const mutated = await workspaces.dirtyPaths(snapshot);
+      if (mutated.length) {
+        await workspaces.resetToHead(snapshot);
+        gates.push({
+          gate: 'C',
+          status: 'FAILED',
+          summary: `gate commands modified the code under test (${mutated.slice(0, 10).join(', ')}); the changes were discarded. Use check modes (e.g. prettier --check), not write modes.`,
+          blocking: true,
+          evidence: [],
+        });
+      }
       const artifacts: ReleaseArtifact[] = [];
       const build = project.delivery.build.length
         ? await this.build(project, snapshot.path, dir, artifacts)

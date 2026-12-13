@@ -228,7 +228,7 @@ export class WorkspaceManager {
   }
 
   /** Paths changed (tracked or untracked, not ignored) relative to HEAD. */
-  async dirtyPaths(ws: Workspace): Promise<string[]> {
+  async dirtyPaths(ws: Pick<Workspace, 'path'>): Promise<string[]> {
     const out = (await git(ws.path, ['status', '--porcelain', '--untracked-files=all'])).stdout;
     return out
       .split('\n')
@@ -269,7 +269,7 @@ export class WorkspaceManager {
   }
 
   /** Discard uncommitted changes (e.g. after a rejected scope violation). Committed history is kept. */
-  async resetToHead(ws: Workspace): Promise<void> {
+  async resetToHead(ws: Pick<Workspace, 'path'>): Promise<void> {
     await git(ws.path, ['reset', '--hard', 'HEAD']);
     await git(ws.path, ['clean', '-fd']);
   }

@@ -8,6 +8,12 @@ import { ScanKindSchema } from './quality.js';
  */
 
 export const MAX_MATERIAL_CHARS = 60_000;
+export const MAX_DOCUMENTS = 10;
+/**
+ * The largest request the API reads: every document at its longest, with each character written the
+ * longest way JSON has (\u0000), and room for the rest of the request.
+ */
+export const MAX_REQUEST_BYTES = MAX_DOCUMENTS * MAX_MATERIAL_CHARS * 6 + 400_000;
 
 /** Something a person handed in, as it was then. */
 export const SourceMaterialSchema = z.object({
@@ -82,7 +88,7 @@ export const MaintenanceInputSchema = z.discriminatedUnion('workflow', [
     description: Text,
     allowedPaths: Paths,
     /** Stack traces, logs, a report from a user. */
-    documents: z.array(DocumentInputSchema).max(10).default([]),
+    documents: z.array(DocumentInputSchema).max(MAX_DOCUMENTS).default([]),
   }),
   z.object({
     workflow: z.literal('dependency-update'),

@@ -143,28 +143,32 @@ export class FactoryService {
     const existing = await this.store.listProjects();
     let slug = slugify(p.name);
     if (existing.some((x) => x.slug === slug)) slug = `${slug}-${randomUUID().slice(0, 6)}`;
-    const project = await this.store.createProject({
-      slug,
+    const id = randomUUID();
+    const e = makeEvent('project.created', { projectId: id, correlationId: randomUUID() }, actor, {
       name: p.name,
-      description: p.description,
+      slug,
       repositoryPath: top,
-      defaultBranch: p.defaultBranch,
-      gates: p.gates,
-      integration: p.integration,
-      scheduling: p.scheduling,
-      budget: p.budget,
-      sandbox: p.sandbox,
-      scanners: p.scanners,
-      quality: p.quality,
-      delivery: p.delivery,
     });
-    await this.publishAudit(
-      makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
-        name: project.name,
+    const project = await this.store.createProject(
+      {
+        id,
         slug,
+        name: p.name,
+        description: p.description,
         repositoryPath: top,
-      }),
+        defaultBranch: p.defaultBranch,
+        gates: p.gates,
+        integration: p.integration,
+        scheduling: p.scheduling,
+        budget: p.budget,
+        sandbox: p.sandbox,
+        scanners: p.scanners,
+        quality: p.quality,
+        delivery: p.delivery,
+      },
+      e,
     );
+    this.bus.publish(e);
     return project;
   }
 

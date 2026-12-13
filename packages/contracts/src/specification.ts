@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, ProviderIdSchema } from './common.js';
-import { DocumentInputSchema } from './maintenance.js';
+import { DocumentInputSchema, MAX_DOCUMENTS } from './maintenance.js';
 import { ArchitectureRuleSchema, TestTypeSchema } from './quality.js';
 import { TaskKindSchema } from './task.js';
 
@@ -306,7 +306,7 @@ export const SpecificationCreateSchema = z
     /** May be left out when documents or issues describe it. */
     idea: z.string().max(20_000).default('').describe('The business idea or problem, in plain words'),
     /** Markdown or plain text. Kept with its checksum; agents get it as untrusted data. */
-    documents: z.array(DocumentInputSchema).max(10).default([]),
+    documents: z.array(DocumentInputSchema).max(MAX_DOCUMENTS).default([]),
     /** GitHub issues to start from, read once with the user's own login. */
     issues: z.array(IssueUrlSchema).max(5).default([]),
     /** What the requester already knows. */

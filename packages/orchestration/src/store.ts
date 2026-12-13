@@ -461,7 +461,11 @@ export type NewSpecification = Pick<
  * atomic (compare-and-set on the current state + audit event in one transaction).
  */
 export interface FactoryStore {
-  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt' | 'archivedAt'>): Promise<ProjectRecord>;
+  /** The project and its audit event together, or neither. */
+  createProject(
+    p: Omit<ProjectRecord, 'createdAt' | 'archivedAt'>,
+    audit: FactoryEvent,
+  ): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
   listProjects(): Promise<ProjectRecord[]>;
   updateProject(id: string, patch: ProjectPatch): Promise<ProjectRecord>;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   FactoryError,
@@ -22,6 +22,9 @@ export interface IntakeDeps {
   docker?: string;
   sandboxMode?: Sandbox['mode'];
 }
+
+/** The database did not say whether the project exists: its repository must then stay. */
+class MaybeRegistered extends FactoryError {}
 
 /** Starting from what is already there, or from nothing (ADR 0024). */
 export class IntakeWorkflow {
@@ -110,7 +113,7 @@ export class IntakeWorkflow {
         throw new FactoryError('VALIDATION_FAILED', `${path} was taken by something else meanwhile`);
       });
       moved = true;
-      const project = await this.deps.service.createProject(
+      const project = await this.register(
         {
           name: r.name,
           description: r.description,
@@ -123,11 +126,38 @@ export class IntakeWorkflow {
       );
       return { project, commit, gates };
     } catch (e) {
+      if (e instanceof MaybeRegistered) throw e;
       if (moved) {
         await rename(path, build);
         if (existed) await mkdir(path);
       }
       await rm(build, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
+  /**
+   * An error does not prove that nothing was saved: the connection can break after the database stored the
+   * project. A repository that a project points to is never removed.
+   */
+  private async register(
+    input: { repositoryPath: string } & Record<string, unknown>,
+    actor: string,
+  ): Promise<ProjectRecord> {
+    const { service } = this.deps;
+    const before = new Set((await service.listProjects()).map((p) => p.id));
+    try {
+      return await service.createProject(input, actor);
+    } catch (e) {
+      const top = await realpath(input.repositoryPath);
+      const now = await service.listProjects().catch(() => null);
+      if (!now)
+        throw new MaybeRegistered(
+          'INTERNAL',
+          `the database stopped answering while the project was registered (${(e as Error).message}). The repository stays at ${top}: look whether the project is listed, and add it as an existing repository if not`,
+        );
+      const saved = now.find((p) => !before.has(p.id) && p.repositoryPath === top);
+      if (saved) return saved;
       throw e;
     }
   }
