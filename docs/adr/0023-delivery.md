@@ -15,6 +15,7 @@ Work ended at the merge. Projects had no pipeline of their own, pull-request mod
 - **Approval is bound to checksums.** The commit and artifacts are tagged with an annotated tag that names them. A changed artifact invalidates the release and every later deployment.
 - **Staging uses Docker Compose**, on this machine or through a Docker context. Gate G checks artifacts, configuration, health check, migrations and rollback before anyone is asked. Nothing is deployed without an approval for that release and environment.
 - **Unhealthy means back.** If the health address does not answer twice in a row in time, the previous release is deployed again; a first deployment is stopped. One deployment per environment runs at a time, enforced by the database. An interrupted one starts again.
+- **The folder a release runs from is made once.** A restart, a redeployment and going back use it as it is, with what the application saved there; it is refused when its Compose or `.env` file was changed. The next release has a folder of its own, so gate G refuses a service that keeps its files in a relative path the repository does not have: data belongs in a named volume.
 - **Production does not exist here.** Environment names that look like production are refused.
 
 ## Consequences

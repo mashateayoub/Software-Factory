@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, posix } from 'node:path';
 import { readBlobs, readTree } from '@factory/code-index';
 import {
@@ -29,6 +29,7 @@ import { evaluateGateCommand } from '@factory/policy-engine';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
 import {
   composeFindings,
+  composeWritablePaths,
   containerExecutor,
   hostExecutor,
   runGates,
@@ -56,6 +57,8 @@ export interface DeliveryDeps {
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MAX_COMMITS = 1_000;
 const SBOM = 'sbom.cdx.json';
+/** Where a deployed release finds its artifacts, next to its files. */
+const ARTIFACT_DIR = 'release-artifacts';
 
 async function sha256(path: string): Promise<string> {
   const hash = createHash('sha256');
@@ -574,7 +577,8 @@ export class DeliveryWorkflow {
       intact ? 'failed' : 'ok',
       intact ?? `${r.artifacts.length} unchanged since the release`,
     );
-    const file = (await readTree(project.repositoryPath, r.sha)).get(posix.normalize(env.composeFile));
+    const tree = await readTree(project.repositoryPath, r.sha);
+    const file = tree.get(posix.normalize(env.composeFile));
     if (!file)
       check('Deployment configuration', 'missing', `${env.composeFile} does not exist in ${r.version}`);
     else {
@@ -584,6 +588,26 @@ export class DeliveryWorkflow {
         'Deployment configuration',
         unsafe.length ? 'failed' : 'ok',
         unsafe.length ? unsafe.map((f) => f.detail).join('; ') : env.composeFile,
+      );
+      // A path the commit does not have is made by Docker and filled by the application.
+      const paths = composeWritablePaths(text).map((w) => ({
+        what: `${w.source} (service ${w.service})`,
+        path: posix.join(posix.dirname(file.path), w.source).replace(/\/$/, ''),
+      }));
+      const committed = (p: string) =>
+        p === '.' || [...tree.keys()].some((f) => f === p || f.startsWith(`${p}/`));
+      const own = (p: string) => p === ARTIFACT_DIR || p.startsWith(`${ARTIFACT_DIR}/`);
+      const lost = paths.filter((p) => !committed(p.path) && !own(p.path));
+      const shared = paths.filter((p) => committed(p.path));
+      check(
+        'Saved files',
+        lost.length ? 'failed' : shared.length ? 'note' : 'ok',
+        lost.length
+          ? `${lost.map((p) => p.what).join(', ')} would be kept in the folder of this release, so the next release starts without it. Use a named volume`
+          : shared.length
+            ? `what the application writes to ${shared.map((p) => p.what).join(', ')} stays with this release; the next one starts from the repository`
+            : 'nothing is kept in the folder of a release',
+        lost.length > 0,
       );
     }
     if (env.envFile) {
@@ -766,7 +790,13 @@ export class DeliveryWorkflow {
   }
 
   private releaseDir(project: ProjectRecord, env: Environment, r: Release) {
-    return join(this.deps.artifactRoot, this.namespace(project), 'deployments', env.name, r.version);
+    return join(
+      this.deps.artifactRoot,
+      this.namespace(project),
+      'deployments',
+      env.name,
+      `${r.version}-${r.id.slice(0, 8)}`,
+    );
   }
 
   private compose(project: ProjectRecord, env: Environment, r: Release, args: string[]) {
@@ -791,19 +821,37 @@ export class DeliveryWorkflow {
     );
   }
 
-  /** Put one release on the environment. Returns why it is not healthy, or null. */
-  private async start(
-    project: ProjectRecord,
-    env: Environment,
-    r: Release,
-    log: string[],
-  ): Promise<string | null> {
+  /** What tells Docker what to run. Containers may be able to write to the folder it is in. */
+  private async instructions(env: Environment, dir: string): Promise<string> {
+    const hash = createHash('sha256');
+    for (const p of [env.composeFile, posix.join(posix.dirname(env.composeFile), '.env')]) {
+      const text = await readFile(join(dir, p)).catch((e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return null;
+        throw e;
+      });
+      hash.update(text ? `${text.length}\0` : 'none\0').update(text ?? '');
+    }
+    return hash.digest('hex');
+  }
+
+  /**
+   * The folder a release runs from. It is made once and never replaced: running containers may use it, and
+   * an application may have saved files in it. Returns why it cannot be used, or null.
+   */
+  private async checkout(project: ProjectRecord, env: Environment, r: Release): Promise<string | null> {
     const dir = this.releaseDir(project, env, r);
-    await rm(dir, { recursive: true, force: true });
-    await mkdir(dir, { recursive: true });
-    const tar = join(dir, '..', `${r.version}.tar`);
+    const seal = `${dir}.sha256`;
+    if (await stat(dir).catch(() => null))
+      return (await readFile(seal, 'utf8')) === (await this.instructions(env, dir))
+        ? null
+        : `${env.composeFile} or its .env file was changed in the folder of ${r.version}, so it was not started`;
+    // Prepared beside it and moved at the end: an interrupted copy is never taken for a complete one.
+    const part = `${dir}.part`;
+    await rm(part, { recursive: true, force: true });
+    await mkdir(part, { recursive: true });
+    const tar = `${dir}.tar`;
     await git(project.repositoryPath, ['archive', '--format=tar', `--output=${tar}`, r.sha]);
-    const unpack = await runProcess(['tar', '-xf', tar, '-C', dir], {
+    const unpack = await runProcess(['tar', '-xf', tar, '-C', part], {
       env: minimalEnv(),
       timeoutMs: 600_000,
     });
@@ -811,10 +859,24 @@ export class DeliveryWorkflow {
     if (unpack.exitCode !== 0) throw new FactoryError('WORKSPACE_ERROR', `unpacking ${r.version} failed`);
     // This folder is the factory's. Whatever the repository has there goes first: a link would lead the
     // copy to another place on this machine.
-    const artifacts = join(dir, 'release-artifacts');
+    const artifacts = join(part, ARTIFACT_DIR);
     await rm(artifacts, { recursive: true, force: true });
     await mkdir(artifacts);
     for (const a of r.artifacts) await copyFile(a.path, join(artifacts, basename(a.path)));
+    await writeFile(seal, await this.instructions(env, part));
+    await rename(part, dir);
+    return null;
+  }
+
+  /** Put one release on the environment. Returns why it is not healthy, or null. */
+  private async start(
+    project: ProjectRecord,
+    env: Environment,
+    r: Release,
+    log: string[],
+  ): Promise<string | null> {
+    const unusable = await this.checkout(project, env, r);
+    if (unusable) return unusable;
     const up = await this.compose(project, env, r, ['up', '--detach', '--build', '--remove-orphans']);
     log.push(`# ${r.version}`, tail(up.stdout, 4000), tail(up.stderr, 4000));
     if (up.exitCode !== 0) return `${r.version} did not start`;

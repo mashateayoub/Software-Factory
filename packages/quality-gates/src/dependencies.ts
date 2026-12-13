@@ -139,9 +139,32 @@ export async function outdatedPackages(
   };
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+/** Where the managed sections declare a package: the position of each value, quotes included. */
+function declarations(text: string, name: string): Array<{ at: number; end: number; range: string }> {
+  const out: Array<{ at: number; end: number; range: string }> = [];
+  const path: string[] = []; // the key each open object or list belongs to
+  let key = '';
+  let value = false; // after a colon
+  for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]/g)) {
+    const t = m[0];
+    if (t === '{' || t === '[') {
+      path.push(key);
+      key = '';
+      value = false;
+    } else if (t === '}' || t === ']') path.pop();
+    else if (t === ':') value = true;
+    else if (t === ',') value = false;
+    else if (!value) key = JSON.parse(t) as string;
+    else if (path.length === 2 && SECTIONS.includes(path[1]!) && key === name)
+      out.push({ at: m.index, end: m.index + t.length, range: JSON.parse(t) as string });
+  }
+  return out;
+}
 
-/** Change the declared versions in place, so the rest of the file keeps its formatting. */
+/**
+ * Change the declared versions in place, so the rest of the file keeps its formatting. Only in the managed
+ * sections: a peer range is a promise to those who use this package, and not part of an update.
+ */
 export function editManifest(m: Manifest, updates: readonly PackageUpdate[], exact = false): string {
   let text = m.text;
   for (const u of updates) {
@@ -153,10 +176,8 @@ export function editManifest(m: Manifest, updates: readonly PackageUpdate[], exa
         `${u.name} is declared as "${range}" in ${m.path}; update it by hand`,
       );
     const prefix = exact ? '' : /^[\^~]?/.exec(range)![0];
-    text = text.replace(
-      new RegExp(`("${escape(u.name)}"\\s*:\\s*)"${escape(range)}"`, 'g'),
-      (_, key: string) => `${key}"${prefix}${u.to}"`,
-    );
+    for (const d of declarations(text, u.name).reverse())
+      if (d.range === range) text = `${text.slice(0, d.at)}"${prefix}${u.to}"${text.slice(d.end)}`;
   }
   return text;
 }

@@ -8,7 +8,9 @@ import {
   architectureGate,
   changedLineCoverage,
   composeFindings,
+  composeWritablePaths,
   countsFromOutput,
+  editManifest,
   findingGoneGate,
   imageReferences,
   parseTestReport,
@@ -151,6 +153,24 @@ describe('code gates', () => {
     expect(await architectureGate(DEFAULT_QUALITY.architecture, change)).toBeNull();
   });
 
+  it('names what a service can write to next to the Compose file', () => {
+    const text = `services:
+  a:
+    volumes: [./data:/data, ./conf:/conf:ro, named:/x, /srv/x:/y, "../up:/up:rw,z", "~/h:/h"]
+  b:
+    volumes:
+      - { type: bind, source: files, target: /f }
+      - { type: bind, source: ./ro, target: /r, read_only: true }
+      - { type: volume, source: named, target: /n }
+  c: { image: x }
+`;
+    expect(composeWritablePaths(text)).toEqual([
+      { service: 'a', source: './data' },
+      { service: 'a', source: '../up' },
+      { service: 'b', source: 'files' },
+    ]);
+  });
+
   it('a finding that only moved is not gone', async () => {
     const opts = () => ({
       docker,
@@ -165,7 +185,7 @@ describe('code gates', () => {
       { 'compose.yml': compose('other:old', 'db:1') }, // another image with it
       { 'compose.yml': compose('app:fixed', 'db:1') },
     );
-    const source = (n: number) => ({ repoPath, sha: shas[n]! });
+    const source = (n: number) => ({ repoPath, base: shas[0]!, sha: shas[n]! });
     const { findings } = await scanCommit(source(0), opts(), 'infrastructure');
     const finding = findings.find((f) => f.id === 'CVE-1')!;
     expect(finding).toMatchObject({ subject: 'app:old', elsewhere: [], total: 1 });
@@ -182,11 +202,73 @@ describe('code gates', () => {
     // A file that is renamed takes its problem with it.
     const bad = 'services:\n  a:\n    image: a:1\n    privileged: true\n';
     const moved = await repository({ 'compose.yml': bad }, { 'compose.yml': null, 'compose.new.yml': bad });
-    const at = (n: number) => ({ repoPath: moved.repoPath, sha: moved.shas[n]! });
+    const at = (n: number) => ({ repoPath: moved.repoPath, base: moved.shas[0]!, sha: moved.shas[n]! });
     const found = (await scanCommit(at(0), opts(), 'infrastructure')).findings.find(
       (f) => f.id === 'compose-privileged',
     )!;
     expect(await findingGoneGate(found, at(1), opts())).toMatchObject({ blocking: true });
+  });
+
+  it('a finding the change hides from the scanner is not gone', async () => {
+    const opts = () => ({
+      docker,
+      scratchRoot: mkdtempSync(join(tmpdir(), 'hidden-')),
+      cacheDir: mkdtempSync(join(tmpdir(), 'hidden-')),
+    });
+    const compose = (...images: string[]) =>
+      `services:\n${images.map((x, i) => `  s${i}:\n    image: ${x}\n`).join('')}`;
+    const safe = (n: number) => Array.from({ length: n }, (_, i) => `safe${i}:1`);
+    const argument = { 'tool.Dockerfile': 'ARG X\nFROM $X\n' };
+    const { repoPath, shas } = await repository(
+      { 'compose.yml': compose('app:old'), ...argument },
+      { 'compose.yml': compose(...safe(6), 'app:old') }, // more images than one change may add
+      { 'compose.yml': compose(...safe(25), 'app:old') }, // beyond the limit for a commit
+      { 'compose.yml': compose('db:1'), 'app.Dockerfile': 'ARG BASE\nFROM $BASE\n' },
+      { 'compose.yml': compose('app:fixed'), 'app.Dockerfile': null },
+    );
+    const source = (n: number) => ({ repoPath, base: shas[0]!, sha: shas[n]! });
+    const { findings } = await scanCommit(source(0), opts(), 'infrastructure');
+    const gate = (n: number) =>
+      findingGoneGate(
+        findings.find((f) => f.id === 'CVE-1')!,
+        source(n),
+        opts(),
+      );
+    expect(await gate(1)).toMatchObject({
+      blocking: true,
+      summary: 'security — CVE-1 is still reported in app:old',
+    });
+    expect(await gate(2)).toMatchObject({
+      blocking: true,
+      unavailable: true,
+      summary: expect.stringContaining('the image app:old was not scanned'),
+    });
+    expect(await gate(3)).toMatchObject({
+      blocking: true,
+      unavailable: true,
+      summary: expect.stringContaining('$BASE in app.Dockerfile depends on a build argument'),
+    });
+    // What could not be scanned before the change either is not held against it.
+    expect(await gate(4)).toMatchObject({ status: 'PASSED' });
+  });
+
+  it('an update changes only the managed sections of a manifest, and keeps its formatting', () => {
+    const text = `{
+  "name": "lib",
+  "react": "^18.0.0",
+  "peerDependencies": { "react": "^18.0.0" },
+  "devDependencies": {
+      "react" : "^18.0.0", "other": "^18.0.0"
+  },
+  "x": { "devDependencies": { "react": "^18.0.0" }, "list": ["react", { "react": "^18.0.0" }] },
+  "dependencies": {"a\\"}": "1.0.0", "react": "^18.0.0"}
+}
+`;
+    const manifest = { path: 'package.json', text, dependencies: new Map([['react', '^18.0.0']]) };
+    const lines = text.split('\n');
+    lines[5] = lines[5]!.replace('"react" : "^18.0.0"', '"react" : "^19.0.0"');
+    lines[8] = lines[8]!.replace('"react": "^18.0.0"', '"react": "^19.0.0"');
+    expect(editManifest(manifest, [{ name: 'react', to: '19.0.0' }])).toBe(lines.join('\n'));
   });
 
   it('accepting one weakening does not accept a further one', async () => {

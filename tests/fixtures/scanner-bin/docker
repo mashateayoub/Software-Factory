@@ -16,7 +16,7 @@ if (args.includes('compose') && !image) {
   calls.log.push(`${verb} ${process.env.RELEASE_VERSION}`);
   if (verb === 'up') {
     const file = args[args.indexOf('--file') + 1];
-    calls.running = { version: process.env.RELEASE_VERSION, compose: readFileSync(file, 'utf8') };
+    calls.running = { version: process.env.RELEASE_VERSION, compose: readFileSync(file, 'utf8'), file };
   }
   if (verb === 'down') calls.running = null;
   if (verb === 'logs') process.stdout.write('app | password=hunter2hunter2\n');

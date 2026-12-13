@@ -197,6 +197,9 @@ export async function oldCodeGate(o: OldCodeOptions): Promise<GateResult> {
   );
 }
 
+/** Images scanned in a whole commit; one that is not scanned is named in the notes. */
+const MAX_IMAGES = 25;
+
 /** Everything the scanners report on one commit, the same finding counted once. */
 export async function scanCommit(
   source: { repoPath: string; sha: string },
@@ -211,7 +214,7 @@ export async function scanCommit(
   const scans = [
     ['dependencies', () => scanDependencies(range, opts)],
     ['staticAnalysis', () => scanCode(range, opts)],
-    ['infrastructure', () => scanInfrastructure(range, opts)],
+    ['infrastructure', () => scanInfrastructure(range, { ...opts, maxImages: MAX_IMAGES })],
   ] as const;
   const out: Awaited<ReturnType<typeof scanCommit>> = { findings: [], problems: [], notes: [] };
   for (const [scan, run] of scans) {
@@ -244,15 +247,23 @@ export async function scanCommit(
 /**
  * Gate E for a security patch: the finding it was made for is gone (or, in a file with several, fewer).
  * It must not only have moved: another tag of the image, another file, another package with the same
- * problem is the same problem.
+ * problem is the same problem. What the change put out of the scanner's reach (an image named by a build
+ * argument or beyond the limit, a file too large to read) is not known to be fixed.
  */
 export async function findingGoneGate(
   finding: ScannerFinding,
-  source: { repoPath: string; sha: string },
+  source: { repoPath: string; base: string; sha: string },
   opts: ScanOptions & { cacheDir: string },
 ): Promise<GateResult> {
   const scan = await scanCommit(source, opts, finding.scan);
-  const problem = scan.problems[0];
+  let problem = scan.problems[0]?.reason;
+  if (!problem && scan.notes.length) {
+    const before = await scanCommit({ ...source, sha: source.base }, opts, finding.scan);
+    const hidden = scan.notes.filter((n) => !before.notes.includes(n));
+    problem =
+      before.problems[0]?.reason ??
+      (hidden.length ? `since this change, ${hidden.slice(0, 5).join('; ')}` : undefined);
+  }
   const base = { gate: 'E' as const, evidence: [] };
   if (problem)
     return {
@@ -260,7 +271,7 @@ export async function findingGoneGate(
       status: 'FAILED',
       blocking: true,
       unavailable: true,
-      summary: `security — could not check that ${finding.id} is gone: ${problem.reason}`,
+      summary: `security — could not check that ${finding.id} is gone: ${problem}`,
     };
   const same = scan.findings.filter((f) => f.id === finding.id);
   const left = same.find((f) => f.subject === finding.subject)?.count ?? 0;

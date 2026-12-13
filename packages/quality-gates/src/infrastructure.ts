@@ -18,6 +18,7 @@ import {
 } from './scanners.js';
 
 export const TRIVY_IMAGE = process.env.FACTORY_TRIVY_IMAGE ?? 'aquasec/trivy:0.67.2';
+/** Images scanned for one change. A scan of a whole commit has its own limit. */
 const MAX_IMAGES = 5;
 const NAME = 'infrastructure-scan';
 
@@ -73,6 +74,29 @@ export function composeFindings(path: string, text: string): Located[] {
       }
     }
   return out;
+}
+
+/**
+ * Folders and files next to the Compose file that a service can write to. They belong to one release:
+ * what a service saves there is not seen by the next one.
+ */
+export function composeWritablePaths(text: string): Array<{ service: string; source: string }> {
+  return docs(text).flatMap((doc) =>
+    Object.entries(obj(obj(doc).services)).flatMap(([service, raw]) => {
+      const { volumes } = obj(raw);
+      return (Array.isArray(volumes) ? volumes : []).flatMap((v: unknown) => {
+        if (typeof v === 'string') {
+          const [source = '', , mode = ''] = v.split(':');
+          const readOnly = mode.split(',').includes('ro');
+          return /^\.{1,2}(?:\/|$)/.test(source) && !readOnly ? [{ service, source }] : [];
+        }
+        const { type, source, read_only: readOnly } = obj(v);
+        return type === 'bind' && typeof source === 'string' && !/^[/~$]/.test(source) && readOnly !== true
+          ? [{ service, source }]
+          : [];
+      });
+    }),
+  );
 }
 
 /** Images a file runs or builds on. `unresolved` ones use a build argument and cannot be known. */
@@ -153,8 +177,9 @@ function introduced(base: readonly Located[], head: readonly Located[]): ScanFin
  */
 export async function scanInfrastructure(
   range: ChangeRange,
-  opts: ScanOptions & { cacheDir: string },
+  opts: ScanOptions & { cacheDir: string; maxImages?: number },
 ): Promise<ScanOutcome> {
+  const limit = opts.maxImages ?? MAX_IMAGES;
   const trivy = async (o: {
     network: 'none' | 'bridge';
     mounts: Array<[string, string]>;
@@ -271,9 +296,7 @@ export async function scanInfrastructure(
       );
     }
     const added = [...images.head].filter((i) => !images.base.has(i));
-    notes.push(
-      ...added.slice(MAX_IMAGES).map((i) => `the image ${i} was not scanned (only ${MAX_IMAGES} per change)`),
-    );
+    notes.push(...added.slice(limit).map((i) => `the image ${i} was not scanned (only ${limit} at a time)`));
     const cache = join(opts.cacheDir, 'trivy');
     await mkdir(cache, { recursive: true });
     const vulnerabilities = async (image: string): Promise<Located[] | string> => {
@@ -302,7 +325,7 @@ export async function scanInfrastructure(
       );
     };
     const news = introduced(found.base, found.head);
-    for (const image of added.slice(0, MAX_IMAGES)) {
+    for (const image of added.slice(0, limit)) {
       const now = await vulnerabilities(image);
       if (typeof now === 'string') return unavailable(NAME, `image ${image}: ${now}`, config.evidence);
       const replaced = [...images.base].filter(

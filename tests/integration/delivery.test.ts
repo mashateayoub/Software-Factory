@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Delivery } from '@factory/contracts';
@@ -64,7 +64,10 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     envFile: '',
   };
   const commit = async (h: Harness, files: Record<string, string>, message: string) => {
-    for (const [p, text] of Object.entries(files)) writeFileSync(join(h.repo, p), text);
+    for (const [p, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(h.repo, p)), { recursive: true });
+      writeFileSync(join(h.repo, p), text);
+    }
     await git(h.repo, ['add', '-A']);
     await git(h.repo, ['-c', 'user.name=h', '-c', 'user.email=h@h', 'commit', '-qm', message]);
   };
@@ -72,7 +75,7 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     const f = join(tmp, `factory-${h.projectId.slice(0, 8)}-staging.json`);
     return existsSync(f)
       ? (JSON.parse(readFileSync(f, 'utf8')) as {
-          running: { version: string; compose: string } | null;
+          running: { version: string; compose: string; file: string } | null;
           log: string[];
         })
       : { running: null, log: [] };
@@ -351,6 +354,54 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     const d = await deployed(h, (await released(h)).id);
     expect(d).toMatchObject({ state: 'FAILED', reason: expect.stringContaining('it was stopped') });
     expect(host(h).running).toBeNull();
+  });
+
+  it('what an application saved next to a release survives a restart, a redeployment and going back', async () => {
+    const h = await setup();
+    const app = (image: string) => `services:\n  app:\n    image: ${image}\n    volumes: [./data:/data]\n`;
+    await commit(h, { 'compose.yml': app('app:1'), 'data/seed.txt': 'seed' }, 'keeps files');
+    const one = await released(h);
+    const d1 = await deployed(h, one.id);
+    expect(d1).toMatchObject({ state: 'HEALTHY' });
+    expect(d1.readiness).toContainEqual(
+      expect.objectContaining({ check: 'Saved files', status: 'note', required: false }),
+    );
+    const folder = dirname(host(h).running!.file);
+    writeFileSync(join(folder, 'data/users.db'), 'alice');
+    writeFileSync(join(folder, 'data/seed.txt'), 'changed');
+    const kept = () => [
+      readFileSync(join(folder, 'data/users.db'), 'utf8'),
+      readFileSync(join(folder, 'data/seed.txt'), 'utf8'),
+    ];
+
+    expect(await deployed(h, one.id)).toMatchObject({ state: 'HEALTHY' });
+    expect(kept()).toEqual(['alice', 'changed']);
+    await commit(h, { 'compose.yml': app('broken:1') }, 'worse');
+    expect(await deployed(h, (await released(h)).id)).toMatchObject({ state: 'ROLLED_BACK' });
+    expect(dirname(host(h).running!.file)).toBe(folder);
+    expect(kept()).toEqual(['alice', 'changed']);
+
+    // The folder is used again, but never with other instructions than the approved ones.
+    appendFileSync(join(folder, 'compose.yml'), '    privileged: true\n');
+    const ups = host(h).log.filter((l) => l.startsWith('up')).length;
+    expect(await deployed(h, one.id)).toMatchObject({
+      state: 'FAILED',
+      reason: expect.stringContaining('was changed in the folder of 0.1.0'),
+    });
+    expect(host(h).log.filter((l) => l.startsWith('up'))).toHaveLength(ups);
+  });
+
+  it('gate G refuses a release whose data the next one would not see', async () => {
+    const h = await setup();
+    await commit(
+      h,
+      { 'compose.yml': 'services:\n  db:\n    image: db:1\n    volumes: [./data:/var/lib/db]\n' },
+      'a database in the release folder',
+    );
+    const d = await h.delivery.requestDeployment((await released(h)).id, 'staging', 'lead');
+    await expect(h.delivery.decideDeployment(d.id, 'approve', 'lead', null)).rejects.toThrow(
+      /Saved files \(\.\/data \(service db\).*Use a named volume/,
+    );
   });
 
   it('gate G refuses what would hand over the host, and anything but a released version', async () => {

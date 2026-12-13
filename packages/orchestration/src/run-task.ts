@@ -568,7 +568,7 @@ class TaskRun {
       results.push(
         await findingGoneGate(
           w.finding,
-          { repoPath: this.ws!.path, sha: head },
+          { repoPath: this.ws!.path, base: this.ws!.baselineSha, sha: head },
           {
             scratchRoot,
             cacheDir: join(this.deps.artifactRoot, '_scanners'),
