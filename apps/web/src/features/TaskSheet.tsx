@@ -273,6 +273,16 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
               ))}
             </ul>
           )}
+          {d.pipelineFailures.map((f) => (
+            <details key={f.runNumber} className="text-sm">
+              <summary className="cursor-pointer">
+                Run {f.runNumber} failed on the pull request: {f.checks}
+              </summary>
+              <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-muted/40 p-3 text-xs whitespace-pre-wrap">
+                {f.log}
+              </pre>
+            </details>
+          ))}
           {d.gates.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {d.gates.map((g) => (

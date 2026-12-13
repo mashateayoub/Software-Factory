@@ -253,6 +253,8 @@ export interface TaskDetail {
   }>;
   approvals: Approval[];
   audit: FactoryEvent[];
+  /** Checks that failed on the code host, by run. The log is output of the project: text, never trusted. */
+  pipelineFailures: Array<{ runNumber: number; checks: string; pullRequest: string; log: string }>;
   running: boolean;
 }
 
