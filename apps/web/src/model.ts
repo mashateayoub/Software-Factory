@@ -275,7 +275,14 @@ export type SpecificationState =
   'DRAFTING' | 'REVIEW_PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED' | 'CANCELLED';
 
 export type SpecificationStage =
-  'product' | 'analysis' | 'revision' | 're-analysis' | 'architecture' | 'architecture-repair';
+  | 'product'
+  | 'analysis'
+  | 'revision'
+  | 're-analysis'
+  | 'architecture'
+  | 'architecture-repair'
+  | 'design-review'
+  | 'design-revision';
 
 export interface Specification {
   id: string;
@@ -291,6 +298,8 @@ export interface Specification {
     feedback?: string;
     issues?: PlanIssue[];
     unresolvedBlockingFindings?: string[];
+    designReviewSkipped?: string;
+    designRevisionUsed?: boolean;
     /** Plan ref → created task id, once approved. */
     taskRefs?: Record<string, string>;
   };
@@ -325,8 +334,34 @@ export interface PlanIssue {
   message: string;
 }
 
+export interface DesignDocument {
+  markdown: string;
+  diagrams: { context: string; containers: string; entities: string | null };
+  openapi: object | null;
+}
+
+export interface SpecificationTrace {
+  markdown: string;
+  requirements: Array<{
+    id: string;
+    statement: string;
+    status: 'done' | 'partly' | 'open' | 'missing';
+    tasks: string[];
+    gaps: string[];
+  }>;
+  tasks: Array<{
+    id: string;
+    key: string;
+    title: string;
+    commit: string | null;
+    tests: Array<{ name: string }>;
+    review: { provider: string; verdict: string } | null;
+    approvedBy: string | null;
+  }>;
+}
+
 export interface SpecificationChange {
-  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'answer';
+  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'story' | 'answer';
   id: string;
   field: string | null;
   from: unknown;
@@ -361,7 +396,17 @@ export interface SpecificationDetail {
   } | null;
   design: {
     summary: string;
-    components: Array<{ name: string; responsibility: string }>;
+    components: Array<{ name: string; responsibility: string; kind: string }>;
+    api: Array<{ method: string; path: string; summary: string; access: string; requirementIds: string[] }>;
+    dataModel: Array<{ name: string; requirementIds: string[] }>;
+    accessControl: string;
+    threats: Array<{ id: string; threat: string; target: string; mitigation: string; severity: string }>;
+    testing: string;
+    deployment: string;
+    notApplicable: Array<{ section: string; reason: string }>;
+    architectureRules: ArchitectureRule[];
+    epics: Array<{ id: string; title: string; goal: string }>;
+    stories: Array<{ id: string; epicId: string; title: string; story: string; requirementIds: string[] }>;
     decisions: Array<{
       id: string;
       title: string;
@@ -381,6 +426,23 @@ export interface SpecificationDetail {
       allowedPaths: string[];
       dependsOn: string[];
       requirementIds: string[];
+      storyId: string;
+      complexity: { size: string; reason: string; uncertainty: string } | null;
+      requiredTests: string[];
+      endpoints: string[];
+      entities: string[];
+    }>;
+  } | null;
+  designReview: {
+    verdict: 'sound' | 'needs_revision';
+    summary: string;
+    findings: Array<{
+      id: string;
+      severity: string;
+      area: string;
+      refs: string[];
+      description: string;
+      suggestion: string;
     }>;
   } | null;
   answers: Array<{ question: string; answer: string }>;

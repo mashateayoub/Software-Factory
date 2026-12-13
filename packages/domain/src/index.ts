@@ -5,3 +5,4 @@ export * from './roles.js';
 export * from './specification.js';
 export * from './prompt-templates.js';
 export * from './quality-policy.js';
+export * from './design.js';

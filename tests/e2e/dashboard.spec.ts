@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { richDesign, richProduct } from '../support/rich-design.js';
 
 /** Scopes are unique per test so file ownership never makes tasks wait on each other. */
 const spec = (title: string, scope: string, extra: Record<string, unknown> = {}) => ({
@@ -492,4 +493,52 @@ test('quality policy: confirm the tests a project needs, add a rule, and stop hi
   await plan.getByRole('button', { name: 'Save plan' }).click();
   await plan.getByRole('button', { name: 'Approve plan' }).click();
   await expect(plan).toContainText('Approved by');
+});
+
+test('specification design: diagrams render, contracts and stories are shown, and the trace names gaps', async ({
+  page,
+}) => {
+  const pid = await projectId(page);
+  const created = (await (
+    await page.request.post('/specifications', {
+      data: { projectId: pid, title: 'Notes service', idea: 'Keep notes', designReview: 'always' },
+    })
+  ).json()) as { id: string };
+  await page.getByRole('tab', { name: 'Specifications' }).click();
+  await page
+    .getByRole('navigation', { name: 'Specifications' })
+    .getByRole('button', { name: /Notes service/ })
+    .click();
+  const panel = page.getByRole('article', { name: /SPEC-\d+ Notes service/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Pipeline' })).toContainText('Design review(codex)');
+
+  // The mock architect writes a placeholder: put a real design in its place.
+  const design = richDesign();
+  for (const t of design.tasks) t.allowedPaths = [`traced-${t.ref}/**`];
+  const { specification } = (await (await page.request.get(`/specifications/${created.id}`)).json()) as {
+    specification: { revision: number };
+  };
+  const edit = await page.request.put(`/specifications/${created.id}/edit`, {
+    data: { revision: specification.revision, product: richProduct, design },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+
+  await panel.getByRole('tab', { name: /Design/ }).click();
+  await expect(panel.getByRole('img', { name: 'Component diagram' })).toContainText('Reader');
+  await expect(panel.getByRole('img', { name: 'Data model diagram' })).toContainText('Note');
+  await expect(panel.getByRole('cell', { name: 'GET /notes/{id}' })).toBeVisible();
+  await expect(panel.getByText('Mitigation: Check the owner')).toBeVisible();
+  await expect(panel.getByText('Deployed with the existing service')).toBeVisible();
+  await panel.getByRole('tab', { name: /Plan/ }).click();
+  await expect(panel.getByRole('region', { name: 'Backlog' })).toContainText('As a reader, I want to read');
+
+  await panel.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();
+  await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Traceability' }).click();
+  const trace = panel.getByRole('table', { name: 'Traceability' });
+  await expect(trace).toContainText('Notes can be read');
+  await expect(trace).toContainText('not merged');
+  await expect(trace).toContainText('no test was added or changed for it');
 });

@@ -11,3 +11,5 @@ export * from './context.js';
 export * from './worker.js';
 export * from './service.js';
 export * from './prompts.js';
+export * from './specification-view.js';
+export * from './trace.js';

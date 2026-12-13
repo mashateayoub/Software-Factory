@@ -2,8 +2,12 @@
 ALTER TABLE "Project" ADD COLUMN     "quality" JSONB NOT NULL DEFAULT '{"architecture":{"mode":"off","rules":[]},"tests":{"matrix":[],"weakened":"warn"},"risk":{"mode":"advise","extra":{"low":{"tests":[],"scans":[],"operationalPlan":false},"medium":{"tests":[],"scans":[],"operationalPlan":false},"high":{"tests":[],"scans":[],"operationalPlan":false},"critical":{"tests":[],"scans":[],"operationalPlan":false}}}}';
 
 -- AlterTable
+ALTER TABLE "Specification" ADD COLUMN     "designReview" TEXT NOT NULL DEFAULT 'auto';
+
+-- AlterTable
 ALTER TABLE "Task" ADD COLUMN     "acceptedTests" JSONB NOT NULL DEFAULT '[]',
 ADD COLUMN     "operationalPlan" JSONB,
+ADD COLUMN     "planRef" TEXT,
 ADD COLUMN     "weakenedTests" JSONB NOT NULL DEFAULT '[]';
 
 

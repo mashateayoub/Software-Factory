@@ -94,6 +94,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       ...clone(t),
       specificationId: t.specificationId ?? null,
       requirementIds: clone(t.requirementIds ?? []),
+      planRef: t.planRef ?? null,
       id: initialAudit.taskId ?? randomUUID(),
       state: 'DRAFT',
       runNumber: 1,
@@ -220,6 +221,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       throw new FactoryError('VALIDATION_FAILED', `specification ${s.key} exists`);
     const rec: SpecificationRecord = {
       ...clone(s),
+      designReview: s.designReview ?? 'auto',
       state: 'DRAFTING',
       runNumber: 1,
       stages: {},

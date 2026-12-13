@@ -33,6 +33,8 @@ import { api, type ApiError } from '@/api';
 import { ago, usd } from '@/format';
 import type { Specification, SpecificationDetail, SpecificationStage, SpecificationState } from '@/model';
 import { SpecificationChanges, SpecificationEditor } from './SpecificationEditor';
+import { Choice } from './Quality';
+import { Backlog, DesignDetails, DesignReviewFindings, TraceView } from './SpecificationDesign';
 import { StatusBadge } from './status';
 
 const STATE: Record<SpecificationState, { label: string; dot: string }> = {
@@ -61,6 +63,8 @@ const PIPELINE: Array<{ stage: SpecificationStage; label: string; optional?: boo
   { stage: 're-analysis', label: 'Re-review', optional: true },
   { stage: 'architecture', label: 'Architect' },
   { stage: 'architecture-repair', label: 'Plan repair', optional: true },
+  { stage: 'design-review', label: 'Design review', optional: true },
+  { stage: 'design-revision', label: 'Design revision', optional: true },
 ];
 
 export function Specifications(props: { projectId: string; onOpenTask: (id: string) => void }) {
@@ -316,11 +320,10 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           <TabsTrigger value="analysis">
             Analysis{d.analysis ? ` (${d.analysis.findings.length})` : ''}
           </TabsTrigger>
-          <TabsTrigger value="design">
-            Decisions{d.design ? ` (${d.design.decisions.length})` : ''}
-          </TabsTrigger>
+          <TabsTrigger value="design">Design{d.design ? ` (${d.design.decisions.length})` : ''}</TabsTrigger>
           <TabsTrigger value="plan">Plan{d.design ? ` (${d.design.tasks.length})` : ''}</TabsTrigger>
           {s.edit && <TabsTrigger value="changes">Changes ({d.changes.length})</TabsTrigger>}
+          {s.state === 'APPROVED' && <TabsTrigger value="trace">Traceability</TabsTrigger>}
           <TabsTrigger value="runs">Executions ({d.executions.length})</TabsTrigger>
         </TabsList>
 
@@ -441,6 +444,8 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           {d.design ? (
             <>
               <p className="text-sm">{d.design.summary}</p>
+              <DesignReviewFindings detail={d} />
+              <DesignDetails id={s.id} name={s.key} design={d.design} />
               {d.design.decisions.map((a) => (
                 <div key={a.id} className="rounded-lg border bg-card p-4 text-sm shadow-xs">
                   <h3 className="font-medium">
@@ -477,6 +482,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
         </TabsContent>
 
         <TabsContent value="plan" className="grid gap-4 pt-2">
+          <Backlog detail={d} />
           {d.design ? (
             <Table>
               <TableHeader>
@@ -510,7 +516,14 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
                           {created && <StatusBadge state={created.state} />}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {t.role} · {t.kind} · {t.objective}
+                          {t.role} · {t.kind}
+                          {t.complexity && (
+                            <span title={t.complexity.reason}>
+                              {' '}
+                              · {t.complexity.size}, {t.complexity.uncertainty} uncertainty
+                            </span>
+                          )}{' '}
+                          · {t.objective}
                         </p>
                       </TableCell>
                       <TableCell className="align-top font-mono text-xs">
@@ -534,6 +547,10 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
 
         <TabsContent value="changes" className="pt-2">
           <SpecificationChanges changes={d.changes} />
+        </TabsContent>
+
+        <TabsContent value="trace" className="grid gap-4 pt-2">
+          <TraceView id={s.id} name={s.key} onOpenTask={props.onOpenTask} />
         </TabsContent>
 
         <TabsContent value="runs" className="pt-2">
@@ -735,8 +752,9 @@ function NewSpecificationDialog(props: {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
   const [idea, setIdea] = useState('');
+  const [designReview, setDesignReview] = useState('auto');
   const create = useMutation<Specification, ApiError>({
-    mutationFn: () => api.post('/specifications', { projectId: props.projectId, title, idea }),
+    mutationFn: () => api.post('/specifications', { projectId: props.projectId, title, idea, designReview }),
     onSuccess: (s) => {
       toast.success(`${s.key} started`);
       setTitle('');
@@ -777,6 +795,23 @@ function NewSpecificationDialog(props: {
               rows={8}
               placeholder="Who is it for, what problem does it solve, what must it do?"
               required
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">
+              Design review by a second provider
+              <span className="block text-xs text-muted-foreground">Costs one or two more executions.</span>
+            </p>
+            <Choice
+              label="Design review"
+              className="w-44"
+              value={designReview}
+              options={[
+                ['auto', 'For larger plans'],
+                ['always', 'Always'],
+                ['never', 'Never'],
+              ]}
+              onChange={setDesignReview}
             />
           </div>
           <DialogFooter>

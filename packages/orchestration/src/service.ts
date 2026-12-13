@@ -34,6 +34,10 @@ import {
   assertSpecificationTransition,
   STACK_FILES,
   classifyRisk,
+  componentDiagram,
+  designDocument,
+  entityDiagram,
+  openApi,
   proposeTestMatrix,
   humanDecisions,
   specificationChanges,
@@ -48,8 +52,9 @@ import type { ProviderRegistry } from './providers.js';
 import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
+import { currentSpecification } from './specification-view.js';
+import { traceDocument, traceSource, traceSpecification } from './trace.js';
 import {
-  currentSpecification,
   specificationCheckJobKey,
   specificationJobKey,
   validateSpecificationPlan,
@@ -68,6 +73,7 @@ import { editedSince } from './store.js';
 interface TaskTrace {
   specificationId: string;
   requirementIds: string[];
+  planRef: string;
 }
 
 const slugify = (s: string) =>
@@ -321,7 +327,13 @@ export class FactoryService {
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
         planning: t.planning,
-        ...(trace ? { specificationId: trace.specificationId, requirementIds: trace.requirementIds } : {}),
+        ...(trace
+          ? {
+              specificationId: trace.specificationId,
+              requirementIds: trace.requirementIds,
+              planRef: trace.planRef,
+            }
+          : {}),
       },
       makeEvent('task.created', { projectId: project.id, taskId, correlationId }, actor, {
         key,
@@ -397,6 +409,7 @@ export class FactoryService {
         idea: s.idea,
         authorProvider: s.authorProvider ?? null,
         criticProvider: s.criticProvider ?? null,
+        designReview: s.designReview,
         createdBy: actor,
       },
       created,
@@ -541,6 +554,38 @@ export class FactoryService {
     return queued;
   }
 
+  /** The design as one document: diagrams, OpenAPI, data model, threats. Generated, so it cannot be stale. */
+  async designDocument(id: string) {
+    const spec = await this.getSpecification(id);
+    const { design, product } = currentSpecification(spec);
+    if (!design) throw new FactoryError('NOT_FOUND', `${spec.key} has no design yet`);
+    const title = product?.title ?? spec.title;
+    return {
+      markdown: designDocument(title, design),
+      diagrams: {
+        context: componentDiagram(design, 'context', title),
+        containers: componentDiagram(design, 'containers', title),
+        entities: design.dataModel.length ? entityDiagram(design.dataModel) : null,
+      },
+      openapi: design.api.length ? openApi(title, design.api, design.dataModel) : null,
+    };
+  }
+
+  /** Each requirement with its tasks, tests, review, approval and commit. */
+  async traceSpecification(id: string) {
+    const spec = await this.getSpecification(id);
+    const trace = await traceSpecification(this.store, await this.getProject(spec.projectId), spec);
+    return { ...trace, markdown: traceDocument(trace) };
+  }
+
+  /** From a commit or a file back to the requirement it exists for. */
+  async traceSource(projectId: string, query: { commit?: string; path?: string }) {
+    const project = await this.getProject(projectId);
+    if (query.commit) return traceSource(this.store, project, { commit: query.commit });
+    if (query.path) return traceSource(this.store, project, { path: query.path });
+    throw new FactoryError('VALIDATION_FAILED', 'give a commit or a path');
+  }
+
   private async moveSpecification(
     spec: SpecificationRecord,
     to: SpecificationRecord['state'],
@@ -618,12 +663,16 @@ export class FactoryService {
           .join('\n'),
         acceptanceCriteria: t.acceptanceCriteria,
         allowedPaths: t.allowedPaths,
+        requiredTests: t.requiredTests.map((k) => `${k} tests`),
         role: t.role,
         dependsOn: t.dependsOn,
       })),
     };
     const traces = new Map(
-      design.tasks.map((t) => [t.ref, { specificationId: spec.id, requirementIds: t.requirementIds }]),
+      design.tasks.map((t) => [
+        t.ref,
+        { specificationId: spec.id, requirementIds: t.requirementIds, planRef: t.ref },
+      ]),
     );
     let created: Awaited<ReturnType<FactoryService['createTaskGraph']>>;
     const decisionIds: string[] = [];
@@ -656,6 +705,20 @@ export class FactoryService {
         });
         decisionIds.push(k.id);
       }
+      // Approving the design approves its rules. Before the tasks: the first gate run must know them.
+      const { quality } = await this.getProject(spec.projectId);
+      const known = new Set(quality.architecture.rules.map((r) => r.id));
+      const rules = design.architectureRules.filter((r) => !known.has(r.id));
+      if (rules.length)
+        await this.updateProject(
+          spec.projectId,
+          {
+            quality: {
+              architecture: { ...quality.architecture, rules: [...quality.architecture.rules, ...rules] },
+            },
+          },
+          actor,
+        );
       created = await this.createTaskGraph(spec.projectId, graph, actor, traces);
     } catch (e) {
       const made = (await this.store.listTasks({ projectId: spec.projectId })).filter(

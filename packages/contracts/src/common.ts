@@ -8,6 +8,7 @@ export const AgentRoleSchema = z.enum([
   'product-manager',
   'business-analyst',
   'solution-architect',
+  'architecture-reviewer',
   'technical-lead',
   'backend-engineer',
   'frontend-engineer',

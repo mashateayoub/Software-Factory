@@ -323,6 +323,29 @@ project
       );
     });
   });
+project
+  .command('trace <id>')
+  .description('The requirement a commit or a file exists for')
+  .option('--commit <sha>')
+  .option('--path <file>')
+  .action(async (id: string, o: { commit?: string; path?: string }) => {
+    const q = new URLSearchParams({
+      ...(o.commit ? { commit: o.commit } : {}),
+      ...(o.path ? { path: o.path } : {}),
+    });
+    const rows = await client().get<Json[]>(`/projects/${id}/trace?${q}`);
+    out(rows, () =>
+      table(
+        rows.map((r) => ({
+          commit: r.commit.slice(0, 10),
+          task: r.task?.key ?? '',
+          specification: r.specification?.key ?? '',
+          requirements: r.requirements.map((x: Json) => `${x.id} ${x.statement ?? ''}`).join('; '),
+          subject: r.subject,
+        })),
+      ),
+    );
+  });
 project.command('usage <id>').action(async (id: string) => {
   const u = await client().get<Json>(`/projects/${id}/usage`);
   out(u, () =>
@@ -735,6 +758,14 @@ spec
   .option('--idea-file <path>', 'read the idea from a file')
   .addOption(new Option('--author <provider>').choices(['codex', 'claude-code', 'mock']))
   .addOption(new Option('--critic <provider>').choices(['codex', 'claude-code', 'mock']))
+  .addOption(
+    new Option(
+      '--design-review <when>',
+      'a second provider reviews the design (auto: plans of more than 3 tasks)',
+    )
+      .choices(['auto', 'always', 'never'])
+      .default('auto'),
+  )
   .option('--wait', 'wait until it is ready for review (or failed)', false)
   .action(
     async (o: {
@@ -744,6 +775,7 @@ spec
       ideaFile?: string;
       author?: string;
       critic?: string;
+      designReview: string;
       wait: boolean;
     }) => {
       const idea = o.ideaFile ? readFileSync(o.ideaFile, 'utf8') : o.idea;
@@ -754,6 +786,7 @@ spec
         idea,
         ...(o.author ? { authorProvider: o.author } : {}),
         ...(o.critic ? { criticProvider: o.critic } : {}),
+        designReview: o.designReview,
       });
       if (!o.wait) return out(s, () => console.log(`${s.key} queued (${s.id})`));
       const d = await waitForSpecification(s.id);
@@ -807,6 +840,22 @@ spec
         `${r.specification.key} approved; tasks: ${r.tasks.map((t: Json) => `${t.task.key} (${t.task.state})`).join(', ')}`,
       ),
     );
+  });
+spec
+  .command('design <id>')
+  .description('The design as one Markdown document, or its OpenAPI description')
+  .option('--openapi', 'print only the OpenAPI description', false)
+  .action(async (id: string, o: { openapi: boolean }) => {
+    const d = await client().get<Json>(`/specifications/${id}/design`);
+    if (o.openapi && !d.openapi) throw new ApiError(404, 'NOT_FOUND', 'this design has no API');
+    out(d, () => console.log(o.openapi ? JSON.stringify(d.openapi, null, 2) : d.markdown));
+  });
+spec
+  .command('trace <id>')
+  .description('Each requirement with its tasks, tests, review, approval and commit')
+  .action(async (id: string) => {
+    const t = await client().get<Json>(`/specifications/${id}/trace`);
+    out(t, () => console.log(t.markdown));
   });
 spec
   .command('export <id>')

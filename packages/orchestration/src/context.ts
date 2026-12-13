@@ -6,6 +6,8 @@ import type {
   KnowledgeKind,
 } from '@factory/contracts';
 import { scopeOverlaps } from '@factory/policy-engine';
+import { taskContract } from '@factory/domain';
+import { currentSpecification } from './specification-view.js';
 import type { FactoryStore, KnowledgeRecord, ProjectRecord, TaskRecord } from './store.js';
 
 export const CONTEXT_BUDGET_CHARS = 12_000;
@@ -61,6 +63,20 @@ export function scoreKnowledge(entry: KnowledgeRecord, task: TaskRecord, role: A
   return { entry, score, reason: reasons.join('; ') };
 }
 
+const MAX_CONTRACT_CHARS = 40_000;
+
+async function approvedContract(store: FactoryStore, task: TaskRecord) {
+  if (!task.specificationId || !task.planRef) return null;
+  const spec = await store.getSpecification(task.specificationId);
+  if (spec?.state !== 'APPROVED') return null;
+  const { design, product } = currentSpecification(spec);
+  const planned = design?.tasks.find((t) => t.ref === task.planRef);
+  const contract = planned && design ? taskContract(planned, design, product?.title ?? spec.title) : null;
+  return (
+    contract && { ...contract, text: contract.text.slice(0, MAX_CONTRACT_CHARS), specification: spec.key }
+  );
+}
+
 /**
  * Assemble the knowledge and history an execution is given, within a character budget.
  * Deterministic and explainable: every included item carries the reason it was chosen.
@@ -77,6 +93,30 @@ export async function assembleContext(
   if (mode === 'verify') return { items: [], manifest: [] };
   const manifest: ContextManifest = [];
   const items: ContextItem[] = [];
+
+  // The contracts of exactly this task, from the design a person approved.
+  const contract = await approvedContract(store, task);
+  if (contract) {
+    items.push({
+      kind: 'contract',
+      title: 'Contracts this task must follow (from the approved design)',
+      content: contract.text,
+      trusted: true,
+      provenance: `specification ${contract.specification}`,
+    });
+    const named = [
+      ...contract.endpoints.map((title) => ({ title, kind: 'endpoint' })),
+      ...contract.entities.map((title) => ({ title, kind: 'entity' })),
+    ];
+    for (const n of named)
+      manifest.push({
+        source: 'specification',
+        id: `${contract.specification}:${n.title}`,
+        ...n,
+        reason: 'named by this task in the approved design',
+        chars: Math.round(contract.text.length / named.length),
+      });
+  }
 
   // Related completed work: tasks that touched overlapping files, most recent first.
   const historyBudget = Math.floor(budgetChars * HISTORY_SHARE);

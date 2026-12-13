@@ -48,7 +48,7 @@ export type KnowledgeUpdate = z.infer<typeof KnowledgeUpdateSchema>;
 /** What an execution was given: recorded on the execution for traceability. */
 export const ContextManifestSchema = z.array(
   z.object({
-    source: z.enum(['knowledge', 'history']),
+    source: z.enum(['knowledge', 'history', 'specification', 'code']),
     id: z.string(),
     title: z.string(),
     kind: z.string(),

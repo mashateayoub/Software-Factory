@@ -7,6 +7,7 @@ import {
   type SpecificationChange,
   type SpecificationState,
 } from '@factory/contracts';
+import { isDetailedDesign, validateDesign } from './design.js';
 import { topologicalOrder } from './graph.js';
 
 const SPEC_TRANSITIONS: Readonly<Record<SpecificationState, readonly SpecificationState[]>> = {
@@ -93,6 +94,8 @@ export function validatePlan(spec: ProductSpec, design: ArchitectureDesign): Pla
         code: 'uncovered-requirement',
         message: `must requirement ${r.id} is not implemented by any task`,
       });
+  // Designs stored before the detailed format are judged by the rules of their time.
+  if (isDetailedDesign(design)) issues.push(...validateDesign(spec, design));
   return issues;
 }
 
@@ -101,7 +104,19 @@ interface SpecificationContent {
   design: ArchitectureDesign;
   answers: readonly OpenQuestionAnswer[];
 }
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Keys in a fixed order: PostgreSQL's jsonb does not keep the order they were written in. */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonical)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([, x]) => x !== undefined)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
+      : v;
+const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** Every difference between two versions of a specification, item by item and field by field. */
 export function specificationChanges(
@@ -138,9 +153,10 @@ export function specificationChanges(
   };
   fields('product', '', before.product, after.product, ['requirements']);
   items('requirement', 'id', before.product.requirements, after.product.requirements);
-  fields('design', '', before.design, after.design, ['decisions', 'tasks']);
+  fields('design', '', before.design, after.design, ['decisions', 'tasks', 'stories']);
   items('decision', 'id', before.design.decisions, after.design.decisions);
   items('task', 'ref', before.design.tasks, after.design.tasks);
+  items('story', 'id', before.design.stories, after.design.stories);
   items('answer', 'question', before.answers, after.answers);
   return out;
 }

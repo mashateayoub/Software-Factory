@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { z } from 'zod';
 import {
   ArchitectureDesignSchema,
+  DesignReviewSchema,
   FactoryError,
   ProductSpecSchema,
   RequirementsAnalysisSchema,
@@ -25,7 +26,9 @@ import {
 } from '@factory/contracts';
 import {
   assertSpecificationTransition,
+  isDetailedDesign,
   unsafePathReason,
+  validateDesign,
   validatePlan,
   type SpecificationRole,
 } from '@factory/domain';
@@ -37,6 +40,7 @@ import { makeEvent, type EventBus } from './events.js';
 import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
+import { currentSpecification } from './specification-view.js';
 import { effectiveModelSettings, modelChoice, type OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
 
@@ -61,42 +65,6 @@ export const SPEC_SYSTEM_INSTRUCTIONS = [
 /** Thrown inside the run after the specification was moved to a terminal state. */
 class StopSpec extends Error {}
 
-/** The approved-in-principle outputs of a completed run (latest revision of each). */
-export function specificationOutputs(spec: SpecificationRecord): {
-  product: ProductSpec | null;
-  analysis: RequirementsAnalysis | null;
-  design: ArchitectureDesign | null;
-} {
-  const pick = <T>(schema: z.ZodType<T>, ...stages: SpecificationStage[]): T | null => {
-    for (const s of stages) {
-      const out = spec.stages[s]?.output;
-      if (out !== undefined) {
-        const parsed = schema.safeParse(out);
-        if (parsed.success) return parsed.data;
-      }
-    }
-    return null;
-  };
-  return {
-    product: pick(ProductSpecSchema, 'revision', 'product'),
-    analysis: pick(RequirementsAnalysisSchema, 're-analysis', 'analysis'),
-    design: pick(ArchitectureDesignSchema, 'architecture-repair', 'architecture'),
-  };
-}
-
-/** What a person would approve now: the edited version if there is one, else the agents' version. */
-export function currentSpecification(spec: SpecificationRecord) {
-  const agents = specificationOutputs(spec);
-  const checked = spec.check?.status === 'done' && spec.check.revision === spec.revision;
-  return {
-    product: spec.edit?.product ?? agents.product,
-    design: spec.edit?.design ?? agents.design,
-    answers: spec.edit?.answers ?? [],
-    analysis: (checked && spec.check?.output) || agents.analysis,
-    agents,
-  };
-}
-
 /**
  * Paths no reasonable scope should reach: an unrelated root file and a file deep under an unrelated
  * top-level directory. A glob matching either is not anchored to any part of the repository.
@@ -113,8 +81,17 @@ export function unanchoredScope(glob: string): boolean {
 }
 
 /** Deterministic validation of a plan, including that every task is acceptable to the task service. */
-export function validateSpecificationPlan(product: ProductSpec, design: ArchitectureDesign): PlanIssue[] {
+/** Above this many tasks a design is reviewed by a second provider, unless asked otherwise. */
+export const DESIGN_REVIEW_TASKS = 3;
+
+export function validateSpecificationPlan(
+  product: ProductSpec,
+  design: ArchitectureDesign,
+  opts: { detailed?: boolean } = {},
+): PlanIssue[] {
   const issues = validatePlan(product, design);
+  // A new design has to say something about every section; validatePlan checks those that say anything.
+  if (opts.detailed && !isDetailedDesign(design)) issues.push(...validateDesign(product, design));
   for (const t of design.tasks)
     for (const p of t.allowedPaths)
       if (!unsafePathReason(p) && unanchoredScope(p))
@@ -392,7 +369,8 @@ class SpecRun {
         ArchitectureDesignSchema,
         designContext,
       );
-      let issues = validateSpecificationPlan(product, design);
+      const validate = (d: ArchitectureDesign) => validateSpecificationPlan(product, d, { detailed: true });
+      let issues = validate(design);
       if (issues.length) {
         await this.emit('specification.validated', { stage: 'architecture', passed: false, issues });
         design = await this.stage(
@@ -412,7 +390,7 @@ class SpecRun {
             },
           ],
         );
-        issues = validateSpecificationPlan(product, design);
+        issues = validate(design);
       }
       await this.emit('specification.validated', {
         stage: this.spec.stages['architecture-repair'] ? 'architecture-repair' : 'architecture',
@@ -421,11 +399,15 @@ class SpecRun {
       });
       if (issues.length) await this.stop('the design still fails validation after one repair', { issues });
 
+      const review = await this.reviewDesign(design, designContext, route, validate);
+      design = review.design;
+
       const blocking = analysis.findings.filter((f) => f.severity === 'blocking');
       await this.to('REVIEW_PENDING', 'specification, analysis and plan ready for human approval', {
         issues: [],
         routing: route.reasons,
         unresolvedBlockingFindings: blocking.map((f) => f.id),
+        ...review.outcome,
         tasks: design.tasks.length,
         requirements: product.requirements.length,
       });
@@ -436,6 +418,64 @@ class SpecRun {
     } finally {
       if (this.snapshot) await this.deps.workspaces.releaseSnapshot(this.snapshot).catch(() => undefined);
     }
+  }
+
+  /**
+   * A provider that did not write the design reviews it; at most one revision follows. A revision that
+   * breaks the plan is not used: the validated design stays, and its findings stay open for the person.
+   */
+  private async reviewDesign(
+    design: ArchitectureDesign,
+    designContext: ContextItem[],
+    route: { health: ProviderHealth[]; author: ProviderId; critic: ProviderId },
+    validate: (d: ArchitectureDesign) => PlanIssue[],
+  ): Promise<{ design: ArchitectureDesign; outcome: Record<string, unknown> }> {
+    const wanted = this.spec.designReview;
+    const n = design.tasks.length;
+    const skip =
+      wanted === 'never'
+        ? 'switched off for this specification'
+        : wanted === 'auto' && n <= DESIGN_REVIEW_TASKS
+          ? `small plan (${n} task${n === 1 ? '' : 's'})`
+          : null;
+    if (skip) return { design, outcome: { designReviewSkipped: skip } };
+    const written = this.spec.stages['architecture-repair'] ?? this.spec.stages.architecture;
+    const critic = independentCritic(
+      written?.provider ?? route.author,
+      route.critic,
+      route.health,
+      reviewerOrder(this.deps.config.providerPreference, this.deps.config.reviewerPreference),
+    ).provider;
+    const review = await this.stage('design-review', 'architecture-reviewer', critic, DesignReviewSchema, [
+      ...designContext,
+      this.item('Design under review', design, 'solution-architect'),
+    ]);
+    const open = review.findings.filter((f) => f.severity === 'blocking');
+    if (review.verdict !== 'needs_revision' || !open.length) return { design, outcome: {} };
+    const revised = await this.stage(
+      'design-revision',
+      'solution-architect',
+      route.author,
+      ArchitectureDesignSchema,
+      [
+        ...designContext,
+        this.item('Your previous design', design, 'solution-architect'),
+        this.item(
+          'Independent review: resolve every blocking finding, then the others where you can, and return the complete design',
+          review,
+          'architecture-reviewer',
+        ),
+      ],
+    );
+    const issues = validate(revised);
+    await this.emit('specification.validated', {
+      stage: 'design-revision',
+      passed: issues.length === 0,
+      issues,
+    });
+    return issues.length
+      ? { design, outcome: { designRevisionUsed: false, unresolvedDesignFindings: open.map((f) => f.id) } }
+      : { design: revised, outcome: { designRevisionUsed: true } };
   }
 
   /** The analyst reads the edited specification, as a provider that did not write the original. */
@@ -563,7 +603,8 @@ class SpecRun {
         title: this.spec.title,
         project: this.project.name,
         idea: this.spec.idea,
-        ...(role === 'business-analyst' ? {} : { feedback }), // the critic judges the document alone
+        // The critics judge the document alone.
+        ...(role === 'business-analyst' || role === 'architecture-reviewer' ? {} : { feedback }),
       }),
       criteria: prompt.render(`specify.${role}.criteria`).split('\n'),
     };

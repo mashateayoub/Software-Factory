@@ -94,6 +94,8 @@ model Specification {
   runNumber      Int       @default(1)
   authorProvider String?
   criticProvider String?
+  /// auto | always | never: whether a second provider reviews the design
+  designReview   String    @default("auto")
   /// { [stage]: { executionId, provider, output } } for the current run
   stages         Json      @default("{}")
   /// SpecificationEdit: a person's edited version of this run (the agents' version stays in stages)
@@ -150,6 +152,8 @@ model Task {
   /// Traceability: the approved specification and requirement ids this task implements
   specificationId     String?   @db.Uuid
   requirementIds      Json      @default("[]")
+  /// ref in the specification's plan
+  planRef             String?
   /// OperationalPlan: steps, rollback, verification; needed before a critical task starts
   operationalPlan     Json?
   /// Weakened tests the last gate run left open, and those a person accepted (ids)

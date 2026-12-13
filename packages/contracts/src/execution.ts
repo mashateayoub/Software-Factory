@@ -154,6 +154,16 @@ export type ImplementationPlan = z.infer<typeof ImplementationPlanSchema>;
 export const ImplementationReportSchema = z.object({
   summary: z.string(),
   testsAddedOrUpdated: z.array(z.string()),
+  /** Checked against the repository before it is shown: a test that does not exist proves nothing. */
+  criteriaTests: z
+    .array(
+      z.object({
+        criterion: z.number().int().min(1).describe('number of the acceptance criterion'),
+        tests: z.array(z.string()).describe('names of the tests that check it, exactly as in the test files'),
+      }),
+    )
+    .default([])
+    .describe('which tests check each acceptance criterion; leave out a criterion no test checks'),
   remainingIssues: z.array(z.string()),
 });
 export type ImplementationReport = z.infer<typeof ImplementationReportSchema>;

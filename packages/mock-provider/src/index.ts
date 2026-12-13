@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import {
+  DESIGN_SECTIONS,
   type AgentExecutionEvent,
   type AgentExecutionRequest,
   type AgentExecutionResult,
@@ -61,7 +62,7 @@ export function mockSpecification(req: AgentExecutionRequest): unknown {
   if (req.role === 'solution-architect')
     return {
       summary: 'MOCK design: not real architecture work',
-      components: [{ name: 'mock-component', responsibility: 'placeholder' }],
+      components: [{ name: 'mock-component', responsibility: 'placeholder', kind: 'module', uses: [] }],
       decisions: [
         {
           id: 'ADR-1',
@@ -84,9 +85,34 @@ export function mockSpecification(req: AgentExecutionRequest): unknown {
           allowedPaths: ['src/**'],
           dependsOn: [],
           requirementIds: ['FR-1'],
+          storyId: 'US-1',
+          complexity: { size: 'small', reason: 'placeholder', uncertainty: 'low' },
+          requiredTests: [],
+          endpoints: [],
+          entities: [],
+        },
+      ],
+      dataModel: [],
+      api: [],
+      accessControl: '',
+      threats: [],
+      testing: '',
+      deployment: '',
+      notApplicable: DESIGN_SECTIONS.map((section) => ({ section, reason: 'mock provider' })),
+      architectureRules: [],
+      epics: [],
+      stories: [
+        {
+          id: 'US-1',
+          epicId: '',
+          title: 'MOCK story',
+          story: 'As a placeholder user, I want a placeholder, so that the workflow can be tried',
+          requirementIds: ['FR-1'],
         },
       ],
     };
+  if (req.role === 'architecture-reviewer')
+    return { verdict: 'sound', summary: 'mock review: not checked', findings: [] };
   return {
     title: 'MOCK specification',
     problem: 'mock provider: not real product work',

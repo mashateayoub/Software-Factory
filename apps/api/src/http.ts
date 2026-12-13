@@ -34,9 +34,16 @@ export class FactoryExceptionFilter implements ExceptionFilter {
   catch(err: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<Res>();
     if (err instanceof ZodError)
-      return res
-        .status(400)
-        .json({ error: { code: 'VALIDATION_FAILED', message: 'invalid request', details: err.issues } });
+      return res.status(400).json({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: `invalid request: ${err.issues
+            .slice(0, 3)
+            .map((i) => `${i.path.join('.')} ${i.message}`.trim())
+            .join('; ')}`,
+          details: err.issues,
+        },
+      });
     if (err instanceof FactoryError) return res.status(STATUS[err.code] ?? 500).json({ error: err.toJSON() });
     if (err instanceof HttpException)
       return res.status(err.getStatus()).json({ error: { code: 'HTTP', message: err.message } });

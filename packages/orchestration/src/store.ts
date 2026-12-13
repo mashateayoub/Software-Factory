@@ -99,6 +99,8 @@ export interface TaskRecord {
   /** Traceability: the approved specification this task came from, and the requirements it implements. */
   specificationId: string | null;
   requirementIds: string[];
+  /** The task's ref in the specification's plan, to find its contracts and story. */
+  planRef: string | null;
   /** Required for critical risk before any agent starts. */
   operationalPlan: OperationalPlan | null;
   /** Weakened tests (see `weakenedTests`) the last gate run found open, and those a person accepted. */
@@ -126,6 +128,7 @@ export interface SpecificationRecord {
   runNumber: number;
   authorProvider: ProviderId | null;
   criticProvider: ProviderId | null;
+  designReview: 'auto' | 'always' | 'never';
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
   /**
    * A person's edited version of this run's output, if any. `revision` grows with every edit and every new
@@ -284,16 +287,18 @@ export type NewTask = Omit<
   | 'updatedAt'
   | 'specificationId'
   | 'requirementIds'
+  | 'planRef'
   | 'operationalPlan'
   | 'weakenedTests'
   | 'acceptedTests'
 > &
-  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds'>>;
+  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds' | 'planRef'>>;
 
 export type NewSpecification = Pick<
   SpecificationRecord,
   'id' | 'projectId' | 'key' | 'title' | 'idea' | 'authorProvider' | 'criticProvider' | 'createdBy'
->;
+> &
+  Partial<Pick<SpecificationRecord, 'designReview'>>;
 
 /**
  * Persistence port for the control plane. Implementations must make `transitionTask`

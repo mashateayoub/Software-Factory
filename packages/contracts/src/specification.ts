@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, ProviderIdSchema } from './common.js';
+import { ArchitectureRuleSchema, TestTypeSchema } from './quality.js';
 import { TaskKindSchema } from './task.js';
 
 /*
@@ -67,6 +68,23 @@ export const ArchitectureDecisionSchema = z.object({
 });
 export type ArchitectureDecision = z.infer<typeof ArchitectureDecisionSchema>;
 
+/** Independent review of a design, by a provider that did not write it. */
+export const DesignReviewSchema = z.object({
+  verdict: z.enum(['sound', 'needs_revision']),
+  summary: z.string(),
+  findings: z.array(
+    z.object({
+      id: z.string().min(1).max(40),
+      severity: z.enum(['blocking', 'major', 'minor']),
+      area: z.enum(['coverage', 'simplicity', 'consistency', 'scope', 'contract', 'security', 'risk']),
+      refs: z.array(z.string()).describe('task refs, decision or requirement ids, endpoints or entities'),
+      description: z.string().min(1),
+      suggestion: z.string(),
+    }),
+  ),
+});
+export type DesignReview = z.infer<typeof DesignReviewSchema>;
+
 /** Roles an architect may assign to delivery tasks (specification roles do not implement). */
 export const DeliveryRoleSchema = z.enum([
   'technical-lead',
@@ -76,6 +94,113 @@ export const DeliveryRoleSchema = z.enum([
   'security-engineer',
   'technical-writer',
 ]);
+
+const NameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9 _.-]{0,79}$/);
+const FieldSchema = z.object({
+  name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,79}$/),
+  type: z
+    .enum([
+      'string',
+      'text',
+      'integer',
+      'number',
+      'boolean',
+      'date',
+      'datetime',
+      'uuid',
+      'json',
+      'enum',
+      'array',
+    ])
+    .describe('array and enum: say of what in the description'),
+  required: z.boolean(),
+  description: z.string(),
+});
+export type DesignField = z.infer<typeof FieldSchema>;
+
+export const ComponentSchema = z.object({
+  name: NameSchema,
+  responsibility: z.string().min(1),
+  kind: z
+    .enum(['person', 'external-system', 'application', 'service', 'module', 'database', 'queue', 'storage'])
+    .default('module'),
+  uses: z
+    .array(z.object({ component: z.string().min(1), how: z.string().min(1).max(120) }))
+    .default([])
+    .describe('other components in this list that it calls or reads'),
+});
+export const EntitySchema = z.object({
+  name: z
+    .string()
+    .regex(/^[A-Z][A-Za-z0-9]{0,59}$/)
+    .describe('singular, PascalCase'),
+  description: z.string().min(1),
+  fields: z.array(FieldSchema).min(1),
+  relations: z.array(
+    z.object({
+      to: z.string().min(1).describe('another entity'),
+      kind: z.enum(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']),
+      description: z.string().min(1).max(120),
+    }),
+  ),
+  requirementIds: z.array(z.string()).min(1),
+});
+export type DesignEntity = z.infer<typeof EntitySchema>;
+export const EndpointSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z
+    .string()
+    .regex(/^\/[^\s?#]*$/)
+    .describe('e.g. /notes/{id}; path parameters in braces'),
+  summary: z.string().min(1).max(200),
+  access: z.string().min(1).describe('who may call it, e.g. public, signed-in, admin of the organization'),
+  query: z.array(FieldSchema),
+  requestBody: z.array(FieldSchema).describe('fields of the JSON body; empty when there is none'),
+  responses: z
+    .array(
+      z.object({
+        status: z.number().int().min(200).max(599),
+        description: z.string().min(1),
+        entity: z.string().describe('entity returned, or an empty string'),
+        list: z.boolean().describe('true when it returns a list of that entity'),
+      }),
+    )
+    .min(1),
+  requirementIds: z.array(z.string()).min(1),
+});
+export type DesignEndpoint = z.infer<typeof EndpointSchema>;
+export const ThreatSchema = z.object({
+  id: z.string().regex(/^THR-\d{1,3}$/),
+  threat: z.string().min(1),
+  target: z.string().min(1).describe('component, endpoint or entity at risk'),
+  mitigation: z.string().min(1),
+  severity: z.enum(['low', 'medium', 'high', 'critical']),
+});
+
+/** Parts of a design that must be there, or be declared not applicable with the reason. */
+export const DESIGN_SECTIONS = [
+  'dataModel',
+  'api',
+  'accessControl',
+  'threats',
+  'testing',
+  'deployment',
+] as const;
+export type DesignSection = (typeof DESIGN_SECTIONS)[number];
+
+export const EpicSchema = z.object({
+  id: z.string().regex(/^EPIC-\d{1,3}$/),
+  title: z.string().min(1).max(200),
+  goal: z.string().min(1),
+});
+export const StorySchema = z.object({
+  id: z.string().regex(/^US-\d{1,3}$/),
+  epicId: z.string().describe('EPIC-n, or an empty string when the specification is too small for epics'),
+  title: z.string().min(1).max(200),
+  story: z.string().min(1).describe('As a …, I want …, so that …'),
+  requirementIds: z.array(z.string()).min(1),
+});
+export type Story = z.infer<typeof StorySchema>;
 
 export const PlannedTaskSchema = z.object({
   ref: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
@@ -87,16 +212,52 @@ export const PlannedTaskSchema = z.object({
   allowedPaths: z.array(z.string().min(1)).min(1).describe('Repository-relative glob patterns'),
   dependsOn: z.array(z.string()).describe('refs of other tasks in this plan'),
   requirementIds: z.array(z.string()).min(1).describe('requirements this task implements'),
+  storyId: z.string().default('').describe('the user story it delivers'),
+  complexity: z
+    .object({
+      size: z.enum(['small', 'medium', 'large']),
+      reason: z.string().min(1),
+      uncertainty: z.enum(['low', 'medium', 'high']),
+    })
+    .nullable()
+    .default(null)
+    .describe('relative size, never a duration'),
+  requiredTests: z.array(TestTypeSchema).default([]).describe('kinds of test this task must add or update'),
+  endpoints: z.array(z.string()).default([]).describe('endpoints it implements or calls, as "METHOD /path"'),
+  entities: z.array(z.string()).default([]).describe('entities it creates or changes'),
 });
 export type PlannedTask = z.infer<typeof PlannedTaskSchema>;
 
 /** Solution architect output. */
 export const ArchitectureDesignSchema = z.object({
   summary: z.string().min(1),
-  components: z.array(z.object({ name: z.string().min(1), responsibility: z.string().min(1) })),
+  components: z.array(ComponentSchema),
   decisions: z.array(ArchitectureDecisionSchema),
   risks: z.array(z.string()),
   tasks: z.array(PlannedTaskSchema).min(1).max(50),
+  // Added later: the defaults are for designs stored before. Providers are asked for every field.
+  dataModel: z.array(EntitySchema).default([]),
+  api: z.array(EndpointSchema).default([]),
+  accessControl: z
+    .string()
+    .default('')
+    .describe('how people and systems are identified, and what each may do; empty if not applicable'),
+  threats: z.array(ThreatSchema).default([]),
+  testing: z.string().default('').describe('what is tested at which level, and what is not'),
+  deployment: z
+    .string()
+    .default('')
+    .describe('where it runs, its configuration, and how a release is undone'),
+  notApplicable: z
+    .array(z.object({ section: z.enum(DESIGN_SECTIONS), reason: z.string().min(1) }))
+    .default([])
+    .describe('every section left empty above, and why this specification does not need it'),
+  architectureRules: z
+    .array(ArchitectureRuleSchema)
+    .default([])
+    .describe('import rules a program can check for TypeScript or JavaScript code; usually few or none'),
+  epics: z.array(EpicSchema).default([]).describe('only when the stories form several larger goals'),
+  stories: z.array(StorySchema).default([]),
 });
 export type ArchitectureDesign = z.infer<typeof ArchitectureDesignSchema>;
 
@@ -118,6 +279,8 @@ export const SpecificationStageSchema = z.enum([
   're-analysis',
   'architecture',
   'architecture-repair',
+  'design-review',
+  'design-revision',
 ]);
 export type SpecificationStage = z.infer<typeof SpecificationStageSchema>;
 
@@ -129,6 +292,8 @@ export const SpecificationCreateSchema = z.object({
   authorProvider: ProviderIdSchema.optional(),
   /** Critiques it independently (default: the reviewer preference, Codex first, never the author when another is healthy). */
   criticProvider: ProviderIdSchema.optional(),
+  /** A second provider reviews the design. auto: only when the plan is more than a few tasks. */
+  designReview: z.enum(['auto', 'always', 'never']).default('auto'),
 });
 export type SpecificationCreate = z.infer<typeof SpecificationCreateSchema>;
 
@@ -175,7 +340,7 @@ export interface SpecificationCheck {
 }
 
 export interface SpecificationChange {
-  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'answer';
+  area: 'product' | 'requirement' | 'design' | 'decision' | 'task' | 'story' | 'answer';
   /** Requirement id, task ref, decision id or question; empty for the documents themselves. */
   id: string;
   /** null when the whole item was added or removed. */
@@ -192,6 +357,9 @@ export interface PlanIssue {
     | 'uncovered-requirement'
     | 'unsafe-path'
     | 'duplicate-id'
-    | 'invalid-task';
+    | 'invalid-task'
+    | 'missing-section'
+    | 'contract'
+    | 'backlog';
   message: string;
 }

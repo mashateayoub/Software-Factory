@@ -115,6 +115,11 @@ export class ProjectsController {
   testProposal(@Param('id') id: string) {
     return this.svc.proposeTests(id);
   }
+  /** From a commit or a file to the requirement it exists for. */
+  @Get(':id/trace')
+  trace(@Param('id') id: string, @Query('commit') commit?: string, @Query('path') path?: string) {
+    return this.svc.traceSource(id, { ...(commit ? { commit } : {}), ...(path ? { path } : {}) });
+  }
   @Get(':id/knowledge')
   knowledge(@Param('id') id: string, @Query('status') status?: string, @Query('kind') kind?: string) {
     return this.svc.listKnowledge(id, { ...(status ? { status } : {}), ...(kind ? { kind } : {}) });
@@ -233,6 +238,16 @@ export class SpecificationsController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.svc.specificationDetail(id);
+  }
+  /** Diagrams, OpenAPI and the whole design as Markdown, generated from the design. */
+  @Get(':id/design')
+  design(@Param('id') id: string) {
+    return this.svc.designDocument(id);
+  }
+  /** Requirement → task → tests → review → approval → commit. */
+  @Get(':id/trace')
+  trace(@Param('id') id: string) {
+    return this.svc.traceSpecification(id);
   }
   /** Save a person's edited version while the specification waits for approval. */
   @Put(':id/edit')
