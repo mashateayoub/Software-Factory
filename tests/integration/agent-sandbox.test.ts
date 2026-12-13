@@ -109,6 +109,22 @@ describe.skipIf(!docker && !required)('an agent in its container', { timeout: 18
     expect(r.stdout).toContain('ANTHROPIC_API_KEY=given-to-the-cli');
   });
 
+  it('cannot have another folder mounted by changing which repository it belongs to', async () => {
+    const r = await run('echo "gitdir: /etc" > .git || echo refused; rm -f .git || echo kept; git status -s');
+    expect(r.stdout).toContain('refused');
+    expect(r.stdout).toContain('kept');
+    const own = readFileSync(join(workspace, '.git'), 'utf8');
+    try {
+      // Changed some other way, e.g. by an earlier run on the host.
+      writeFileSync(join(workspace, '.git'), `gitdir: ${join(secret, '..')}\n`);
+      await expect(launcher().open({ provider: 'codex', request: req(), env: {} })).rejects.toThrow(
+        /does not belong to a repository that knows this workspace/,
+      );
+    } finally {
+      writeFileSync(join(workspace, '.git'), own);
+    }
+  });
+
   it('a key is never part of a command line', async () => {
     const box = await launcher().open({
       provider: 'claude-code',

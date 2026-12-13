@@ -142,7 +142,7 @@ export async function outdatedPackages(
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
 /** Change the declared versions in place, so the rest of the file keeps its formatting. */
-export function editManifest(m: Manifest, updates: readonly PackageUpdate[]): string {
+export function editManifest(m: Manifest, updates: readonly PackageUpdate[], exact = false): string {
   let text = m.text;
   for (const u of updates) {
     const range = m.dependencies.get(u.name);
@@ -152,7 +152,7 @@ export function editManifest(m: Manifest, updates: readonly PackageUpdate[]): st
         'VALIDATION_FAILED',
         `${u.name} is declared as "${range}" in ${m.path}; update it by hand`,
       );
-    const prefix = /^[\^~]?/.exec(range)![0];
+    const prefix = exact ? '' : /^[\^~]?/.exec(range)![0];
     text = text.replace(
       new RegExp(`("${escape(u.name)}"\\s*:\\s*)"${escape(range)}"`, 'g'),
       (_, key: string) => `${key}"${prefix}${u.to}"`,
@@ -203,6 +203,8 @@ export async function writeLockfile(
 export interface UpdatedFiles {
   files: Array<{ path: string; content: string }>;
   from: Record<string, string>;
+  /** What npm installed: the version asked for, or a later one for a package only others depend on. */
+  to: Record<string, string>;
 }
 
 /** New manifests and lockfile for the given versions. Nothing in the repository is touched. */
@@ -234,20 +236,40 @@ export async function updatePackages(
       await writeFile(join(work, f.path), f.content);
     }
     const npm = (args: string[]) => runNpm(work, args, opts);
-    if (indirect.length < updates.length) await npm(['install']);
+    if (indirect.length < updates.length) {
+      // A range like ^1.1.0 lets npm take any later version. So the exact one is resolved first; then the
+      // range is put back, and npm keeps what the lockfile says.
+      for (const m of project.manifests) await writeFile(join(work, m.path), editManifest(m, updates, true));
+      await npm(['install']);
+      for (const f of edited) await writeFile(join(work, f.path), f.content);
+      await npm(['install']);
+    }
     if (indirect.length) await npm(['update', ...indirect]);
     const lock = await readFile(join(work, 'package-lock.json'), 'utf8');
     const now = lockVersions(lock);
+    const to: Record<string, string> = {};
     for (const u of updates) {
-      const behind = (now.get(u.name) ?? []).filter((v) => compareVersions(v, u.to) < 0);
-      if (behind.length)
+      const versions = now.get(u.name) ?? [];
+      if (direct(u.name)) {
+        if (!versions.includes(u.to))
+          throw new FactoryError(
+            'VALIDATION_FAILED',
+            `npm did not install ${u.name} ${u.to}, but ${versions.join(', ') || 'nothing'}`,
+          );
+        to[u.name] = u.to;
+        continue;
+      }
+      const behind = versions.filter((v) => compareVersions(v, u.to) < 0);
+      if (behind.length || !versions.length)
         throw new FactoryError(
           'VALIDATION_FAILED',
           `${u.name} stays at ${behind.join(', ')}: another package needs that version. Update that package first`,
         );
+      to[u.name] = [...versions].sort(compareVersions).at(-1)!;
     }
     return {
       from,
+      to,
       files: [
         ...edited.filter((f) => f.content !== f.old).map(({ path, content }) => ({ path, content })),
         ...(lock !== project.lock.text ? [{ path: 'package-lock.json', content: lock }] : []),

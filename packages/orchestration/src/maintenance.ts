@@ -178,7 +178,7 @@ export class MaintenanceWorkflow {
   private async update(
     project: ProjectRecord,
     id: WorkflowId,
-    packages: readonly PackageUpdate[],
+    asked: readonly PackageUpdate[],
     workflow: TaskWorkflow,
     actor: string,
     finding?: ScannerFinding,
@@ -194,10 +194,12 @@ export class MaintenanceWorkflow {
         `one update at a time: ${open.key} (${open.title}) is still ${open.state}. Finish or cancel it first`,
       );
     const npm = await readNpmProject(project.repositoryPath, await this.head(project));
-    const { files, from } = await (this.deps.updatePackages ?? updatePackages)(npm, packages, {
+    const { files, from, to } = await (this.deps.updatePackages ?? updatePackages)(npm, asked, {
       ...this.scanOptions(project),
       image: /(?:^|\/)node:/.test(project.sandbox.image) ? project.sandbox.image : NPM_IMAGE,
     });
+    // The title, the record and the release notes are about what was installed.
+    const packages = asked.map((p) => ({ name: p.name, to: to[p.name] ?? p.to }));
     const notes = await Promise.all(
       packages.map(async (p) => ({
         p,

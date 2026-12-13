@@ -1,6 +1,14 @@
 // Releases and staging deployments (ADR 0023), with a stand-in docker that keeps one running version.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -228,6 +236,76 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
       reason: expect.stringContaining('Nothing was started'),
     });
     expect(host(h).log).toEqual(before);
+  });
+
+  it('changed settings of an environment need a new request, also after the approval', async () => {
+    const h = await setup();
+    const r = await released(h);
+    const change = (patch: object) =>
+      h.service.updateProject(
+        h.projectId,
+        { delivery: { build: [], artifacts: [], environments: [{ ...staging, ...patch }] } },
+        'me',
+      );
+    const d = await h.delivery.requestDeployment(r.id, 'staging', 'lead');
+    for (const patch of [
+      { composeFile: 'other.yml' },
+      { dockerContext: 'elsewhere' },
+      { healthUrl: 'http://127.0.0.1:2/' },
+    ]) {
+      await change(patch);
+      await expect(h.delivery.decideDeployment(d.id, 'approve', 'lead', null)).rejects.toThrow(
+        /settings of staging changed/,
+      );
+    }
+    await change({});
+    await h.delivery.decideDeployment(d.id, 'approve', 'lead', null);
+    await change({ dockerContext: 'elsewhere' });
+    await work(h);
+    expect(await h.store.getDeployment(d.id)).toMatchObject({
+      state: 'FAILED',
+      reason: expect.stringContaining('Nothing was started'),
+    });
+    expect(host(h).log).toEqual([]);
+  });
+
+  it('links left by a build or a repository never lead to files of this machine', async () => {
+    const mine = join(tmp, 'mine.json');
+    writeFileSync(mine, '{"private":true}');
+    // A build that leaves a link where its artifact should be.
+    const a = await setup({
+      build: ['node', '-e', `require('fs').symlinkSync(${JSON.stringify(mine)}, 'out.json')`],
+      artifacts: ['out.json'],
+    });
+    const r = await a.delivery.create(a.projectId, 'lead');
+    await work(a);
+    expect(await a.store.getRelease(r.id)).toMatchObject({
+      state: 'FAILED',
+      reason: expect.stringContaining('out.json is a symbolic link'),
+      artifacts: [],
+    });
+    await expect(
+      a.service.updateProject(
+        a.projectId,
+        { delivery: { build: [], artifacts: ['sbom.cdx.json'], environments: [] } },
+        'me',
+      ),
+    ).rejects.toThrow(/give yours another name/);
+
+    // A repository with a link where the factory puts the artifacts: the file itself, and its folder.
+    for (const folder of [false, true]) {
+      const b = await setup();
+      const outside = mkdtempSync(join(tmp, 'outside-'));
+      writeFileSync(join(outside, 'sbom.cdx.json'), 'MINE');
+      if (folder) symlinkSync(outside, join(b.repo, 'release-artifacts'));
+      else {
+        mkdirSync(join(b.repo, 'release-artifacts'));
+        symlinkSync(join(outside, 'sbom.cdx.json'), join(b.repo, 'release-artifacts/sbom.cdx.json'));
+      }
+      await commit(b, {}, 'a link');
+      expect((await deployed(b, (await released(b)).id)).state).toBe('HEALTHY');
+      expect(readFileSync(join(outside, 'sbom.cdx.json'), 'utf8')).toBe('MINE');
+    }
   });
 
   it('an unhealthy first deployment is stopped, not left running', async () => {

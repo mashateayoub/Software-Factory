@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { cp, lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, lstat, readFile, realpath, rm } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import { FactoryError } from '@factory/contracts';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
 
@@ -28,7 +28,10 @@ export interface GateExecutor {
   exec(argv: readonly string[], opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ProcessOutcome>;
   /** A text file left by a command; null when it does not exist or is too large. */
   read(path: string, maxBytes?: number): Promise<string | null>;
-  /** Copy a file or directory out as evidence. Returns false when there is nothing to copy. */
+  /**
+   * Copy a file or directory out as evidence. Returns false when there is nothing to copy. A link is
+   * refused: read here, it would lead to a file of this machine.
+   */
   collect(path: string, to: string): Promise<boolean>;
   close(): Promise<void>;
 }
@@ -36,6 +39,19 @@ export interface GateExecutor {
 const MAX_REPORT_BYTES = 20 * 1024 * 1024;
 
 const GATE_ENV = { CI: 'true', FORCE_COLOR: '0' };
+
+const linked = (path: string) =>
+  new FactoryError('POLICY_VIOLATION', `${path} is a symbolic link or lies behind one, so it was not kept`);
+/** Nothing on the way to a file, nor the file itself, leads out of the folder. */
+async function inside(root: string, path: string): Promise<boolean> {
+  const [r, p] = [await realpath(root), await realpath(path).catch(() => null)];
+  return p !== null && p.startsWith(r + sep);
+}
+async function notALink(path: string, to: string): Promise<true> {
+  if (!(await lstat(to)).isSymbolicLink()) return true;
+  await rm(to, { force: true });
+  throw linked(path);
+}
 
 /** Runs commands directly in the worktree. Only used when a project explicitly opts out of the sandbox. */
 export function hostExecutor(workspacePath: string): GateExecutor {
@@ -50,14 +66,16 @@ export function hostExecutor(workspacePath: string): GateExecutor {
       }),
     read: async (path, max = MAX_REPORT_BYTES) => {
       const file = join(workspacePath, path);
+      if (!(await inside(workspacePath, file))) return null;
       const s = await lstat(file).catch(() => null); // never through a link that leaves the worktree
       return s?.isFile() && s.size <= max ? readFile(file, 'utf8') : null;
     },
     collect: async (path, to) => {
       const from = join(workspacePath, path);
       if (!(await lstat(from).catch(() => null))) return false;
+      if (!(await inside(workspacePath, from))) throw linked(path);
       await cp(from, to, { recursive: true, verbatimSymlinks: true });
-      return true;
+      return notALink(path, to);
     },
     close: async () => undefined,
   };
@@ -186,7 +204,7 @@ export async function containerExecutor(
         const size = await d(['exec', '-w', WORKDIR, name, 'du', '-sk', '--', path]);
         const kb = Number(/^(\d+)/.exec(size.stdout)?.[1] ?? NaN);
         if (size.exitCode !== 0 || !(kb <= MAX_ARTIFACT_KB)) return false;
-        return (await d(['cp', `${name}:${WORKDIR}/${path}`, to])).exitCode === 0;
+        return (await d(['cp', `${name}:${WORKDIR}/${path}`, to])).exitCode === 0 && notALink(path, to);
       },
       close,
     };

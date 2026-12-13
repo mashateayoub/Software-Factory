@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   FactoryError,
@@ -59,25 +60,29 @@ export class IntakeWorkflow {
         .slice(0, 60) || 'project';
     const base = projectBaseline(r.template, { ...r, slug });
     const scratch = join(this.deps.artifactRoot, '_intake', slug);
+    // Built next to its destination and moved there in one step. Two requests for the same folder can
+    // therefore never mix, and what is removed after a failure is only what this request made.
+    const build = `${path}.factory-${randomUUID().slice(0, 8)}`;
+    let moved = false;
     const docker = this.deps.docker ? { docker: this.deps.docker } : {};
     try {
       for (const f of base.files) {
-        await mkdir(dirname(join(path, f.path)), { recursive: true });
-        await writeFile(join(path, f.path), f.content);
+        await mkdir(dirname(join(build, f.path)), { recursive: true });
+        await writeFile(join(build, f.path), f.content);
       }
       if (base.needsLockfile)
         await writeFile(
-          join(path, 'package-lock.json'),
-          await writeLockfile(await readFile(join(path, 'package.json'), 'utf8'), {
+          join(build, 'package-lock.json'),
+          await writeLockfile(await readFile(join(build, 'package.json'), 'utf8'), {
             scratchRoot: scratch,
             image: base.sandbox.image,
             ...docker,
           }),
         );
-      await git(path, ['init', '-q', '-b', r.defaultBranch]);
-      await git(path, ['add', '-A']);
-      await git(path, [...FACTORY_AUTHOR, 'commit', '-q', '-m', 'Project baseline']);
-      const commit = (await git(path, ['rev-parse', 'HEAD'])).stdout.trim();
+      await git(build, ['init', '-q', '-b', r.defaultBranch]);
+      await git(build, ['add', '-A']);
+      await git(build, [...FACTORY_AUTHOR, 'commit', '-q', '-m', 'Project baseline']);
+      const commit = (await git(build, ['rev-parse', 'HEAD'])).stdout.trim();
       const sandbox = {
         mode: this.deps.sandboxMode ?? ('container' as const),
         memoryMb: 2048,
@@ -86,7 +91,7 @@ export class IntakeWorkflow {
         ...base.sandbox,
       };
       const gates = await runGates({
-        workspacePath: path,
+        workspacePath: build,
         commands: base.gates,
         artifactDir: scratch,
         sandbox,
@@ -100,6 +105,11 @@ export class IntakeWorkflow {
             .map((g) => g.summary)
             .join('; ')}`,
         );
+      await rename(build, path).catch((e: NodeJS.ErrnoException) => {
+        if (!['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(e.code ?? '')) throw e;
+        throw new FactoryError('VALIDATION_FAILED', `${path} was taken by something else meanwhile`);
+      });
+      moved = true;
       const project = await this.deps.service.createProject(
         {
           name: r.name,
@@ -113,9 +123,11 @@ export class IntakeWorkflow {
       );
       return { project, commit, gates };
     } catch (e) {
-      // The folder was missing or empty before, so all of its content is ours.
-      await rm(path, { recursive: true, force: true });
-      if (existed) await mkdir(path);
+      if (moved) {
+        await rename(path, build);
+        if (existed) await mkdir(path);
+      }
+      await rm(build, { recursive: true, force: true });
       throw e;
     }
   }

@@ -53,6 +53,7 @@ const setup = async (make: () => FactoryStore, implement: MockScript, extra = {}
     }) as typeof fetch,
     updatePackages: async (npm, updates) => ({
       from: { lodash: '4.17.15' },
+      to: { lodash: updates[0]!.to },
       files: [
         {
           path: 'package-lock.json',

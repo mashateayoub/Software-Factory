@@ -536,10 +536,14 @@ export class DeliveryWorkflow {
   }
 
   /**
-   * What gate G checked and where a failure goes back to both depend on the release that was running when
-   * the deployment was asked for. Says so when another one runs now.
+   * What gate G checked and where a failure goes back to depend on the settings of the environment and on
+   * the release that was running when the deployment was asked for. Says so when one of them changed.
    */
   private async changedSince(d: Deployment): Promise<string | null> {
+    const project = await this.project(d.projectId);
+    const env = project.delivery.environments.find((e) => e.name === d.environment);
+    const same = env && (Object.keys(env) as Array<keyof Environment>).every((k) => env[k] === d.config[k]);
+    if (!same) return `the settings of ${d.environment} changed since they were checked for this request`;
     const now = (await this.running(d.projectId, d.environment))?.releaseId ?? null;
     if (now === d.previousReleaseId) return null;
     const version = now ? (await this.get(now)).version : 'nothing';
@@ -624,6 +628,7 @@ export class DeliveryWorkflow {
       projectId: project.id,
       releaseId,
       environment: env.name,
+      config: env,
       state: 'APPROVAL_PENDING',
       readiness: await this.gateG(project, r, env, previous),
       previousReleaseId: previous?.id ?? null,
@@ -711,7 +716,7 @@ export class DeliveryWorkflow {
     if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id} not found`);
     if (d.state !== 'DEPLOYING') return d;
     const project = await this.project(d.projectId);
-    const env = this.environment(project, d.environment);
+    const env = d.config; // exactly what was checked and approved
     const r = await this.get(d.releaseId);
     await this.assertIntact(r);
     const log: string[] = [];
@@ -790,7 +795,7 @@ export class DeliveryWorkflow {
   ): Promise<string | null> {
     const dir = this.releaseDir(project, env, r);
     await rm(dir, { recursive: true, force: true });
-    await mkdir(join(dir, 'release-artifacts'), { recursive: true });
+    await mkdir(dir, { recursive: true });
     const tar = join(dir, '..', `${r.version}.tar`);
     await git(project.repositoryPath, ['archive', '--format=tar', `--output=${tar}`, r.sha]);
     const unpack = await runProcess(['tar', '-xf', tar, '-C', dir], {
@@ -799,7 +804,12 @@ export class DeliveryWorkflow {
     });
     await rm(tar, { force: true });
     if (unpack.exitCode !== 0) throw new FactoryError('WORKSPACE_ERROR', `unpacking ${r.version} failed`);
-    for (const a of r.artifacts) await copyFile(a.path, join(dir, 'release-artifacts', basename(a.path)));
+    // This folder is the factory's. Whatever the repository has there goes first: a link would lead the
+    // copy to another place on this machine.
+    const artifacts = join(dir, 'release-artifacts');
+    await rm(artifacts, { recursive: true, force: true });
+    await mkdir(artifacts);
+    for (const a of r.artifacts) await copyFile(a.path, join(artifacts, basename(a.path)));
     const up = await this.compose(project, env, r, ['up', '--detach', '--build', '--remove-orphans']);
     log.push(`# ${r.version}`, tail(up.stdout, 4000), tail(up.stderr, 4000));
     if (up.exitCode !== 0) return `${r.version} did not start`;

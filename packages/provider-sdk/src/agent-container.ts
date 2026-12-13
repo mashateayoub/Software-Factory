@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
@@ -125,8 +125,20 @@ async function commonGitDir(workspace: string): Promise<string | null> {
   const dir = text ? /^gitdir:\s*(.+)$/m.exec(text)?.[1]?.trim() : null;
   if (!dir) return null;
   const own = isAbsolute(dir) ? dir : resolve(workspace, dir);
+  // The workspace's own file is not proof: an agent could have changed it to have another folder mounted.
+  // The repository has to name this workspace as well, and it is not writable for agents.
+  const back = (await readFile(join(own, 'gitdir'), 'utf8').catch(() => '')).trim();
   const common = (await readFile(join(own, 'commondir'), 'utf8').catch(() => '')).trim();
-  return common ? resolve(own, common) : own;
+  if (
+    !common ||
+    !back ||
+    (await realpath(back).catch(() => null)) !== (await realpath(join(workspace, '.git')))
+  )
+    throw new FactoryError(
+      'POLICY_VIOLATION',
+      `the .git file of ${workspace} does not belong to a repository that knows this workspace`,
+    );
+  return resolve(own, common);
 }
 
 export class ContainerLauncher implements AgentLauncher {
@@ -275,6 +287,10 @@ export class ContainerLauncher implements AgentLauncher {
         // Outside first, so that a workspace below the repository stays writable.
         ...(gitDir ? mount(gitDir, true) : []),
         ...mount(workspacePath, mode !== 'implement' || policy.sandbox === 'read-only'),
+        // On top of the workspace: which repository this is, is not for the agent to change.
+        ...((await lstat(join(workspacePath, '.git')).catch(() => null))
+          ? mount(join(workspacePath, '.git'), true)
+          : []),
         ...(o.writable ?? []).flatMap((p) => mount(p, false)),
         ...['--workdir', workspacePath],
         this.o.image,

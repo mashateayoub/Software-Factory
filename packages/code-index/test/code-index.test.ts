@@ -101,6 +101,25 @@ describe('architecture rules', () => {
     expect(entry[0]!.message).toContain('import db/index.ts instead');
   });
 
+  it('a new cycle is found also where files were already in one', async () => {
+    const r = [rule({ kind: 'no-cycles', within: ['**'] })];
+    const introduced = async (before: Record<string, string>, after: Record<string, string>) => {
+      const { repoPath, shas } = repository(before, after);
+      const [base, head] = [await indexCommit(repoPath, shas[0]!), await indexCommit(repoPath, shas[1]!)];
+      return introducedViolations(architectureViolations(base, r), architectureViolations(head, r));
+    };
+    const old = { 'a.ts': "import './b';\n", 'b.ts': "import './a';\n", 'c.ts': '', 'd.ts': '' };
+    expect(
+      await introduced(old, { 'b.ts': "import './a';\nimport './c';\n", 'c.ts': "import './b';\n" }),
+    ).toMatchObject([{ file: 'b.ts', line: 2, message: 'import cycle: b.ts → c.ts → b.ts' }]);
+    // The old one stays allowed, also when lines move or something harmless is added.
+    expect(await introduced(old, { 'b.ts': "// moved\nimport './d';\nimport './a';\n" })).toEqual([]);
+    const three = { 'a.ts': "import './b';\n", 'b.ts': "import './c';\n", 'c.ts': "import './a';\n" };
+    expect(await introduced(three, { 'a.ts': "import './b';\nimport './c';\n" })).toMatchObject([
+      { message: 'import cycle: a.ts → c.ts → a.ts' },
+    ]);
+  });
+
   it('finds a cycle once, shows its path, and ignores type-only imports', async () => {
     const cycle = {
       'a.ts': "import './b';\n",

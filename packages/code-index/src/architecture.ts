@@ -9,13 +9,43 @@ export interface ArchitectureViolation {
   /** What is imported, or the cycle. */
   target: string;
   message: string;
+  /** For a cycle: every import that is part of one in this group of files, to recognise new ones. */
+  cyclic?: CyclicImport[];
+}
+interface CyclicImport {
+  from: string;
+  to: string;
+  line: number;
 }
 
 const within = (path: string, globs: readonly string[]) => matchesAny(path, globs);
 const external = (target: string) => target.startsWith('npm:');
 
-/** Import cycles among the given files, each reported once, from its alphabetically first file. */
-function cycles(index: CodeIndex, files: readonly string[]): string[][] {
+/** The shortest way back to `start` along the given imports, beginning with `first` when it is given. */
+function cyclePath(imports: readonly CyclicImport[], start: string, first?: string): string[] {
+  const next = new Map<string, string[]>();
+  for (const i of imports) next.set(i.from, [...(next.get(i.from) ?? []), i.to]);
+  const from = new Map<string, string>(first ? [[first, start]] : []);
+  const queue = [first ?? start];
+  while (queue.length) {
+    const p = queue.shift()!;
+    for (const q of next.get(p) ?? []) {
+      if (q === start) {
+        const path = [p];
+        while (path[0] !== start) path.unshift(from.get(path[0]!)!);
+        return [...path, start];
+      }
+      if (!from.has(q)) {
+        from.set(q, p);
+        queue.push(q);
+      }
+    }
+  }
+  return [start]; // not reached: every import given is part of a cycle
+}
+
+/** Groups of files that import each other in a circle, as the imports between them. */
+function cycles(index: CodeIndex, files: readonly string[]): CyclicImport[][] {
   const member = new Set(files);
   const next = (p: string) =>
     [
@@ -67,29 +97,31 @@ function cycles(index: CodeIndex, files: readonly string[]): string[][] {
       }
     }
   }
-  // One concrete shortest path per component, so the message shows a real cycle.
   return components.map((group) => {
     const set = new Set(group);
-    const start = [...group].sort()[0]!;
-    const from = new Map<string, string>();
-    const queue = [start];
-    while (queue.length) {
-      const p = queue.shift()!;
-      for (const q of next(p).filter((x) => set.has(x))) {
-        if (q === start) {
-          const path = [p];
-          while (path[0] !== start) path.unshift(from.get(path[0]!)!);
-          return [...path, start];
-        }
-        if (!from.has(q)) {
-          from.set(q, p);
-          queue.push(q);
-        }
-      }
-    }
-    return group;
+    return [...group].sort().flatMap((from) =>
+      next(from)
+        .filter((to) => set.has(to))
+        .map((to) => ({
+          from,
+          to,
+          line: index.modules.get(from)!.imports.find((i) => i.path === to && !i.typeOnly)!.line,
+        })),
+    );
   });
 }
+
+const cycleViolation = (rule: string, imports: CyclicImport[], at?: CyclicImport): ArchitectureViolation => {
+  const path = cyclePath(imports, at?.from ?? imports[0]!.from, at?.to);
+  return {
+    rule,
+    file: path[0]!,
+    line: imports.find((i) => i.from === path[0] && i.to === path[1])?.line ?? 1,
+    target: path.join(' → '),
+    message: `import cycle: ${path.join(' → ')}`,
+    cyclic: imports,
+  };
+};
 
 /** Every place where a commit breaks the project's architecture rules. */
 export function architectureViolations(
@@ -100,14 +132,7 @@ export function architectureViolations(
   for (const r of rules) {
     if (r.kind === 'no-cycles') {
       const files = [...index.modules.keys()].filter((p) => within(p, r.within));
-      for (const c of cycles(index, files))
-        out.push({
-          rule: r.id,
-          file: c[0]!,
-          line: index.modules.get(c[0]!)!.imports.find((i) => i.path === c[1])?.line ?? 1,
-          target: c.join(' → '),
-          message: `import cycle: ${c.join(' → ')}`,
-        });
+      for (const c of cycles(index, files)) out.push(cycleViolation(r.id, c));
       continue;
     }
     for (const m of index.modules.values())
@@ -148,6 +173,15 @@ export function introducedViolations(
 ): ArchitectureViolation[] {
   const key = (v: ArchitectureViolation) => `${v.rule}\0${v.file}\0${v.target}`;
   const known = new Set(base.map(key));
+  const edge = (rule: string, i: CyclicImport) => `${rule}\0${i.from}\0${i.to}`;
+  const cyclic = new Set(base.flatMap((v) => v.cyclic?.map((i) => edge(v.rule, i)) ?? []));
   const seen = new Set<string>();
-  return head.filter((v) => !known.has(key(v)) && !seen.has(key(v)) && seen.add(key(v)));
+  return head.flatMap((v) => {
+    if (v.cyclic) {
+      // Files that were already in a cycle can get another one: what counts is the import that is new in it.
+      const added = v.cyclic.find((i) => !cyclic.has(edge(v.rule, i)));
+      return added ? [cycleViolation(v.rule, v.cyclic, added)] : [];
+    }
+    return !known.has(key(v)) && !seen.has(key(v)) && seen.add(key(v)) ? [v] : [];
+  });
 }

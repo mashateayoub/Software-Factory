@@ -523,6 +523,8 @@ model Deployment {
   projectId         String    @db.Uuid
   releaseId         String    @db.Uuid
   environment       String
+  /// Environment: the settings gate G checked
+  config            Json
   /// APPROVAL_PENDING | DEPLOYING | HEALTHY | ROLLED_BACK | FAILED | REJECTED
   state             String
   /// ReadinessCheck[] (gate G)

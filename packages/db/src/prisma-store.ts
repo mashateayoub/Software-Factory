@@ -344,16 +344,18 @@ const toDeployment = (d: DeploymentRow): Deployment => ({
   ...d,
   state: d.state as DeploymentState,
   readiness: d.readiness as unknown as Deployment['readiness'],
+  config: d.config as unknown as Deployment['config'],
   decidedAt: iso(d.decidedAt),
   finishedAt: iso(d.finishedAt),
   createdAt: d.createdAt.toISOString(),
   updatedAt: d.updatedAt.toISOString(),
 });
 const deploymentData = (d: Partial<Deployment>) => {
-  const { readiness, decidedAt, finishedAt, createdAt: _, updatedAt: __, ...rest } = d;
+  const { readiness, config, decidedAt, finishedAt, createdAt: _, updatedAt: __, ...rest } = d;
   return {
     ...rest,
     ...(readiness ? { readiness: json(readiness) } : {}),
+    ...(config ? { config: json(config) } : {}),
     ...(decidedAt !== undefined ? { decidedAt: decidedAt ? new Date(decidedAt) : null } : {}),
     ...(finishedAt !== undefined ? { finishedAt: finishedAt ? new Date(finishedAt) : null } : {}),
   };

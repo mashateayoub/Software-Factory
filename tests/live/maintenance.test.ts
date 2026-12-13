@@ -41,6 +41,16 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
         image: 'node:20-bookworm',
       });
       expect(r.from).toEqual({ ms: '2.1.1' });
+      // 2.1.2 allows 2.1.3 as ^2.1.2: the version asked for is installed, not the newest one.
+      const between = await updatePackages(npm, [{ name: 'ms', to: '2.1.2' }], {
+        scratchRoot: scratch(),
+        image: 'node:20-bookworm',
+      });
+      expect(between.to).toEqual({ ms: '2.1.2' });
+      expect(between.files[0]!.content).toContain('"^2.1.2"');
+      const locked = JSON.parse(between.files[1]!.content);
+      expect(locked.packages['node_modules/ms'].version).toBe('2.1.2');
+      expect(locked.packages[''].dependencies.ms).toBe('^2.1.2');
       expect(r.files.map((f) => f.path)).toEqual(['package.json', 'package-lock.json']);
       expect(r.files[0]!.content).toContain('"dependencies": { "ms": "^2.1.3" }');
       expect(JSON.parse(r.files[1]!.content).packages['node_modules/ms'].version).toBe('2.1.3');

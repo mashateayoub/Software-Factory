@@ -71,6 +71,7 @@ CREATE TABLE "Deployment" (
     "projectId" UUID NOT NULL,
     "releaseId" UUID NOT NULL,
     "environment" TEXT NOT NULL,
+    "config" JSONB NOT NULL,
     "state" TEXT NOT NULL,
     "readiness" JSONB NOT NULL,
     "previousReleaseId" UUID,

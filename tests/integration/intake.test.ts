@@ -1,8 +1,8 @@
 // Starting from documents, issues, an existing repository or nothing (ADR 0024).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { mockSpecification } from '@factory/mock-provider';
 import {
@@ -227,6 +227,24 @@ describe('a new repository', () => {
       expect(existsSync(join(path, f))).toBe(true);
     expect((await git(path, ['status', '--porcelain'])).stdout).toBe('');
     expect((await h.service.listProjects()).map((p) => p.id)).toContain(project.id);
+  });
+
+  it('two requests for the same folder: one gets it, and a failure never removes the other one', async () => {
+    const { h, w } = await intake();
+    const parent = mkdtempSync(join(tmpdir(), 'new-'));
+    const path = join(parent, 'same');
+    const both = await Promise.allSettled([1, 2, 3].map(() => w.createRepository(input(path), 'me')));
+    const won = both.filter((x) => x.status === 'fulfilled');
+    expect(won).toHaveLength(1);
+    expect(readdirSync(parent)).toEqual(['same']);
+    expect((await git(path, ['status', '--porcelain'])).stdout).toBe('');
+
+    // Registering the project fails after the folder was filled: an empty one is empty again.
+    const empty = mkdtempSync(join(parent, 'empty-'));
+    vi.spyOn(h.service, 'createProject').mockRejectedValueOnce(new Error('database away'));
+    await expect(w.createRepository(input(empty), 'me')).rejects.toThrow(/database away/);
+    expect(readdirSync(empty)).toEqual([]);
+    expect(readdirSync(parent)).toHaveLength(2);
   });
 
   it('leaves nothing behind when the gates cannot run, and never writes into a used folder', async () => {

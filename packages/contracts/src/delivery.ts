@@ -37,7 +37,12 @@ export type Environment = z.infer<typeof EnvironmentSchema>;
 export const DeliverySchema = z.object({
   /** Builds the artifacts, in the gate container, after its setup command; empty when there is nothing to build. */
   build: z.array(z.string().min(1)).max(50),
-  artifacts: z.array(RelativePath).max(20),
+  artifacts: z
+    .array(RelativePath)
+    .max(20)
+    .refine((a) => !a.includes('sbom.cdx.json'), {
+      message: 'sbom.cdx.json is the bill of materials the factory makes: give yours another name',
+    }),
   environments: z
     .array(EnvironmentSchema)
     .max(10)
@@ -128,6 +133,8 @@ export interface Deployment {
   projectId: string;
   releaseId: string;
   environment: string;
+  /** The settings gate G checked. Others need a new request. */
+  config: Environment;
   state: DeploymentState;
   /** Gate G, checked before anyone is asked to approve. */
   readiness: ReadinessCheck[];
