@@ -100,6 +100,7 @@ export function parseModule(path: string, text: string): ModuleInfo {
           add(m, `${s.name.text}.${m.name.text}`, 'method', false);
     } else if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) || ts.isEnumDeclaration(s))
       add(s, s.name.text, 'type', isExported(s));
+    else if (ts.isImportEqualsDeclaration(s) && isExported(s)) add(s, s.name.text, 'variable', true);
     else if (ts.isVariableStatement(s))
       for (const d of s.declarationList.declarations)
         if (ts.isIdentifier(d.name)) {
@@ -110,10 +111,24 @@ export function parseModule(path: string, text: string): ModuleInfo {
   }
   const visit = (n: ts.Node): void => {
     if (ts.isIdentifier(n)) uses.add(n.text);
-    // import('x') and require('x')
+    // import x = require('x')
     if (
+      ts.isImportEqualsDeclaration(n) &&
+      ts.isExternalModuleReference(n.moduleReference) &&
+      ts.isStringLiteralLike(n.moduleReference.expression)
+    )
+      ref(n, n.moduleReference.expression.text, ['*'], n.isTypeOnly);
+    // type T = import('x').T
+    else if (
+      ts.isImportTypeNode(n) &&
+      ts.isLiteralTypeNode(n.argument) &&
+      ts.isStringLiteral(n.argument.literal)
+    )
+      ref(n, n.argument.literal.text, ['*'], true);
+    // import('x'), also with options, and require('x')
+    else if (
       ts.isCallExpression(n) &&
-      n.arguments.length === 1 &&
+      n.arguments.length >= 1 &&
       ts.isStringLiteralLike(n.arguments[0]!) &&
       (n.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(n.expression) && n.expression.text === 'require'))

@@ -144,6 +144,32 @@ describe('architecture rules', () => {
     expect(architectureViolations(index, [rule({ kind: 'no-cycles', within: ['**'] })])).toHaveLength(1);
   });
 
+  it('every way to write an import counts', async () => {
+    const forbid = rule({ kind: 'forbid', from: ['src/**'], to: ['npm:*', 'db/**'] });
+    const ways = [
+      "import fs = require('express');",
+      "export import fs = require('express');",
+      "const fs = require('express');",
+      "const db = () => import('../db/x', { with: { type: 'json' } });",
+      "type X = import('../db/x').X;",
+      "export * as db from '../db/x';",
+    ];
+    for (const way of ways)
+      expect(await check({ 'src/a.ts': `// first\n${way}\n`, 'db/x.ts': '' }, forbid), way).toMatchObject([
+        { file: 'src/a.ts', line: 2 },
+      ]);
+    // Another name for something in this file is not an import.
+    expect(
+      await check({ 'src/a.ts': 'namespace A { export const b = 1; }\nimport c = A.b;\n' }, forbid),
+    ).toEqual([]);
+    // Types are gone when the program runs, so they make no cycle.
+    const cycles = rule({ kind: 'no-cycles', within: ['**'] });
+    const back = (text: string) => check({ 'a.ts': "import './b';\n", 'b.ts': `${text}\n` }, cycles);
+    expect(await back("import a = require('./a');")).toHaveLength(1);
+    expect(await back("import type a = require('./a');")).toEqual([]);
+    expect(await back("type A = import('./a').A;")).toEqual([]);
+  });
+
   it('a new cycle is found also where files were already in one', async () => {
     const r = [rule({ kind: 'no-cycles', within: ['**'] })];
     const introduced = async (before: Record<string, string>, after: Record<string, string>) => {
