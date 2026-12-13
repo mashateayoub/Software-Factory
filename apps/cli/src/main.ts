@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import { lineDiff } from './line-diff.js';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
-import { ApiError, EXIT, FactoryClient } from './client.js';
+import { ApiError, CLI_VERSION, EXIT, FactoryClient } from './client.js';
 
 try {
   process.loadEnvFile('.env');
@@ -17,6 +17,7 @@ type Json = Record<string, any>;
 const program = new Command();
 program
   .name('factory')
+  .version(CLI_VERSION, '-V, --version')
   .description('Software Factory CLI — a thin client of the factory control-plane API')
   .option('--api <url>', 'API base URL', process.env.FACTORY_API_URL ?? 'http://127.0.0.1:3100')
   .option('--json', 'machine-readable JSON output', false)
@@ -81,6 +82,18 @@ program
       const h = await client().get<Json>('/health');
       checks.push({ check: 'api', ok: true, detail: `${program.opts().api} (worker ${h.worker})` });
       checks.push({ check: 'database', ok: h.database === 'ok', detail: h.database });
+      checks.push({
+        check: 'version (optional)',
+        ok: h.version === CLI_VERSION,
+        detail: `command ${CLI_VERSION}, API ${h.version ?? 'unknown'}`,
+      });
+      const disk = await client().get<Json>('/housekeeping');
+      const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
+      checks.push({
+        check: 'disk',
+        ok: disk.free === null || disk.free > 2e9,
+        detail: `workspaces ${gb(disk.workspaces)}, logs ${gb(disk.artifacts)}${disk.free === null ? '' : `, ${gb(disk.free)} free`}`,
+      });
       const providers = await client().get<Json[]>('/providers/status?refresh=1');
       for (const p of providers)
         checks.push({
@@ -243,21 +256,24 @@ scanOptions(project.command('create'))
       );
     },
   );
-project.command('list').action(async () => {
-  const ps = await client().get<Json[]>('/projects');
-  out(ps, () =>
-    table(
-      ps.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        repo: p.repositoryPath,
-        branch: p.defaultBranch,
-        gates: p.gates.length,
-        integration: p.integration.mode,
-      })),
-    ),
-  );
-});
+project
+  .command('list')
+  .option('--archived', 'include archived projects', false)
+  .action(async (o: { archived: boolean }) => {
+    const ps = (await client().get<Json[]>('/projects')).filter((p) => o.archived || !p.archivedAt);
+    out(ps, () =>
+      table(
+        ps.map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          repo: p.repositoryPath,
+          branch: p.defaultBranch,
+          gates: p.gates.length,
+          integration: p.integration.mode,
+        })),
+      ),
+    );
+  });
 const scansText = (p: Json) =>
   `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity}) infrastructure-scan=${p.scanners.infrastructure.mode}(${p.scanners.infrastructure.minSeverity})`;
 const num = (v: string) => {
@@ -371,7 +387,7 @@ project
     console.log(JSON.stringify(p.delivery, null, 2));
   });
 project
-  .command('inspect <path>')
+  .command('onboard <path>')
   .description('Describe an existing repository and how to work on it; changes nothing')
   .option('--branch <branch>')
   .action(async (path: string, o: { branch?: string }) => {
@@ -696,6 +712,49 @@ knowledge
       for (const i of items) console.log(`${i.title} v${i.version ?? '?'}\n${i.body ?? `(${i.note})`}\n`);
     });
   });
+
+program
+  .command('cleanup')
+  .description('Show what finished work left on disk, and remove it with --yes')
+  .option('--workspaces <days>', 'remove workspaces of work finished this many days ago')
+  .option('--logs <days>', 'remove logs of work finished this many days ago')
+  .option('--yes', 'remove what is listed', false)
+  .action(async (o: { workspaces?: string; logs?: string; yes: boolean }) => {
+    const limits = {
+      ...(o.workspaces ? { workspaceDays: o.workspaces } : {}),
+      ...(o.logs ? { artifactDays: o.logs } : {}),
+    };
+    const plan = await client().get<Json>(`/housekeeping/plan?${new URLSearchParams(limits)}`);
+    const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+    if (!o.yes || !plan.items.length)
+      return out(plan, () => {
+        for (const i of plan.items)
+          console.log(`${i.kind.padEnd(10)} ${mb(i.bytes).padStart(10)}  ${i.what}`);
+        for (const k of plan.kept) console.log(`kept       ${k.what}: ${k.reason}`);
+        console.log(
+          plan.items.length
+            ? `${mb(plan.bytes)} in ${plan.items.length} folders. Remove them with --yes`
+            : 'nothing to remove',
+        );
+      });
+    const r = await client().post<Json>('/housekeeping/clean', { ...limits, token: plan.token });
+    out(r, () => {
+      console.log(`removed ${r.removed.length} folders, ${mb(r.bytes)}`);
+      for (const f of r.failed) console.log(`not removed: ${f.path}: ${f.reason}`);
+    });
+    if (r.failed.length) process.exitCode = EXIT.ERROR;
+  });
+for (const [name, archived, text] of [
+  ['archive', true, 'Put a project away: hidden and closed for new work, nothing is deleted'],
+  ['restore', false, 'Take an archived project back'],
+] as const)
+  project
+    .command(`${name} <id>`)
+    .description(text)
+    .action(async (id: string) => {
+      const p = await client().post<Json>(`/projects/${id}/archive`, { archived });
+      out(p, () => console.log(`${p.name}: ${p.archivedAt ? 'archived' : 'in use'}`));
+    });
 
 const skill = program.command('skill').description('Checked know-how for a kind of work');
 skill.command('list <project>').action(async (id: string) => {

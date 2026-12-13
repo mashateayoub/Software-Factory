@@ -158,6 +158,8 @@ export class DeliveryWorkflow {
 
   async create(projectId: string, actor: string, version?: string): Promise<Release> {
     const project = await this.project(projectId);
+    if (project.archivedAt)
+      throw new FactoryError('INVALID_TRANSITION', `${project.name} is archived: restore it first`);
     const { store } = this.deps;
     const open = (await store.listReleases(projectId)).find((r) =>
       ['PREPARING', 'REVIEW_PENDING'].includes(r.state),

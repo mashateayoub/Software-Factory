@@ -77,6 +77,8 @@ export interface ProjectRecord {
   scanners: Scanners;
   quality: Quality;
   delivery: Delivery;
+  /** Set when it was put away: hidden and closed for new work, with all its history. */
+  archivedAt: string | null;
   createdAt: string;
 }
 
@@ -84,7 +86,15 @@ export interface ProjectRecord {
 export type ProjectPatch = Partial<
   Pick<
     ProjectRecord,
-    'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality' | 'integration' | 'delivery'
+    | 'scheduling'
+    | 'budget'
+    | 'sandbox'
+    | 'scanners'
+    | 'gates'
+    | 'quality'
+    | 'integration'
+    | 'delivery'
+    | 'archivedAt'
   >
 >;
 
@@ -432,7 +442,7 @@ export type NewSpecification = Pick<
  * atomic (compare-and-set on the current state + audit event in one transaction).
  */
 export interface FactoryStore {
-  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
+  createProject(p: Omit<ProjectRecord, 'id' | 'createdAt' | 'archivedAt'>): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
   listProjects(): Promise<ProjectRecord[]>;
   updateProject(id: string, patch: ProjectPatch): Promise<ProjectRecord>;

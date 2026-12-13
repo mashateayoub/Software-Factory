@@ -1,5 +1,6 @@
 -- AlterTable
-ALTER TABLE "Project" ADD COLUMN     "delivery" JSONB NOT NULL DEFAULT '{"build":[],"artifacts":[],"environments":[]}',
+ALTER TABLE "Project" ADD COLUMN     "archivedAt" TIMESTAMP(3),
+ADD COLUMN     "delivery" JSONB NOT NULL DEFAULT '{"build":[],"artifacts":[],"environments":[]}',
 ADD COLUMN     "quality" JSONB NOT NULL DEFAULT '{"architecture":{"mode":"off","rules":[]},"tests":{"matrix":[],"weakened":"warn"},"risk":{"mode":"advise","extra":{"low":{"tests":[],"scans":[],"operationalPlan":false},"medium":{"tests":[],"scans":[],"operationalPlan":false},"high":{"tests":[],"scans":[],"operationalPlan":false},"critical":{"tests":[],"scans":[],"operationalPlan":false}}}}';
 
 -- AlterTable

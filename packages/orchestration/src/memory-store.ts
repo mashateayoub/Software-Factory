@@ -71,10 +71,10 @@ export class InMemoryFactoryStore implements FactoryStore {
   jobs = new Map<string, JobRecord>();
   specifications = new Map<string, SpecificationRecord>();
 
-  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
+  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt' | 'archivedAt'>) {
     if ([...this.projects.values()].some((x) => x.slug === p.slug))
       throw new FactoryError('VALIDATION_FAILED', `project slug ${p.slug} exists`);
-    const rec = { ...clone(p), id: randomUUID(), createdAt: iso() };
+    const rec = { ...clone(p), archivedAt: null, id: randomUUID(), createdAt: iso() };
     this.projects.set(rec.id, rec);
     return clone(rec);
   }

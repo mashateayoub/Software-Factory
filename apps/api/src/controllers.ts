@@ -21,6 +21,7 @@ import type { EventBus, FactoryService } from '@factory/orchestration';
 import { actorOf } from './http.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
 import type { Container } from './container.js';
+import { FACTORY_VERSION } from './version.js';
 import { openApiDocument } from './openapi.js';
 
 type H = Record<string, string | string[] | undefined>;
@@ -29,6 +30,13 @@ const RunSchema = z.object({ wait: z.boolean().default(false) }).default({ wait:
 const ApproveSchema = z
   .object({ note: z.string().max(2000).nullish(), merge: z.boolean().default(false) })
   .default({ merge: false });
+
+const Days = z.coerce.number().int().min(1).max(3650).optional();
+const CleanupLimitsSchema = z.object({ workspaceDays: Days, artifactDays: Days });
+const given = (l: z.infer<typeof CleanupLimitsSchema>) => ({
+  ...(l.workspaceDays ? { workspaceDays: l.workspaceDays } : {}),
+  ...(l.artifactDays ? { artifactDays: l.artifactDays } : {}),
+});
 
 @Controller()
 export class SystemController {
@@ -46,8 +54,26 @@ export class SystemController {
       status: database === 'unavailable' ? 'degraded' : 'ok',
       database,
       worker: this.c.worker.owner,
+      version: FACTORY_VERSION,
       time: new Date().toISOString(),
     };
+  }
+
+  /** Disk use of workspaces and logs. */
+  @Get('housekeeping')
+  usage() {
+    return this.c.housekeeping.usage();
+  }
+  /** What a cleanup would remove; changes nothing. */
+  @Get('housekeeping/plan')
+  plan(@Query() query: unknown) {
+    return this.c.housekeeping.plan(given(CleanupLimitsSchema.parse(query)));
+  }
+  /** Carry out exactly the plan whose token is given. */
+  @Post('housekeeping/clean')
+  clean(@Body() body: unknown, @Headers() h: H) {
+    const input = CleanupLimitsSchema.extend({ token: z.string().min(1) }).parse(body);
+    return this.c.housekeeping.clean({ ...given(input), token: input.token }, actorOf(h));
   }
 
   @Get('openapi.json')
@@ -104,6 +130,12 @@ export class ProjectsController {
   @Patch(':id')
   update(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.updateProject(id, body, actorOf(h));
+  }
+  /** Put a project away (or take it back): hidden and closed for new work, nothing is deleted. */
+  @Post(':id/archive')
+  archive(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { archived } = z.object({ archived: z.boolean().default(true) }).parse(body ?? {});
+    return this.svc.archiveProject(id, archived, actorOf(h));
   }
   /** Reported provider usage against the project budget. */
   @Get(':id/usage')

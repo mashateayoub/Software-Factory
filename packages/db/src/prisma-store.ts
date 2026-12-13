@@ -375,7 +375,7 @@ async function activatePrompt(tx: Prisma.TransactionClient, template: string, ve
 export class PrismaFactoryStore implements FactoryStore {
   constructor(readonly prisma: PrismaClient) {}
 
-  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>) {
+  async createProject(p: Omit<ProjectRecord, 'id' | 'createdAt' | 'archivedAt'>) {
     const r = await this.prisma.project.create({
       data: {
         id: randomUUID(),
@@ -394,7 +394,7 @@ export class PrismaFactoryStore implements FactoryStore {
         delivery: json(p.delivery),
       },
     });
-    return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
+    return { ...p, archivedAt: null, id: r.id, createdAt: r.createdAt.toISOString() };
   }
   private toProject(r: Prisma.ProjectGetPayload<object>): ProjectRecord {
     return {
@@ -412,6 +412,7 @@ export class PrismaFactoryStore implements FactoryStore {
       scanners: StoredScannersSchema.parse(r.scanners),
       quality: QualitySchema.parse(r.quality),
       delivery: DeliverySchema.parse(r.delivery),
+      archivedAt: iso(r.archivedAt),
       createdAt: r.createdAt.toISOString(),
     };
   }
@@ -426,6 +427,9 @@ export class PrismaFactoryStore implements FactoryStore {
         ...(patch.gates ? { gates: json(patch.gates) } : {}),
         ...(patch.quality ? { quality: json(patch.quality) } : {}),
         ...(patch.delivery ? { delivery: json(patch.delivery) } : {}),
+        ...(patch.archivedAt !== undefined
+          ? { archivedAt: patch.archivedAt ? new Date(patch.archivedAt) : null }
+          : {}),
         ...(patch.integration ? { integration: json(patch.integration) } : {}),
       },
     });

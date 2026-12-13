@@ -74,6 +74,8 @@ model Project {
   quality        Json     @default("{\"architecture\":{\"mode\":\"off\",\"rules\":[]},\"tests\":{\"matrix\":[],\"weakened\":\"warn\"},\"risk\":{\"mode\":\"advise\",\"extra\":{\"low\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"medium\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"high\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"critical\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false}}}}")
   /// Delivery — build, artifacts and staging environments (ADR 0023)
   delivery       Json     @default("{\"build\":[],\"artifacts\":[],\"environments\":[]}")
+  /// Put away: hidden and closed for new work
+  archivedAt     DateTime?
   createdAt      DateTime @default(now())
 
   tasks          Task[]

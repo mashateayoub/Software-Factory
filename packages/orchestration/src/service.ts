@@ -31,6 +31,7 @@ import {
   type TaskState,
 } from '@factory/contracts';
 import {
+  ACTIVE_STATES,
   ROLES,
   assertSpecificationTransition,
   STACK_FILES,
@@ -300,6 +301,48 @@ export class FactoryService {
     return p;
   }
 
+  /** A project that takes new work. */
+  async openProject(id: string) {
+    const p = await this.getProject(id);
+    if (p.archivedAt)
+      throw new FactoryError('INVALID_TRANSITION', `${p.name} is archived: restore it before adding work`);
+    return p;
+  }
+
+  /** Put a project away, or take it back. Nothing is deleted. */
+  async archiveProject(id: string, archived: boolean, actor: string): Promise<ProjectRecord> {
+    const p = await this.getProject(id);
+    if (archived === !!p.archivedAt) return p;
+    if (archived) {
+      const busy = [
+        ...(await this.store.listTasks({ projectId: id })).filter(
+          (t) => ACTIVE_STATES.has(t.state) || t.state === 'MERGING',
+        ),
+        ...(await this.store.listSpecifications({ projectId: id, state: 'DRAFTING' })),
+        ...(await this.store.listDeployments(id))
+          .filter((d) => d.state === 'DEPLOYING')
+          .map(() => ({ key: 'a deployment' })),
+      ];
+      if (busy.length)
+        throw new FactoryError(
+          'INVALID_TRANSITION',
+          `${busy.map((b) => b.key).join(', ')} is still running: wait or cancel it first`,
+        );
+    }
+    const project = await this.store.updateProject(id, {
+      archivedAt: archived ? new Date().toISOString() : null,
+    });
+    await this.publishAudit(
+      makeEvent(
+        archived ? 'project.archived' : 'project.restored',
+        { projectId: id, correlationId: randomUUID() },
+        actor,
+        { name: p.name },
+      ),
+    );
+    return project;
+  }
+
   /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
   async createTask(
     input: unknown,
@@ -310,7 +353,7 @@ export class FactoryService {
     const parsed = TaskCreateSchema.parse(input);
     // A dependency listed twice is one dependency (and would violate the dependency table's key).
     const t = { ...parsed, dependsOn: [...new Set(parsed.dependsOn)] };
-    const project = await this.getProject(t.projectId);
+    const project = await this.openProject(t.projectId);
     const deps = await Promise.all(t.dependsOn.map((id) => this.store.getTask(id)));
     deps.forEach((d, i) => {
       if (!d || d.projectId !== project.id)
@@ -411,7 +454,7 @@ export class FactoryService {
 
   async createSpecification(input: unknown, actor: string): Promise<SpecificationRecord> {
     const s = SpecificationCreateSchema.parse(input);
-    const project = await this.getProject(s.projectId);
+    const project = await this.openProject(s.projectId);
     for (const p of [s.authorProvider, s.criticProvider])
       if (p && !this.providers.ids().includes(p))
         throw new FactoryError('VALIDATION_FAILED', `provider ${p} is not registered`);
@@ -991,6 +1034,7 @@ export class FactoryService {
   /** Enqueue a durable run (idempotent per task run). */
   async enqueueRun(taskId: string, actor: string) {
     const task = await this.getTask(taskId);
+    await this.openProject(task.projectId);
     if (
       task.state !== 'READY' &&
       !['ASSIGNED', 'EXECUTING', 'VALIDATING', 'REVIEWING', 'REWORK_REQUIRED'].includes(task.state)
@@ -1324,6 +1368,48 @@ export class FactoryService {
   }
 
   /**
+   * Expire the approvals nobody decided in time, so that they do not look open. The task goes to BLOCKED;
+   * a retry checks and reviews it again and asks anew.
+   */
+  async expireApprovals(now = Date.now()): Promise<ApprovalRecord[]> {
+    const out: ApprovalRecord[] = [];
+    for (const a of await this.store.listApprovals({ status: 'pending' })) {
+      if (Date.parse(a.expiresAt) >= now) continue;
+      try {
+        out.push(await this.expireApproval(a, 'approval window elapsed'));
+      } catch (e) {
+        // Decided at this very moment by a person: their decision stands.
+        if (!(e instanceof FactoryError)) throw e;
+      }
+    }
+    return out;
+  }
+
+  private async expireApproval(a: ApprovalRecord, why: string): Promise<ApprovalRecord> {
+    const task = await this.getTask(a.taskId);
+    const ids = { projectId: task.projectId, taskId: task.id, correlationId: randomUUID() };
+    const steps: Array<[TaskState, TaskState, string]> =
+      task.state === 'APPROVAL_PENDING'
+        ? [
+            ['APPROVAL_PENDING', 'REWORK_REQUIRED', `approval expired: ${why}`],
+            ['REWORK_REQUIRED', 'BLOCKED', 'approval expired; retry to run the task again'],
+          ]
+        : [];
+    const transitions = steps.map(([from, to, reason]) => ({
+      taskId: task.id,
+      from,
+      to,
+      audit: makeEvent('task.transitioned', ids, 'system', { from, to, reason }),
+    }));
+    const expired = await this.store.decideApproval(a.id, 'expired', 'system', why, {
+      transitions,
+      events: [],
+    });
+    for (const t of transitions) this.bus.publish(t.audit);
+    return expired;
+  }
+
+  /**
    * Decide an approval. Approvals are bound to the exact branch head; if the branch moved since the
    * request, the approval is expired instead of being reused for a different artifact.
    */
@@ -1355,15 +1441,8 @@ export class FactoryService {
       to,
       audit: makeEvent('task.transitioned', ids, who, { from, to, reason, ...extra }),
     });
-    const park = (why: string) =>
-      task.state === 'APPROVAL_PENDING'
-        ? [
-            t('APPROVAL_PENDING', 'REWORK_REQUIRED', 'system', `approval expired: ${why}`),
-            t('REWORK_REQUIRED', 'BLOCKED', 'system', 'approval expired; retry to run the task again'),
-          ]
-        : [];
     const commit = async (
-      status: 'approved' | 'rejected' | 'expired',
+      status: 'approved' | 'rejected',
       by: string,
       why: string | null,
       transitions: ReturnType<typeof t>[],
@@ -1375,7 +1454,7 @@ export class FactoryService {
     };
 
     if (Date.parse(approval.expiresAt) < Date.now()) {
-      await commit('expired', 'system', 'approval window elapsed', park('approval window elapsed'));
+      await this.expireApproval(approval, 'approval window elapsed');
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval expired; the task is BLOCKED — retry it to run again',
@@ -1388,7 +1467,7 @@ export class FactoryService {
     ).stdout.trim();
     if (head !== approval.boundSha) {
       const why = `branch moved from ${approval.boundSha.slice(0, 12)} to ${head ? head.slice(0, 12) : 'missing'}`;
-      await commit('expired', 'system', why, park(why));
+      await this.expireApproval(approval, why);
       throw new FactoryError(
         'VALIDATION_FAILED',
         'approval no longer matches the branch head; the task is BLOCKED — retry it for a new review',

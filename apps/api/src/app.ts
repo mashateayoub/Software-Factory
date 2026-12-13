@@ -8,6 +8,7 @@ import express from 'express';
 import { CONTROLLERS } from './controllers.js';
 import type { Container } from './container.js';
 import { FactoryExceptionFilter, TokenGuard } from './http.js';
+import { FACTORY_VERSION } from './version.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
 
 @Module({})
@@ -31,6 +32,11 @@ export async function createApp(
 ): Promise<INestApplication> {
   const app = await NestFactory.create(AppModule.forRoot(c), {
     logger: opts.logger === false ? false : ['error', 'warn', 'log'],
+  });
+  // Sent with every answer, so a command-line client of another version can say so.
+  app.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('x-factory-version', FACTORY_VERSION);
+    next();
   });
   app.useGlobalFilters(new FactoryExceptionFilter());
   app.useGlobalGuards(new TokenGuard(opts.token));

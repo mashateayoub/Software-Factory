@@ -16,6 +16,8 @@ import {
   MaintenanceWorkflow,
   IntakeWorkflow,
   ProjectMemory,
+  Housekeeping,
+  DEFAULT_CLEANUP,
   SpecificationWorkflow,
   type FactoryStore,
   type OrchestratorConfig,
@@ -36,6 +38,7 @@ export interface Container {
   maintenance: MaintenanceWorkflow;
   intake: IntakeWorkflow;
   memory: ProjectMemory;
+  housekeeping: Housekeeping;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -136,6 +139,16 @@ export function createContainer(
     bus,
     skillsDir: resolve(env.FACTORY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))),
   });
+  const housekeeping = new Housekeeping({
+    store,
+    bus,
+    workspaceRoot: workspaces.root,
+    artifactRoot,
+    defaults: {
+      workspaceDays: num(env.FACTORY_KEEP_WORKSPACES_DAYS, DEFAULT_CLEANUP.workspaceDays),
+      artifactDays: num(env.FACTORY_KEEP_ARTIFACTS_DAYS, DEFAULT_CLEANUP.artifactDays),
+    },
+  });
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -155,6 +168,7 @@ export function createContainer(
     maintenance,
     intake,
     memory,
+    housekeeping,
     worker,
     async close() {
       await worker.stop();

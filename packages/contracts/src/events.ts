@@ -65,6 +65,9 @@ export const FACTORY_EVENT_TYPES = [
   'specification.check.completed',
   'specification.tasks.created',
   'budget.exhausted',
+  'project.archived',
+  'project.restored',
+  'housekeeping.cleaned',
   'workflow.completed',
 ] as const;
 export const FactoryEventTypeSchema = z.enum(FACTORY_EVENT_TYPES);
