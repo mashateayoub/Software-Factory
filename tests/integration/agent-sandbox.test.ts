@@ -212,7 +212,8 @@ else if (a[0] === 'exec') {
 }
 `,
     );
-    writeFileSync(join(dir, 'Dockerfile'), `FROM ${IMAGE}\nCOPY --chmod=755 codex /usr/local/bin/codex\n`);
+    chmodSync(join(dir, 'codex'), 0o755); // COPY keeps it, also with Docker's old builder
+    writeFileSync(join(dir, 'Dockerfile'), `FROM ${IMAGE}\nCOPY codex /usr/local/bin/codex\n`);
     const image = execFileSync('docker', ['build', '-q', dir], { encoding: 'utf8' }).trim();
     const codex = new CodexProvider({ launcher: launcher({ image }) });
     expect(await codex.getCapabilities()).toMatchObject({ installed: true, version: '9.9.9' });
