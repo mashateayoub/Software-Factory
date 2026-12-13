@@ -5,6 +5,7 @@ import { basename, join, posix } from 'node:path';
 import { readBlobs, readTree } from '@factory/code-index';
 import {
   FactoryError,
+  artifactFileName,
   type CommandEvidence,
   type Deployment,
   type Environment,
@@ -367,7 +368,7 @@ export class DeliveryWorkflow {
       const r = await executor.exec(argv, { timeoutMs: 1_800_000 });
       if (r.exitCode === 0)
         for (const path of project.delivery.artifacts) {
-          const to = join(dir, 'artifacts', path.replaceAll('/', '__'));
+          const to = join(dir, 'artifacts', artifactFileName(path));
           await mkdir(join(dir, 'artifacts'), { recursive: true });
           if (!(await executor.collect(path, to))) continue;
           if ((await stat(to)).isDirectory()) {

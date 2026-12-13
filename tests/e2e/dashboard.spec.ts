@@ -501,6 +501,29 @@ test('quality policy: confirm the tests a project needs, add a rule, and stop hi
   await expect(plan).toContainText('Approved by');
 });
 
+test('quality policy: removing a command leaves the arguments of the others as they were', async ({
+  page,
+}) => {
+  const pid = await projectId(page);
+  const gates = [
+    { gate: 'C', name: 'lint', argv: ['npm', 'run', 'lint'] },
+    { gate: 'D', name: 'one', argv: ['node', '-e', 'console.log("gate passed")'] },
+    { gate: 'D', name: 'two', argv: ['node', '--test'] },
+  ];
+  await page.request.patch(`/projects/${pid}`, { data: { gates } });
+  await page.reload();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Quality policy' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Quality policy' });
+  await dialog.getByRole('button', { name: 'Remove command 1' }).click();
+  await dialog.getByLabel('Command 2', { exact: true }).fill('node --test test');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = (await (await page.request.get(`/projects/${pid}`)).json()) as { gates: typeof gates };
+  expect(saved.gates.map((g) => g.argv)).toEqual([gates[1]!.argv, ['node', '--test', 'test']]);
+  await page.request.patch(`/projects/${pid}`, { data: { gates: [] } }); // as the other tests expect it
+});
+
 test('specification design: diagrams render, contracts and stories are shown, and the trace names gaps', async ({
   page,
 }) => {

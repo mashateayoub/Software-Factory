@@ -269,6 +269,19 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     expect(host(h).log).toEqual([]);
   });
 
+  it('artifacts that would be kept as the same file are refused', async () => {
+    const h = await setup();
+    const save = (artifacts: string[]) =>
+      h.service.updateProject(h.projectId, { delivery: { build: [], artifacts, environments: [] } }, 'me');
+    for (const pair of [
+      ['a/b', 'a__b'],
+      ['dist', 'dist.tar'],
+      ['dist', 'dist'],
+    ])
+      await expect(save(pair)).rejects.toThrow(/same file/);
+    expect((await save(['dist', 'docs/dist', 'out.tar'])).delivery.artifacts).toHaveLength(3);
+  });
+
   it('links left by a build or a repository never lead to files of this machine', async () => {
     const mine = join(tmp, 'mine.json');
     writeFileSync(mine, '{"private":true}');

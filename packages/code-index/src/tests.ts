@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import ts from 'typescript';
 import { isModule, parseSource } from './modules.js';
 
@@ -6,6 +7,8 @@ export interface TestCase {
   skipped: boolean;
   /** Assertions inside the test; a drop means it checks less than before. */
   assertions: number;
+  /** Its code without layout, to recognise exactly this version of it. */
+  code: string;
 }
 
 export const isTestFile = (path: string) =>
@@ -17,6 +20,7 @@ export const isTestFile = (path: string) =>
 
 const CALL = /^(?:it|test|specify)$/;
 const ASSERT = /\b(?:expect|assert)\w*(?:\.\w+)*\s*\(/g;
+const bare = (text: string) => text.replace(/\s+/g, ' ').trim();
 const count = (text: string) => text.match(ASSERT)?.length ?? 0;
 
 function javascriptTests(path: string, text: string): TestCase[] {
@@ -45,6 +49,7 @@ function javascriptTests(path: string, text: string): TestCase[] {
             name: [...suite, title].join(' > '),
             skipped: off || /\b(?:t|ctx|context)\.(?:skip|todo)\(/.test(body?.getText(sf) ?? ''),
             assertions: count(body?.getText(sf) ?? ''),
+            code: bare(n.getText(sf)),
           });
           return;
         }
@@ -69,6 +74,7 @@ function definedTests(text: string, start: RegExp, skip: RegExp, before: RegExp 
     return {
       name: start.exec(lines[i]!)![1]!,
       skipped: skip.test(body) || decorators.some((d) => /skip|xfail/.test(d)),
+      code: bare([...decorators, body].join('\n')),
       assertions: count(body) + (body.match(/^\s*assert\s|\bt\.(?:Error|Fatal)f?\(/gm)?.length ?? 0),
     };
   });
@@ -88,7 +94,10 @@ export function testCases(path: string, text: string): TestCase[] {
 }
 
 export interface WeakenedTest {
-  /** Stable across runs: what a person accepts. */
+  /**
+   * What a person accepts, as `kind:file:name#fingerprint`. The same weakening has the same id in every
+   * run; the fingerprint is of the code before and after, so weakening the test further is another one.
+   */
   id: string;
   kind: 'removed' | 'skipped' | 'fewer-assertions';
   name: string;
@@ -121,7 +130,15 @@ export function weakenedTests(
           : now.assertions < t.assertions
             ? 'fewer-assertions'
             : null;
-      if (kind) out.push({ id: `${kind}:${f.path}:${t.name}`, kind, name: t.name, file: f.path });
+      if (!kind) continue;
+      const change = createHash('sha256')
+        .update(`${t.code}\0${now?.code ?? ''}`)
+        .digest('hex')
+        .slice(0, 12);
+      let id = `${kind}:${f.path}:${t.name}#${change}`;
+      // Two identical tests in one file: each is accepted by itself.
+      for (let n = 2; out.some((w) => w.id === id); n++) id = `${kind}:${f.path}:${t.name}#${change}-${n}`;
+      out.push({ id, kind, name: t.name, file: f.path });
     }
   return out;
 }

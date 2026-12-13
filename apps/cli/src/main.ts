@@ -834,7 +834,9 @@ task
       reason: o.reason,
     });
     out(t, () =>
-      console.log(`${t.key}: accepted\n${before.weakenedTests.map((x: string) => `  ${x}`).join('\n')}`),
+      console.log(
+        `${t.key}: accepted\n${before.weakenedTests.map((x: string) => `  ${x.replace(/#[0-9a-f]{12}(?:-\d+)?$/, '')}`).join('\n')}`,
+      ),
     );
   });
 task

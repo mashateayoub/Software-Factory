@@ -144,6 +144,27 @@ describe('code gates', () => {
     expect(await architectureGate(DEFAULT_QUALITY.architecture, change)).toBeNull();
   });
 
+  it('accepting one weakening does not accept a further one', async () => {
+    const test = (n: number) =>
+      `it('adds', () => {\n${'  expect(1).toBe(1);\n'.repeat(n)}});\nit('other', () => { expect(1).toBe(1); });\n`;
+    const { repoPath, shas } = repository(
+      { 'a.test.ts': test(3) },
+      { 'a.test.ts': test(2) },
+      { 'a.test.ts': `// moved\n\n${test(2)}` },
+      { 'a.test.ts': test(1) },
+    );
+    const gate = (head: number, accepted: string[] = []) =>
+      weakenedTestsGate({ weakened: 'block' }, { repoPath, base: shas[0]!, head: shas[head]! }, accepted);
+    const accepted = (await gate(1))!.weakened.map((w) => w.id);
+    expect(accepted).toEqual([expect.stringMatching(/^fewer-assertions:a\.test\.ts:adds#[0-9a-f]{12}$/)]);
+    expect((await gate(1, accepted))!.weakened).toEqual([]);
+    expect((await gate(2, accepted))!.weakened).toEqual([]); // the same test, elsewhere in the file
+    expect(await gate(3, accepted)).toMatchObject({
+      weakened: [{ name: 'adds' }],
+      result: { blocking: true },
+    });
+  });
+
   it('weakened tests need a person, for exactly the accepted ones', async () => {
     const { change } = repository(
       { 'a.test.js': "it('one', () => { expect(1); });\nit('two', () => { expect(1); });\n" },

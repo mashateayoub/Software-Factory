@@ -137,7 +137,8 @@ function WeakenedTests({ task }: { task: Task }) {
       </div>
       <ul className="grid gap-1 text-sm">
         {task.weakenedTests.map((id) => {
-          const [, kind, file, name] = /^([^:]+):([^:]+):([\s\S]*)$/.exec(id) ?? [];
+          const [, kind, file, name] =
+            /^([^:]+):([^:]+):([\s\S]*?)(?:#[0-9a-f]{12}(?:-\d+)?)?$/.exec(id) ?? [];
           return (
             <li key={id}>
               “{name}” <span className="text-muted-foreground">{KIND[kind!] ?? kind}</span>{' '}

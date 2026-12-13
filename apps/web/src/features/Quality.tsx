@@ -95,10 +95,10 @@ export function QualityDialog(props: { project: Project; onOpenChange: (o: boole
     mutationFn: () =>
       api.patch(`/projects/${p.id}`, {
         quality,
-        gates: gates.map(({ text, ...g }, i) => ({
+        gates: gates.map(({ text, ...g }) => ({
           ...g,
           // An untouched command keeps its exact arguments, also when one contains a space.
-          argv: text === p.gates[i]?.argv.join(' ') ? p.gates[i]!.argv : text.trim().split(/\s+/),
+          argv: text === g.argv.join(' ') ? g.argv : text.trim().split(/\s+/),
         })),
       }),
     onSuccess: () => {

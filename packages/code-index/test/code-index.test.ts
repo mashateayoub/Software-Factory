@@ -156,8 +156,10 @@ describe('architecture rules', () => {
 
 describe('tests a change weakens', () => {
   it('reads JavaScript, Python and Go tests', () => {
+    const read = (path: string, text: string) =>
+      testCases(path, text).map(({ name, skipped, assertions }) => ({ name, skipped, assertions }));
     expect(
-      testCases(
+      read(
         'a.test.ts',
         "describe('s', () => { it('one', () => { expect(1).toBe(1); assert.equal(1, 1); }); it.skip('two', () => {}); it.todo('three'); });",
       ),
@@ -167,7 +169,7 @@ describe('tests a change weakens', () => {
       { name: 's > three', skipped: true, assertions: 0 },
     ]);
     expect(
-      testCases(
+      read(
         'test_a.py',
         'def test_one():\n    assert 1\n\n@pytest.mark.skip\ndef test_two():\n    assert 2\n',
       ),
@@ -175,7 +177,7 @@ describe('tests a change weakens', () => {
       { name: 'test_one', skipped: false },
       { name: 'test_two', skipped: true },
     ]);
-    expect(testCases('a_test.go', 'func TestA(t *testing.T) {\n t.Skip()\n}\n')).toMatchObject([
+    expect(read('a_test.go', 'func TestA(t *testing.T) {\n t.Skip()\n}\n')).toMatchObject([
       { name: 'TestA', skipped: true },
     ]);
     expect(['src/a.ts', 'src/latest.ts', 'docs/test.md'].some(isTestFile)).toBe(false);

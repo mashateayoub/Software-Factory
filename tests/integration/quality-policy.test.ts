@@ -124,7 +124,7 @@ describe('tests and architecture', () => {
     expect(JSON.stringify(repair.context)).toContain('was removed');
 
     const open = (await h.service.getTask(t.id)).weakenedTests;
-    expect(open).toEqual(['removed:test/add.test.js:add']);
+    expect(open).toEqual([expect.stringMatching(/^removed:test\/add\.test\.js:add#[0-9a-f]{12}$/)]);
     await expect(
       h.service.acceptWeakenedTests(t.id, 'lead', { tests: ['other'], reason: 'x' }),
     ).rejects.toThrow(/not a weakened/);
