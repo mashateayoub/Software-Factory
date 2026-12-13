@@ -42,6 +42,13 @@ import type { GeneratedFile } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
 import type { PullRequestCheck } from '@factory/workspace-manager';
 
+/** Work on a release or a deployment. */
+export interface SubjectJob {
+  type: 'prepare_release' | 'deploy_release';
+  subjectId: string;
+  idempotencyKey: string;
+}
+
 /** A template as shipped with the code. */
 export interface PromptSeed {
   id: string;
@@ -598,7 +605,8 @@ export interface FactoryStore {
   ): Promise<SettingRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
-  createRelease(r: Release, audit: FactoryEvent): Promise<Release>;
+  /** With `job`, the record and the job that works on it are written together or not at all. */
+  createRelease(r: Release, audit: FactoryEvent, job?: SubjectJob): Promise<Release>;
   getRelease(id: string): Promise<Release | null>;
   /** Oldest first. */
   listReleases(projectId: string): Promise<Release[]>;
@@ -618,6 +626,8 @@ export interface FactoryStore {
     from: DeploymentState,
     patch: Partial<Deployment>,
     audit: FactoryEvent,
+    /** Written in the same transaction: a deployment is never DEPLOYING without a job for it. */
+    job?: SubjectJob,
   ): Promise<Deployment>;
 
   /** Every stored prompt version, by template and version. */

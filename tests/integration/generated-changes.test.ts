@@ -1,9 +1,11 @@
 // Changes the factory writes itself: a pipeline (ADR 0023).
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { InMemoryFactoryStore, type FactoryStore } from '@factory/orchestration';
+import { git } from '@factory/workspace-manager';
 import { approve, changesRequired, createHarness } from '../support/harness.js';
 
 const enabled = Boolean(process.env.DATABASE_URL);
@@ -37,6 +39,26 @@ describe.each(stores)('a pipeline proposed by the factory: %s', (_n, make) => {
     await expect(h.service.proposePipeline(h.projectId, 'me', { system: 'github-actions' })).rejects.toThrow(
       /up to date/,
     );
+  });
+
+  it('never writes through a link in the repository', async () => {
+    for (const link of ['Jenkinsfile', '.github']) {
+      const h = await createHarness({
+        store: make(),
+        implement: () => ({}),
+        review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      });
+      const outside = mkdtempSync(join(tmpdir(), 'outside-'));
+      writeFileSync(join(outside, 'target'), 'MINE');
+      symlinkSync(link === '.github' ? outside : join(outside, 'target'), join(h.repo, link));
+      await git(h.repo, ['add', '-A']);
+      await git(h.repo, ['-c', 'user.name=h', '-c', 'user.email=h@h', 'commit', '-qm', 'link']);
+      const system = link === '.github' ? 'github-actions' : 'jenkins';
+      const t = await h.service.proposePipeline(h.projectId, 'me', { system });
+      expect((await h.service.runNow(t.id)).state).toBe('POLICY_VIOLATION');
+      expect(readFileSync(join(outside, 'target'), 'utf8')).toBe('MINE');
+      expect(readdirSync(outside)).toEqual(['target']);
+    }
   });
 
   it('a blocked generated change goes to a person instead of an agent', async () => {

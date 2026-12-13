@@ -208,13 +208,12 @@ export class DeliveryWorkflow {
       previous: previous?.version ?? null,
       sha,
     });
-    await store.createRelease(release, e);
-    this.deps.bus.publish(e);
-    await store.enqueueJob({
+    await store.createRelease(release, e, {
       type: 'prepare_release',
       subjectId: release.id,
       idempotencyKey: `release:${release.id}`,
     });
+    this.deps.bus.publish(e);
     return release;
   }
 
@@ -536,6 +535,17 @@ export class DeliveryWorkflow {
     );
   }
 
+  /**
+   * What gate G checked and where a failure goes back to both depend on the release that was running when
+   * the deployment was asked for. Says so when another one runs now.
+   */
+  private async changedSince(d: Deployment): Promise<string | null> {
+    const now = (await this.running(d.projectId, d.environment))?.releaseId ?? null;
+    if (now === d.previousReleaseId) return null;
+    const version = now ? (await this.get(now)).version : 'nothing';
+    return `${d.environment} runs ${version} now, which is not what this request was checked against`;
+  }
+
   /** Gate G: is everything in place to deploy this release, and to undo it? */
   private async gateG(
     project: ProjectRecord,
@@ -660,6 +670,9 @@ export class DeliveryWorkflow {
       );
       if (busy)
         throw new FactoryError('INVALID_TRANSITION', `another deployment to ${d.environment} is running`);
+      const changed = await this.changedSince(d);
+      if (changed)
+        throw new FactoryError('INVALID_TRANSITION', `${changed}. Reject this request and make a new one`);
     }
     const e = this.event(
       decision === 'approve' ? 'deployment.approved' : 'deployment.rejected',
@@ -680,10 +693,11 @@ export class DeliveryWorkflow {
         ...(decision === 'reject' ? { finishedAt: at.decidedAt } : {}),
       },
       e,
+      decision === 'approve'
+        ? { type: 'deploy_release', subjectId: id, idempotencyKey: `deployment:${id}` }
+        : undefined,
     );
     this.deps.bus.publish(e);
-    if (decision === 'approve')
-      await store.enqueueJob({ type: 'deploy_release', subjectId: id, idempotencyKey: `deployment:${id}` });
     return next;
   }
 
@@ -722,6 +736,10 @@ export class DeliveryWorkflow {
       this.deps.bus.publish(e);
       return done;
     };
+    // Asked again while this deployment holds the environment: one that finished just before the approval
+    // was recorded would otherwise be undone by going back too far.
+    const changed = await this.changedSince(d);
+    if (changed) return finish('FAILED', `${changed}. Nothing was started: make a new request`);
     const why = await this.start(project, env, r, log);
     if (!why) return finish('HEALTHY', null);
     log.push((await this.compose(project, env, r, ['logs', '--no-color', '--tail', '100'])).stdout);

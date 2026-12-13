@@ -36,6 +36,7 @@ import type {
   ReviewRecord,
   SettingRecord,
   StepRecord,
+  SubjectJob,
   TaskRecord,
 } from './store.js';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
@@ -497,7 +498,8 @@ export class InMemoryFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     this.audit.push(clone(e));
   }
-  async createRelease(r: Release, audit: FactoryEvent) {
+  async createRelease(r: Release, audit: FactoryEvent, job?: SubjectJob) {
+    if (job) await this.enqueueJob(job);
     this.releases.set(r.id, clone(r));
     this.audit.push(clone(audit));
     return clone(r);
@@ -533,6 +535,7 @@ export class InMemoryFactoryStore implements FactoryStore {
     from: DeploymentState,
     patch: Partial<Deployment>,
     audit: FactoryEvent,
+    job?: SubjectJob,
   ) {
     const d = this.deployments.get(id);
     if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id}`);
@@ -550,6 +553,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       );
     Object.assign(d, clone(patch), { updatedAt: iso() });
     this.audit.push(clone(audit));
+    if (job) await this.enqueueJob(job);
     return clone(d);
   }
 

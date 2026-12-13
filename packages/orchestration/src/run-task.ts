@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   FactoryError,
   ImplementationPlanSchema,
@@ -1203,12 +1203,14 @@ class TaskRun {
       );
       throw new StopRun();
     }
-    for (const f of files) {
-      const to = join(this.ws!.path, f.path);
-      if (!to.startsWith(this.ws!.path + sep))
-        throw new FactoryError('POLICY_VIOLATION', `unsafe path ${f.path}`);
-      await mkdir(dirname(to), { recursive: true });
-      await writeFile(to, f.content);
+    try {
+      for (const f of files) await this.deps.workspaces.writeFile(this.ws!, f.path, f.content);
+    } catch (e) {
+      if (!(e instanceof FactoryError && e.code === 'POLICY_VIOLATION')) throw e;
+      await this.deps.workspaces.resetToHead(this.ws!);
+      await this.emit('policy.violation', { violations: [{ reason: e.message }] });
+      await this.to('POLICY_VIOLATION', e.message, {});
+      throw new StopRun();
     }
     const diff = await this.deps.workspaces.diff(this.ws!);
     if (!diff.files.length) {

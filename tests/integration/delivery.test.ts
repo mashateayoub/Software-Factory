@@ -1,4 +1,5 @@
 // Releases and staging deployments (ADR 0023), with a stand-in docker that keeps one running version.
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Delivery } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
-import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
+import { InMemoryFactoryStore, JobWorker, makeEvent, type FactoryStore } from '@factory/orchestration';
 import { git } from '@factory/workspace-manager';
 import {
   CORRECT_MATH,
@@ -200,6 +201,33 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     expect(host(h).running!.version).toBe('0.1.0');
     expect(d2.log).not.toContain('hunter2');
     expect(JSON.stringify(await h.store.listAudit({ projectId: h.projectId }))).not.toContain('hunter2');
+  });
+
+  it('a request made before another release went live is refused, so a failure never goes back too far', async () => {
+    const h = await setup();
+    const one = await released(h);
+    const stale = await h.delivery.requestDeployment(one.id, 'staging', 'lead'); // nothing runs yet
+    const raced = await h.delivery.requestDeployment(one.id, 'staging', 'lead');
+    await deployed(h, one.id);
+    await expect(h.delivery.decideDeployment(stale.id, 'approve', 'lead', null)).rejects.toThrow(
+      /staging runs 0\.1\.0 now.*make a new one/,
+    );
+    expect((await h.store.getDeployment(stale.id))!.state).toBe('APPROVAL_PENDING'); // can be rejected
+
+    // Approved in the very moment the other one finished: the worker looks again and starts nothing.
+    const audit = makeEvent(
+      'deployment.approved',
+      { projectId: h.projectId, correlationId: randomUUID() },
+      'lead',
+      {},
+    );
+    await h.store.transitionDeployment(raced.id, 'APPROVAL_PENDING', { state: 'DEPLOYING' }, audit);
+    const before = host(h).log;
+    expect(await h.delivery.deploy(raced.id)).toMatchObject({
+      state: 'FAILED',
+      reason: expect.stringContaining('Nothing was started'),
+    });
+    expect(host(h).log).toEqual(before);
   });
 
   it('an unhealthy first deployment is stopped, not left running', async () => {

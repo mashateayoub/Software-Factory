@@ -23,7 +23,10 @@ describe('the packed command', () => {
   let out = '';
   beforeAll(() => {
     out = mkdtempSync(join(tmpdir(), 'cli-pack-'));
-    tgz = execFileSync('node', [join(root, 'apps/cli/build.mjs'), out], { encoding: 'utf8' }).trim();
+    tgz = execFileSync('node', ['--import', 'tsx', join(root, 'apps/cli/build.ts'), out], {
+      encoding: 'utf8',
+      cwd: root,
+    }).trim();
   }, 120_000);
 
   it('holds only the bundle, without source maps, local paths, secrets or tests', () => {

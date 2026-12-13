@@ -40,6 +40,10 @@ const scriptKind = (path: string) =>
 export const parseSource = (path: string, text: string) =>
   ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
 
+/** `import { type A, type B }`: TypeScript removes it, like `import type`. An empty list is kept. */
+const onlyTypes = (elements: ReadonlyArray<{ isTypeOnly: boolean }>) =>
+  elements.length > 0 && elements.every((e) => e.isTypeOnly);
+
 const isExported = (n: ts.Node) =>
   ts.canHaveModifiers(n) && !!ts.getModifiers(n)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
 
@@ -75,7 +79,7 @@ export function parseModule(path: string, text: string): ModuleInfo {
           ...(b && ts.isNamespaceImport(b) ? ['*'] : []),
           ...(b && ts.isNamedImports(b) ? b.elements.map((e) => (e.propertyName ?? e.name).text) : []),
         ],
-        !!c?.isTypeOnly,
+        !!c?.isTypeOnly || (!c?.name && !!b && ts.isNamedImports(b) && onlyTypes(b.elements)),
       );
     } else if (ts.isExportDeclaration(s)) {
       const named = s.exportClause && ts.isNamedExports(s.exportClause) ? s.exportClause.elements : [];
@@ -84,7 +88,7 @@ export function parseModule(path: string, text: string): ModuleInfo {
           s,
           s.moduleSpecifier.text,
           named.length ? [...named].map((e) => (e.propertyName ?? e.name).text) : ['*'],
-          s.isTypeOnly,
+          s.isTypeOnly || onlyTypes(named),
           named.length ? [...named].map((e) => e.name.text) : ['*'],
         );
       else for (const e of named) reexported.add((e.propertyName ?? e.name).text);

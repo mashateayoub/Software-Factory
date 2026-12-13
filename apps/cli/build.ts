@@ -1,12 +1,14 @@
-// Bundles the command into one file and packs it: node apps/cli/build.mjs [output folder]
-import { execFileSync } from 'node:child_process';
+// Bundles the command into one file and packs it: npm run cli:pack [-- output folder]
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { minimalEnv, runProcess } from '@factory/provider-sdk';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { version } = JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8'));
+const { version } = JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8')) as {
+  version: string;
+};
 const out = resolve(process.argv[2] ?? join(here, 'dist'));
 const pkg = join(out, 'package');
 rmSync(pkg, { recursive: true, force: true });
@@ -45,8 +47,10 @@ writeFileSync(
   )}\n`,
 );
 cpSync(join(here, 'README.md'), join(pkg, 'README.md'));
-const name = execFileSync('npm', ['pack', '--silent', '--pack-destination', out], {
+const packed = await runProcess(['npm', 'pack', '--silent', '--ignore-scripts', '--pack-destination', out], {
   cwd: pkg,
-  encoding: 'utf8',
-}).trim();
-console.log(join(out, name));
+  env: minimalEnv(),
+  timeoutMs: 60_000,
+});
+if (packed.exitCode !== 0) throw new Error(`npm pack failed: ${packed.stderr || packed.stdout}`);
+console.log(join(out, packed.stdout.trim()));

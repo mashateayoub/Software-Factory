@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { resolve } from 'node:path';
-import { JobWorker, makeEvent } from '@factory/orchestration';
+import type { Deployment, Release } from '@factory/contracts';
+import { JobWorker, makeEvent, type SubjectJob } from '@factory/orchestration';
 import { GhCliPullRequestHost } from '@factory/workspace-manager';
 import {
   CORRECT_MATH,
@@ -421,5 +422,88 @@ describe.skipIf(!enabled)('M8 specifications on PostgreSQL', () => {
     );
     expect(audit.map((e) => e.payload.n)).toEqual([1, 3]);
     await prisma.factorySetting.delete({ where: { key } });
+  });
+});
+
+describe.skipIf(!enabled)('releases and deployments on PostgreSQL', () => {
+  afterAll(async () => prisma.$disconnect());
+
+  it('a record and its job are written together, and an environment is taken once', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const h = await createHarness({ store, implement: () => ({}), review: () => ({}) });
+    const now = new Date().toISOString();
+    const event = (type: 'release.created' | 'deployment.approved') =>
+      makeEvent(type, { projectId: h.projectId, correlationId: randomUUID() }, 'me', {});
+    const job = (type: SubjectJob['type'], subjectId: string, key = `test:${randomUUID()}`) => ({
+      type,
+      subjectId,
+      idempotencyKey: key,
+    });
+    const release: Release = {
+      id: randomUUID(),
+      projectId: h.projectId,
+      version: '0.1.0',
+      previousVersion: null,
+      sha: 'a'.repeat(40),
+      state: 'PREPARING',
+      reason: null,
+      fromSha: null,
+      changelog: '',
+      artifacts: [],
+      evidence: null,
+      readiness: [],
+      rollback: '',
+      createdBy: 'me',
+      decidedBy: null,
+      decidedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const prepare = job('prepare_release', release.id);
+    await store.createRelease(release, event('release.created'), prepare);
+    const jobs = (subjectId: string) => prisma.job.count({ where: { subjectId } });
+    expect(await jobs(release.id)).toBe(1);
+
+    const make = async () => {
+      const d = {
+        id: randomUUID(),
+        projectId: h.projectId,
+        releaseId: release.id,
+        environment: 'staging',
+        state: 'APPROVAL_PENDING',
+        readiness: [],
+        previousReleaseId: null,
+        log: '',
+        reason: null,
+        requestedBy: 'me',
+        decidedBy: null,
+        decidedAt: null,
+        finishedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      } satisfies Deployment;
+      return store.createDeployment(d, event('deployment.approved'));
+    };
+    const start = (d: Deployment, j: SubjectJob) =>
+      store.transitionDeployment(
+        d.id,
+        'APPROVAL_PENDING',
+        { state: 'DEPLOYING' },
+        event('deployment.approved'),
+        j,
+      );
+
+    // The job cannot be written (its key is taken): the approval is not recorded either.
+    const stuck = await make();
+    await expect(start(stuck, job('deploy_release', stuck.id, prepare.idempotencyKey))).rejects.toThrow();
+    expect((await store.getDeployment(stuck.id))!.state).toBe('APPROVAL_PENDING');
+
+    // Straight at the database, without the service's own check: one of many wins, with one job.
+    const many = [stuck, await make(), await make(), await make()];
+    const results = await Promise.allSettled(many.map((d) => start(d, job('deploy_release', d.id))));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await store.listDeployments(h.projectId)).filter((d) => d.state === 'DEPLOYING')).toHaveLength(1);
+    expect(await prisma.job.count({ where: { subjectId: { in: many.map((d) => d.id) } } })).toBe(1);
+    await prisma.job.deleteMany({ where: { subjectId: { in: [release.id, ...many.map((d) => d.id)] } } });
   });
 });

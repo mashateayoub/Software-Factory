@@ -55,6 +55,7 @@ import type {
   SpecificationRecord,
   SpecificationStageRecord,
   StepRecord,
+  SubjectJob,
   TaskRecord,
 } from '@factory/orchestration';
 
@@ -1036,10 +1037,11 @@ export class PrismaFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     await this.prisma.auditEvent.create({ data: auditData(e) });
   }
-  async createRelease(r: Release, audit: FactoryEvent) {
+  async createRelease(r: Release, audit: FactoryEvent, job?: SubjectJob) {
     const [row] = await this.prisma.$transaction([
       this.prisma.release.create({ data: releaseData(r) as Prisma.ReleaseUncheckedCreateInput }),
       this.prisma.auditEvent.create({ data: auditData(audit) }),
+      ...(job ? [this.prisma.job.create({ data: { id: randomUUID(), ...job } })] : []),
     ]);
     return toRelease(row);
   }
@@ -1089,6 +1091,7 @@ export class PrismaFactoryStore implements FactoryStore {
     from: DeploymentState,
     patch: Partial<Deployment>,
     audit: FactoryEvent,
+    job?: SubjectJob,
   ) {
     try {
       return toDeployment(
@@ -1102,6 +1105,7 @@ export class PrismaFactoryStore implements FactoryStore {
           if (done.count !== 1)
             throw new FactoryError('INVALID_TRANSITION', `this deployment is ${row.state}, expected ${from}`);
           await tx.auditEvent.create({ data: auditData(audit) });
+          if (job) await tx.job.create({ data: { id: randomUUID(), ...job } });
           return row;
         }),
       );

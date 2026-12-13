@@ -111,6 +111,15 @@ describe('architecture rules', () => {
     const r = rule({ kind: 'no-cycles', within: ['**'] });
     expect(await check(cycle, r)).toMatchObject([{ message: 'import cycle: a.ts → b.ts → c.ts → a.ts' }]);
     expect(await check({ ...cycle, 'c.ts': "import type { X } from './a';\n" }, r)).toEqual([]);
+    for (const erased of ["import { type X } from './a';", "export { type X, type Y } from './a';"])
+      expect(await check({ ...cycle, 'c.ts': `${erased}\n` }, r)).toEqual([]);
+    // One value, or an import for its effect, is still there when the program runs.
+    for (const kept of [
+      "import { type X, y } from './a';",
+      "import d, { type X } from './a';",
+      "import {} from './a';",
+    ])
+      expect(await check({ ...cycle, 'c.ts': `${kept}\n` }, r)).toHaveLength(1);
   });
 
   it('an old violation is not new when its line moves; another one in the same file is', async () => {
