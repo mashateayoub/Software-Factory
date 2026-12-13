@@ -255,6 +255,24 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
         </TabsContent>
 
         <TabsContent value="review" className="grid gap-4 pt-4">
+          {t.checks.length > 0 && (
+            <ul aria-label="Pipeline checks" className="grid gap-1 text-sm">
+              {t.checks.map((c) => (
+                <li key={c.name} className="flex items-center gap-2">
+                  <Badge variant="outline" className="font-normal">
+                    {c.state === 'success' ? 'passed' : c.state === 'failure' ? 'failed' : 'running'}
+                  </Badge>
+                  {c.url ? (
+                    <a href={c.url} target="_blank" rel="noreferrer" className="hover:underline">
+                      {c.name}
+                    </a>
+                  ) : (
+                    c.name
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {d.gates.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {d.gates.map((g) => (

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   FactoryError,
+  type Deployment,
+  type DeploymentState,
   type FactoryEvent,
+  type Release,
+  type ReleaseState,
   type PromptVersion,
   type SpecificationCheck,
   type SpecificationEdit,
@@ -20,6 +24,7 @@ import type {
   JobType,
   NewSpecification,
   NewTask,
+  ProjectPatch,
   ProjectRecord,
   PromptPins,
   PromptSeed,
@@ -48,6 +53,8 @@ export class InMemoryFactoryStore implements FactoryStore {
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
   prompts: PromptVersion[] = [];
+  private readonly releases = new Map<string, Release>();
+  private readonly deployments = new Map<string, Deployment>();
   private readonly promptPins = new Map<string, PromptPins>();
   private readonly settings = new Map<string, SettingRecord>();
   jobs = new Map<string, JobRecord>();
@@ -63,12 +70,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   async getProject(id: string) {
     return clone(this.projects.get(id) ?? null);
   }
-  async updateProject(
-    id: string,
-    patch: Partial<
-      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
-    >,
-  ) {
+  async updateProject(id: string, patch: ProjectPatch) {
     const p = this.projects.get(id);
     if (!p) throw new FactoryError('NOT_FOUND', `project ${id}`);
     Object.assign(p, clone(patch));
@@ -104,6 +106,8 @@ export class InMemoryFactoryStore implements FactoryStore {
       worktreePath: null,
       pullRequestUrl: null,
       pullRequestNumber: null,
+      checks: [],
+      generated: clone(t.generated ?? null),
       operationalPlan: null,
       weakenedTests: [],
       acceptedTests: [],
@@ -434,6 +438,62 @@ export class InMemoryFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     this.audit.push(clone(e));
   }
+  async createRelease(r: Release, audit: FactoryEvent) {
+    this.releases.set(r.id, clone(r));
+    this.audit.push(clone(audit));
+    return clone(r);
+  }
+  async getRelease(id: string) {
+    return clone(this.releases.get(id) ?? null);
+  }
+  async listReleases(projectId: string) {
+    return clone([...this.releases.values()].filter((r) => r.projectId === projectId));
+  }
+  async transitionRelease(id: string, from: ReleaseState, patch: Partial<Release>, audit: FactoryEvent) {
+    const r = this.releases.get(id);
+    if (!r) throw new FactoryError('NOT_FOUND', `release ${id}`);
+    if (r.state !== from)
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}, expected ${from}`);
+    Object.assign(r, clone(patch), { updatedAt: iso() });
+    this.audit.push(clone(audit));
+    return clone(r);
+  }
+  async createDeployment(d: Deployment, audit: FactoryEvent) {
+    this.deployments.set(d.id, clone(d));
+    this.audit.push(clone(audit));
+    return clone(d);
+  }
+  async getDeployment(id: string) {
+    return clone(this.deployments.get(id) ?? null);
+  }
+  async listDeployments(projectId: string) {
+    return clone([...this.deployments.values()].filter((d) => d.projectId === projectId));
+  }
+  async transitionDeployment(
+    id: string,
+    from: DeploymentState,
+    patch: Partial<Deployment>,
+    audit: FactoryEvent,
+  ) {
+    const d = this.deployments.get(id);
+    if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id}`);
+    const busy =
+      patch.state === 'DEPLOYING' &&
+      [...this.deployments.values()].some(
+        (x) => x.projectId === d.projectId && x.environment === d.environment && x.state === 'DEPLOYING',
+      );
+    if (d.state !== from || busy)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        busy
+          ? `another deployment to ${d.environment} is running`
+          : `this deployment is ${d.state}, expected ${from}`,
+      );
+    Object.assign(d, clone(patch), { updatedAt: iso() });
+    this.audit.push(clone(audit));
+    return clone(d);
+  }
+
   async listPromptVersions() {
     return clone(
       [...this.prompts].sort((a, b) => a.template.localeCompare(b.template) || a.version - b.version),
@@ -488,11 +548,15 @@ export class InMemoryFactoryStore implements FactoryStore {
     type: JobType;
     taskId?: string;
     specificationId?: string;
+    subjectId?: string;
     idempotencyKey: string;
     maxAttempts?: number;
   }) {
-    if ((j.taskId === undefined) === (j.specificationId === undefined))
-      throw new FactoryError('VALIDATION_FAILED', 'a job belongs to exactly one task or specification');
+    if ([j.taskId, j.specificationId, j.subjectId].filter((x) => x !== undefined).length !== 1)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'a job belongs to exactly one task, specification or release',
+      );
     const existing = [...this.jobs.values()].find((x) => x.idempotencyKey === j.idempotencyKey);
     if (existing) return clone(existing);
     const rec: JobRecord = {
@@ -500,6 +564,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       type: j.type,
       taskId: j.taskId ?? null,
       specificationId: j.specificationId ?? null,
+      subjectId: j.subjectId ?? null,
       status: 'queued',
       attempts: 0,
       maxAttempts: j.maxAttempts ?? 3,

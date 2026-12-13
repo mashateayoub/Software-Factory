@@ -11,6 +11,7 @@ import {
   JobWorker,
   Orchestrator,
   ProviderRegistry,
+  DeliveryWorkflow,
   SpecificationWorkflow,
   type FactoryStore,
   type OrchestratorConfig,
@@ -27,6 +28,7 @@ export interface Container {
   providers: ProviderRegistry;
   orchestrator: Orchestrator;
   service: FactoryService;
+  delivery: DeliveryWorkflow;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -117,9 +119,11 @@ export function createContainer(
     config,
   });
   const service = new FactoryService(store, orchestrator, providers, bus, specifications);
+  const delivery = new DeliveryWorkflow({ store, workspaces, bus, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
     concurrency: num(env.FACTORY_MAX_PARALLEL_EXECUTIONS, 2),
     specifications,
+    delivery,
   });
   return {
     prisma,
@@ -129,6 +133,7 @@ export function createContainer(
     providers,
     orchestrator,
     service,
+    delivery,
     worker,
     async close() {
       await worker.stop();

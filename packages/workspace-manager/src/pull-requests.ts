@@ -22,6 +22,12 @@ export interface PullRequest {
   headSha: string | null;
 }
 
+export interface PullRequestCheck {
+  name: string;
+  state: 'pending' | 'success' | 'failure';
+  url: string | null;
+}
+
 /** Code-host operations the factory needs for pull-request integration. */
 export interface PullRequestHost {
   /** Open PR for `head` (if any), so a crashed creation is never duplicated. */
@@ -35,6 +41,9 @@ export interface PullRequestHost {
     draft: boolean;
   }): Promise<PullRequest>;
   view(repoPath: string, number: number): Promise<PullRequest>;
+  checks(repoPath: string, number: number): Promise<PullRequestCheck[]>;
+  /** The end of a failed check's log; null when the host does not offer it. */
+  failureLog(repoPath: string, check: PullRequestCheck): Promise<string | null>;
 }
 
 /** Push exactly `sha` to `refs/heads/<branch>` on `remote` (never forced). */
@@ -58,6 +67,23 @@ export async function pushBranch(opts: {
       r.timedOut ? 'PROVIDER_UNAVAILABLE' : 'WORKSPACE_ERROR',
       `git push to ${opts.remote} failed: ${redactSecrets((r.stderr || r.stdout).trim()).slice(-1000)}`,
       { remote: opts.remote, branch: opts.branch },
+    );
+}
+
+/** Publish one annotated tag. Never forced: a tag that already exists there with other content is an error. */
+export async function pushTag(opts: { repoPath: string; remote: string; tag: string }): Promise<void> {
+  const r = await runProcess(
+    ['git', 'push', '--porcelain', opts.remote, `refs/tags/${opts.tag}:refs/tags/${opts.tag}`],
+    {
+      cwd: opts.repoPath,
+      env: minimalEnv(['GIT_CONFIG_NOSYSTEM', ...HOST_ENV], NON_INTERACTIVE),
+      timeoutMs: 120_000,
+    },
+  );
+  if (r.exitCode !== 0)
+    throw new FactoryError(
+      'WORKSPACE_ERROR',
+      `git push of ${opts.tag} to ${opts.remote} failed: ${redactSecrets((r.stderr || r.stdout).trim()).slice(-1000)}`,
     );
 }
 
@@ -177,6 +203,36 @@ export class GhCliPullRequestHost implements PullRequestHost {
     if (!created)
       throw new FactoryError('WORKSPACE_ERROR', `gh reported success but no open PR for ${opts.head}`);
     return created;
+  }
+
+  async checks(repoPath: string, number: number): Promise<PullRequestCheck[]> {
+    // `gh pr checks` exits with an error when a check failed or none exists: read them from the PR instead.
+    const out = JSON.parse(
+      await this.gh(repoPath, ['pr', 'view', String(number), '--json', 'statusCheckRollup']),
+    ) as { statusCheckRollup?: Array<Record<string, string | null>> };
+    // A re-run check appears again: the last one counts.
+    const byName = new Map<string, PullRequestCheck>();
+    for (const c of out.statusCheckRollup ?? []) {
+      const name = c.name ?? c.context;
+      if (!name) continue;
+      // Check runs have status and conclusion; commit statuses only a state.
+      const verdict = (c.conclusion || c.state || '').toUpperCase();
+      const done =
+        c.status === undefined ? verdict !== 'PENDING' && verdict !== 'EXPECTED' : c.status === 'COMPLETED';
+      byName.set(name, {
+        name,
+        state: !done ? 'pending' : /^(?:SUCCESS|NEUTRAL|SKIPPED)$/.test(verdict) ? 'success' : 'failure',
+        url: c.detailsUrl ?? c.targetUrl ?? null,
+      });
+    }
+    return [...byName.values()];
+  }
+
+  async failureLog(repoPath: string, check: PullRequestCheck): Promise<string | null> {
+    const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(check.url ?? '')?.[1];
+    if (!job) return null;
+    const log = await this.gh(repoPath, ['run', 'view', '--job', job, '--log-failed']).catch(() => null);
+    return log ? redactSecrets(log).slice(-8_000) : null;
   }
 
   async view(repoPath: string, number: number): Promise<PullRequest> {

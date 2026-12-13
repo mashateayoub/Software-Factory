@@ -6,3 +6,5 @@ export * from './specification.js';
 export * from './prompt-templates.js';
 export * from './quality-policy.js';
 export * from './design.js';
+export * from './pipelines.js';
+export * from './release.js';

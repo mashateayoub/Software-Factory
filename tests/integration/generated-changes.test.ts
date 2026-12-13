@@ -1,0 +1,52 @@
+// Changes the factory writes itself: a pipeline (ADR 0023).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { InMemoryFactoryStore, type FactoryStore } from '@factory/orchestration';
+import { approve, changesRequired, createHarness } from '../support/harness.js';
+
+const enabled = Boolean(process.env.DATABASE_URL);
+const prisma = enabled ? new PrismaClient() : (undefined as unknown as PrismaClient);
+const stores: Array<[string, () => FactoryStore]> = [
+  ['memory', () => new InMemoryFactoryStore()],
+  ...(enabled
+    ? ([['PostgreSQL', () => new PrismaFactoryStore(prisma)]] as Array<[string, () => FactoryStore]>)
+    : []),
+];
+describe.each(stores)('a pipeline proposed by the factory: %s', (_n, make) => {
+  afterAll(async () => {
+    if (enabled) await prisma.$disconnect();
+  });
+
+  it('is reviewed and approved like any change, although agents may never touch that path', async () => {
+    const h = await createHarness({
+      store: make(),
+      implement: () => ({}),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const t = await h.service.proposePipeline(h.projectId, 'me', { system: 'github-actions' });
+    expect(t).toMatchObject({ allowedPaths: ['.github/workflows/ci.yml'], risk: 'high' });
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
+    expect(h.implementer.requests).toHaveLength(0); // no agent wrote it
+    expect(h.reviewer.requests.filter((r) => r.mode === 'review')).toHaveLength(1);
+    const [a] = await h.service.listApprovals({ taskId: t.id, status: 'pending' });
+    await h.service.decideApproval(a!.id, 'approve', 'me', null);
+    expect((await h.service.mergeNow(t.id, 'me')).state).toBe('COMPLETED');
+    expect(readFileSync(join(h.repo, '.github/workflows/ci.yml'), 'utf8')).toContain('node --test');
+    await expect(h.service.proposePipeline(h.projectId, 'me', { system: 'github-actions' })).rejects.toThrow(
+      /up to date/,
+    );
+  });
+
+  it('a blocked generated change goes to a person instead of an agent', async () => {
+    const h = await createHarness({
+      store: make(),
+      implement: () => ({}),
+      review: () => ({ structuredOutput: changesRequired('Jenkinsfile') }),
+    });
+    const t = await h.service.proposePipeline(h.projectId, 'me', { system: 'jenkins' });
+    expect((await h.service.runNow(t.id)).state).toBe('FAILED');
+    expect(h.implementer.requests.filter((r) => r.mode === 'implement')).toHaveLength(0);
+  });
+});

@@ -2,12 +2,28 @@
 // Stand-in for the docker CLI in scanner tests. It reads the real files the factory mounts and answers
 // in the scanners' own formats: lodash 4.17.15 is vulnerable, `eval(` is unsafe. A file named
 // `scanner-mode` next to the mounted directory's parent (written by the test) makes it misbehave.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep|trivy/.test(a)) ?? '';
-if (image.includes('gitleaks')) {
+if (args.includes('compose') && !image) {
+  // A host that runs one version: `up` records it, `down` stops it. The test's probe reads the record.
+  const project = args[args.indexOf('--project-name') + 1];
+  const state = join(process.env.TMPDIR, `${project}.json`);
+  const calls = existsSync(state) ? JSON.parse(readFileSync(state, 'utf8')) : { running: null, log: [] };
+  const verb = ['up', 'down', 'logs'].find((v) => args.includes(v));
+  calls.log.push(`${verb} ${process.env.RELEASE_VERSION}`);
+  if (verb === 'up') {
+    const file = args[args.indexOf('--file') + 1];
+    calls.running = { version: process.env.RELEASE_VERSION, compose: readFileSync(file, 'utf8') };
+  }
+  if (verb === 'down') calls.running = null;
+  if (verb === 'logs') process.stdout.write('app | password=hunter2hunter2\n');
+  writeFileSync(state, JSON.stringify(calls));
+} else if (image.includes('trivy') && args.includes('cyclonedx')) {
+  process.stdout.write(JSON.stringify({ bomFormat: 'CycloneDX', components: [] }));
+} else if (image.includes('gitleaks')) {
   // Like gitleaks, exit 1 and report the line of every leak.
   const lines = readFileSync(0, 'utf8').split('\n');
   const leaks = lines.flatMap((l, i) =>

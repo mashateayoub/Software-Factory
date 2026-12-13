@@ -25,6 +25,7 @@ interface FakePr {
   draft: boolean;
   mergeCommit: string | null;
   headRefOid: string | null;
+  checks?: Array<Record<string, string>>;
 }
 interface FakeGhState {
   prs: FakePr[];
@@ -179,5 +180,58 @@ describe('pull-request integration', () => {
     const { task } = await approved(h);
     await expect(h.service.mergeNow(task.id, 'alice')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     expect((await h.service.getTask(task.id)).state).toBe('APPROVED');
+  });
+
+  const check = (name: string, conclusion: string) => ({
+    name,
+    status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+    conclusion,
+    detailsUrl: 'https://github.example/acme/tiny/actions/runs/7/job/42',
+  });
+  const requiring = async () => {
+    const h = await prHarness();
+    await h.service.updateProject(
+      h.projectId,
+      { integration: { mode: 'pull-request', remote: 'origin', draft: true, requiredChecks: ['quality'] } },
+      'me',
+    );
+    const { task } = await approved(h);
+    await h.service.mergeNow(task.id, 'alice');
+    return { h, task };
+  };
+
+  it('a task is not complete while a required check is missing, running or failing', async () => {
+    const { h, task } = await requiring();
+    const merged = { state: 'MERGED', mergeCommit: await sha(h.repo, 'main') } as const;
+    for (const checks of [[], [check('other', 'SUCCESS')], [check('quality', '')]]) {
+      hostAction(h.repo, 1, { ...merged, checks });
+      await h.service.syncPullRequests();
+      expect((await h.service.getTask(task.id)).state).toBe('MERGING');
+    }
+    const violations = (await h.store.listAudit({ taskId: task.id })).filter(
+      (e) => e.type === 'policy.violation',
+    );
+    expect(violations).toHaveLength(1); // said once, not on every look
+    hostAction(h.repo, 1, { checks: [check('quality', 'FAILURE'), check('quality', 'SUCCESS')] }); // run again
+    await h.service.syncPullRequests();
+    const done = await h.service.getTask(task.id);
+    expect(done).toMatchObject({ state: 'COMPLETED', checks: [{ name: 'quality', state: 'success' }] });
+  });
+
+  it('a failed pipeline is repaired once, with its log, on the same pull request', async () => {
+    const { h, task } = await requiring();
+    hostAction(h.repo, 1, { checks: [check('quality', 'FAILURE')] });
+    await h.service.syncPullRequests();
+    expect(await h.service.getTask(task.id)).toMatchObject({ state: 'READY', runNumber: 2 });
+    expect((await h.service.runNow(task.id)).state).toBe('APPROVAL_PENDING'); // a new approval is needed
+    const repair = h.implementer.requests.filter((r) => r.mode === 'implement').at(-1)!;
+    expect(JSON.stringify(repair.context)).toContain('log of job 42: expected 6 got 5');
+
+    const [again] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
+    await h.service.decideApproval(again!.id, 'approve', 'alice', null);
+    await h.service.mergeNow(task.id, 'alice');
+    expect(createCalls(h.repo)).toHaveLength(1);
+    await h.service.syncPullRequests(); // the check still fails: now a person decides
+    expect(await h.service.getTask(task.id)).toMatchObject({ state: 'FAILED', runNumber: 2 });
   });
 });

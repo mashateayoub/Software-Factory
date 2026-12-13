@@ -6,6 +6,7 @@ import type { CommandEvidence, ScannerSeverity } from '@factory/contracts';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
 import {
   emptyEvidence,
+  isLockfile,
   materialize,
   scanContainer,
   unavailable,
@@ -324,4 +325,44 @@ export async function scanInfrastructure(
   } catch (e) {
     return unavailable(NAME, (e as Error).message);
   }
+}
+
+/**
+ * CycloneDX bill of materials of a commit, from its lockfiles and manifests. Made without a network.
+ * Null when it could not be made: the release then says that it is missing.
+ */
+export async function scanBillOfMaterials(
+  source: { repoPath: string; sha: string },
+  opts: ScanOptions,
+): Promise<string | null> {
+  const tree = await readTree(source.repoPath, source.sha);
+  const files = [...tree.values()].filter(
+    (f) => isLockfile(f.path) || (basename(f.path) === 'package.json' && !f.path.includes('node_modules/')),
+  );
+  return withScratch(opts, async (dir) => {
+    await materialize(source.repoPath, files, join(dir, 'source'));
+    await mkdir(join(dir, 'source'), { recursive: true });
+    const r = await runProcess(
+      scanContainer({
+        docker: opts.docker ?? 'docker',
+        network: 'none',
+        memory: '1g',
+        mounts: [[dir, '/scan']],
+        env: { HOME: '/tmp' },
+        workdir: '/tmp',
+        image: TRIVY_IMAGE,
+        args: [
+          ...['fs', '--format', 'cyclonedx', '--offline-scan', '--skip-db-update', '--skip-java-db-update'],
+          ...['--cache-dir', '/tmp/trivy', '--quiet', '/scan/source'],
+        ],
+      }),
+      { env: minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']), timeoutMs: 300_000 },
+    );
+    try {
+      const bom = JSON.parse(r.stdout) as { bomFormat?: string };
+      return r.exitCode === 0 && bom.bomFormat === 'CycloneDX' ? r.stdout : null;
+    } catch {
+      return null;
+    }
+  });
 }

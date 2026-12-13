@@ -542,3 +542,29 @@ test('specification design: diagrams render, contracts and stories are shown, an
   await expect(trace).toContainText('not merged');
   await expect(trace).toContainText('no test was added or changed for it');
 });
+
+test('releases: prepare, approve, and refuse to deploy where nothing is configured yet', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Releases' }).click();
+  await expect(page.getByRole('main')).not.toContainText('view ==='); // no code leaks into the page
+  await expect(page.getByRole('button', { name: 'Add knowledge' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Delivery settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delivery settings' });
+  await dialog.getByRole('button', { name: 'Add environment' }).click();
+  await dialog.getByLabel('Name').fill('production');
+  await dialog.getByLabel('Health address').fill('http://127.0.0.1:9/health');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/production is not supported/)).toBeVisible();
+  await dialog.getByLabel('Name').fill('staging');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Prepare' }).click();
+  const panel = page.getByRole('article', { name: /Release 0\.1\.0/ });
+  await expect(panel.getByText('Awaiting approval')).toBeVisible();
+  const readiness = panel.getByRole('definition').filter({ hasText: 'no test command is configured' });
+  await expect(readiness).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Release', exact: true })).toBeDisabled();
+  await expect(panel.getByText('There is no earlier release to go back to')).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Reject' }).click();
+  await expect(panel.getByText('Rejected', { exact: true })).toBeVisible();
+});

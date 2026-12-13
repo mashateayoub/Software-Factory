@@ -45,6 +45,7 @@ import { QualityDialog } from './features/Quality';
 const DependencyGraph = lazy(() =>
   import('./features/DependencyGraph').then((m) => ({ default: m.DependencyGraph })),
 );
+const ReleasesView = lazy(() => import('./features/Releases').then((m) => ({ default: m.ReleasesView })));
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
 const Specifications = lazy(() =>
   import('./features/Specifications').then((m) => ({ default: m.Specifications })),
@@ -53,7 +54,7 @@ const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ defau
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'specs' | 'knowledge';
+type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -76,7 +77,7 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'specs', 'knowledge'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+    (['board', 'graph', 'specs', 'knowledge', 'releases'].includes(localStorage.getItem(VIEW_KEY) ?? '')
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
@@ -130,6 +131,8 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['tasks', pid] });
     void qc.invalidateQueries({ queryKey: ['approvals'] });
     void qc.invalidateQueries({ queryKey: ['usage', pid] });
+    if (/^(?:release|deployment|project)\./.test(e.type))
+      void qc.invalidateQueries({ queryKey: ['delivery', pid] });
     if (e.workflowId && e.type.startsWith('specification.')) {
       void qc.invalidateQueries({ queryKey: ['specs', pid] });
       void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
@@ -179,6 +182,7 @@ export function App() {
             <TabsTrigger value="graph">Dependencies</TabsTrigger>
             <TabsTrigger value="specs">Specifications</TabsTrigger>
             <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
+            <TabsTrigger value="releases">Releases</TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-3">
@@ -231,6 +235,10 @@ export function App() {
           ) : view === 'specs' ? (
             <Suspense fallback={null}>
               <Specifications projectId={project.id} onOpenTask={openTask} />
+            </Suspense>
+          ) : view === 'releases' ? (
+            <Suspense fallback={null}>
+              <ReleasesView key={project.id} project={project} />
             </Suspense>
           ) : (
             <Suspense fallback={null}>

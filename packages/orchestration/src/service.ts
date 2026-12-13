@@ -27,6 +27,7 @@ import {
   type ModelSettingsView,
   type ProviderCapabilities,
   type ProviderHealth,
+  type TaskKind,
   type TaskState,
 } from '@factory/contracts';
 import {
@@ -37,6 +38,8 @@ import {
   componentDiagram,
   designDocument,
   entityDiagram,
+  generatePipeline,
+  type GeneratedFile,
   openApi,
   proposeTestMatrix,
   humanDecisions,
@@ -150,6 +153,7 @@ export class FactoryService {
       sandbox: p.sandbox,
       scanners: p.scanners,
       quality: p.quality,
+      delivery: p.delivery,
     });
     await this.publishAudit(
       makeEvent('project.created', { projectId: project.id, correlationId: randomUUID() }, actor, {
@@ -295,7 +299,12 @@ export class FactoryService {
   }
 
   /** Create a task, classify its risk, validate the specification (Gate A) and move it to READY or BLOCKED. */
-  async createTask(input: unknown, actor: string, trace?: TaskTrace): Promise<TaskRecord> {
+  async createTask(
+    input: unknown,
+    actor: string,
+    trace?: TaskTrace,
+    generated?: GeneratedFile[],
+  ): Promise<TaskRecord> {
     const parsed = TaskCreateSchema.parse(input);
     // A dependency listed twice is one dependency (and would violate the dependency table's key).
     const t = { ...parsed, dependsOn: [...new Set(parsed.dependsOn)] };
@@ -327,6 +336,7 @@ export class FactoryService {
         reviewerProvider: t.reviewerProvider ?? null,
         dependsOn: t.dependsOn,
         planning: t.planning,
+        ...(generated ? { generated } : {}),
         ...(trace
           ? {
               specificationId: trace.specificationId,
@@ -1051,6 +1061,7 @@ export class FactoryService {
       // A new run publishes its own pull request; never sync a previous run's (e.g. closed) PR.
       pullRequestUrl: null,
       pullRequestNumber: null,
+      checks: [],
       ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
     });
     this.bus.publish(e);
@@ -1058,6 +1069,81 @@ export class FactoryService {
   }
 
   /** Enqueue a durable merge of an APPROVED task (or resume an interrupted MERGING one). */
+  /** One automatic repair of a failed pipeline per task; after that a person decides. */
+  private async repairPipeline(task: TaskRecord, actor: string) {
+    const failure = await this.store.getStep(task.id, task.runNumber, 'pipeline-failure', 0);
+    if (!failure || task.generated) return;
+    for (let run = 1; run < task.runNumber; run++)
+      if (await this.store.getStep(task.id, run, 'pipeline-failure', 0)) return;
+    const ready = await this.retryTask(task.id, actor);
+    await enqueueTaskRun(this.store, this.bus, ready, actor, 'repair of a failed pipeline');
+  }
+
+  /**
+   * A change written by the factory itself (a pipeline, instruction files, a new project's baseline). It
+   * goes through the same gates, independent review and approval as an agent's change.
+   */
+  async proposeGeneratedChange(
+    projectId: string,
+    change: {
+      title: string;
+      objective: string;
+      kind: TaskKind;
+      criteria: string[];
+      files: GeneratedFile[];
+    },
+    actor: string,
+  ): Promise<TaskRecord> {
+    const project = await this.getProject(projectId);
+    const tree = await readTree(project.repositoryPath, project.defaultBranch);
+    const present = change.files.flatMap((f) => tree.get(f.path) ?? []);
+    const contents = await readBlobs(
+      project.repositoryPath,
+      present.map((f) => f.oid),
+    );
+    const files = change.files.filter((f) => {
+      const old = tree.get(f.path);
+      return !old || contents.get(old.oid) !== f.content;
+    });
+    if (!files.length)
+      throw new FactoryError('VALIDATION_FAILED', 'nothing to change: the files are up to date');
+    return this.createTask(
+      {
+        projectId,
+        kind: change.kind,
+        title: change.title,
+        objective: change.objective,
+        acceptanceCriteria: change.criteria,
+        allowedPaths: files.map((f) => f.path),
+        planning: 'none',
+      },
+      actor,
+      undefined,
+      files,
+    );
+  }
+
+  /** A CI pipeline that runs the project's gates, proposed as a change to review and approve. */
+  async proposePipeline(projectId: string, actor: string, input: unknown) {
+    const { system } = z.object({ system: z.enum(['github-actions', 'jenkins']) }).parse(input);
+    const project = await this.getProject(projectId);
+    const file = generatePipeline(system, project);
+    return this.proposeGeneratedChange(
+      projectId,
+      {
+        title: `Add a ${system === 'jenkins' ? 'Jenkins' : 'GitHub Actions'} pipeline`,
+        objective: `Run the project's quality gates on every change, as ${file.path}`,
+        kind: 'feature',
+        criteria: [
+          'The pipeline runs the same commands as the quality gates, in the same image',
+          'Versions are pinned, permissions are minimal, and the file contains no secret',
+        ],
+        files: [file],
+      },
+      actor,
+    );
+  }
+
   async enqueueMerge(taskId: string, actor: string) {
     const task = await this.getTask(taskId);
     if (task.state !== 'APPROVED' && task.state !== 'MERGING')
@@ -1092,6 +1178,7 @@ export class FactoryService {
       try {
         const after = await this.orchestrator.mergeTask(t.id, { actor });
         if (after.state !== t.state) changed.push(after);
+        if (after.state === 'FAILED') await this.repairPipeline(after, actor);
       } catch (e) {
         await this.publishAudit(
           makeEvent(

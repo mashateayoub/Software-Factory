@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { FactoryError, type TaskKind } from '@factory/contracts';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
 
-const FACTORY_AUTHOR = [
+export const FACTORY_AUTHOR = [
   '-c',
   'user.name=Software Factory',
   '-c',

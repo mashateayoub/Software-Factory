@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import {
   FactoryError,
   ImplementationPlanSchema,
@@ -28,7 +28,13 @@ import {
   type ReviewResult,
   type TaskState,
 } from '@factory/contracts';
-import { ACTIVE_STATES, transition, uncoveredTestTypes, unmetRequirements } from '@factory/domain';
+import {
+  ACTIVE_STATES,
+  transition,
+  uncoveredTestTypes,
+  unmetRequirements,
+  type GeneratedFile,
+} from '@factory/domain';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
 import {
@@ -467,6 +473,9 @@ class TaskRun {
    */
   private async checkPolicy() {
     if (this.task.state !== 'READY' || this.project.quality.risk.mode !== 'enforce') return;
+    // What the factory generates is reviewed and approved like anything else. Asking it for tests that
+    // only its own pipeline or instructions make possible would lock a new project out.
+    if (this.task.generated) return;
     const unmet = unmetRequirements(this.task, this.project);
     if (!unmet.length) return;
     await this.to(
@@ -841,6 +850,17 @@ class TaskRun {
   private async previousRunContext(): Promise<ContextItem[]> {
     const run = this.task.runNumber;
     if (run === 1) return [];
+    const pipeline = await this.deps.store.getStep(this.task.id, run - 1, 'pipeline-failure', 0);
+    if (pipeline)
+      return [
+        {
+          kind: 'test-evidence',
+          title: 'The approved change failed these checks on the code host: fix them first',
+          content: String(pipeline.output.log),
+          trusted: false,
+          provenance: `pipeline of ${String(pipeline.output.pullRequest)} (command output)`,
+        },
+      ];
     const [reviews, gates, audit] = await Promise.all([
       this.deps.store.listReviews(this.task.id),
       this.deps.store.listGateResults(this.task.id),
@@ -1043,6 +1063,7 @@ class TaskRun {
           ? await this.deps.store.getStep(this.task.id, this.task.runNumber, 'gates', cycle - 1)
           : null;
       if (!carried?.output.droppedCommit) await this.deps.workspaces.resetToHead(this.ws!);
+      if (this.task.generated) return this.writeGenerated(cycle, this.task.generated);
       const provider = this.task.implementerProvider!;
       const { executionId, result } = await this.runExecution('implement', provider, cycle, [
         ...planContext,
@@ -1088,6 +1109,42 @@ class TaskRun {
       };
     });
     return { headSha: String(out.headSha) };
+  }
+
+  /**
+   * A change the factory generates: no agent runs, and protected paths are allowed because a program wrote
+   * them. It still passes the gates, an independent review and a person's approval. A generator cannot
+   * repair, so anything that blocks it goes to a person.
+   */
+  private async writeGenerated(cycle: number, files: readonly GeneratedFile[]) {
+    if (cycle > 0) {
+      await this.to(
+        'FAILED',
+        'a generated change was not accepted: change its source and generate it again',
+        {
+          cycle,
+        },
+      );
+      throw new StopRun();
+    }
+    for (const f of files) {
+      const to = join(this.ws!.path, f.path);
+      if (!to.startsWith(this.ws!.path + sep))
+        throw new FactoryError('POLICY_VIOLATION', `unsafe path ${f.path}`);
+      await mkdir(dirname(to), { recursive: true });
+      await writeFile(to, f.content);
+    }
+    const diff = await this.deps.workspaces.diff(this.ws!);
+    if (!diff.files.length) {
+      await this.to('FAILED', 'nothing to change: the files already have this content', {});
+      throw new StopRun();
+    }
+    const headSha =
+      (await this.deps.workspaces.commit(
+        this.ws!,
+        `${this.task.key}: ${this.task.title}\n\nFactory-Task: ${this.task.id}\nFactory-Correlation: ${this.correlationId}`,
+      )) ?? diff.headSha;
+    return { headSha, files: diff.files.map((f) => `${f.status}:${f.path}`), generated: true };
   }
 
   private async gates(cycle: number): Promise<{ passed: boolean; summary: string }> {

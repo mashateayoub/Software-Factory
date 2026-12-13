@@ -1,0 +1,269 @@
+// Releases and staging deployments (ADR 0023), with a stand-in docker that keeps one running version.
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Delivery } from '@factory/contracts';
+import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
+import { git } from '@factory/workspace-manager';
+import {
+  CORRECT_MATH,
+  MULTIPLY_TEST,
+  approve,
+  createHarness,
+  implReport,
+  multiplyTask,
+  type Harness,
+} from '../support/harness.js';
+
+const docker = fileURLToPath(new URL('../fixtures/scanner-bin/docker', import.meta.url));
+const enabled = Boolean(process.env.DATABASE_URL);
+const prisma = enabled ? new PrismaClient() : (undefined as unknown as PrismaClient);
+const stores: Array<[string, () => FactoryStore]> = [
+  ['memory', () => new InMemoryFactoryStore()],
+  ...(enabled
+    ? ([['PostgreSQL', () => privateQueue(new PrismaFactoryStore(prisma))]] as Array<
+        [string, () => FactoryStore]
+      >)
+    : []),
+];
+/** Other test files claim from the same PostgreSQL queue: keep these jobs in memory. */
+function privateQueue(store: FactoryStore): FactoryStore {
+  const jobs = new InMemoryFactoryStore();
+  return new Proxy(store, {
+    get(target, name) {
+      const from = String(name).endsWith('Job') ? jobs : target;
+      const value = Reflect.get(from, name) as unknown;
+      return typeof value === 'function' ? (value.bind(from) as unknown) : value;
+    },
+  });
+}
+
+let tmp: string;
+const oldTmp = process.env.TMPDIR;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'delivery-'));
+  process.env.TMPDIR = tmp;
+});
+afterEach(() => {
+  if (oldTmp === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = oldTmp;
+});
+
+describe.each(stores)('releases and staging: %s', (_n, make) => {
+  afterAll(async () => {
+    if (enabled) await prisma.$disconnect();
+  });
+  const staging = {
+    name: 'staging',
+    kind: 'compose' as const,
+    composeFile: 'compose.yml',
+    healthUrl: 'http://127.0.0.1:1/health',
+    healthTimeoutMs: 1_000,
+    dockerContext: '',
+    envFile: '',
+  };
+  const commit = async (h: Harness, files: Record<string, string>, message: string) => {
+    for (const [p, text] of Object.entries(files)) writeFileSync(join(h.repo, p), text);
+    await git(h.repo, ['add', '-A']);
+    await git(h.repo, ['-c', 'user.name=h', '-c', 'user.email=h@h', 'commit', '-qm', message]);
+  };
+  const host = (h: Harness) => {
+    const f = join(tmp, `factory-${h.projectId.slice(0, 8)}-staging.json`);
+    return existsSync(f)
+      ? (JSON.parse(readFileSync(f, 'utf8')) as {
+          running: { version: string; compose: string } | null;
+          log: string[];
+        })
+      : { running: null, log: [] };
+  };
+  const setup = async (delivery: Partial<Delivery> = {}) => {
+    const h: Harness = await createHarness({
+      store: make(),
+      implement: () => ({
+        edits: [
+          { path: 'src/math.js', content: CORRECT_MATH },
+          { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+        ],
+        structuredOutput: implReport(),
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+      delivery: {
+        docker,
+        probeEveryMs: 20,
+        // A release whose compose file says "broken" never becomes healthy.
+        probe: async () => {
+          const { running } = host(h);
+          return !!running && !running.compose.includes('broken');
+        },
+      },
+    });
+    await commit(h, { 'compose.yml': 'services:\n  app:\n    image: app:1\n' }, 'add compose');
+    await h.service.updateProject(
+      h.projectId,
+      { delivery: { build: [], artifacts: [], environments: [staging], ...delivery } },
+      'me',
+    );
+    return h;
+  };
+  const work = async (h: Harness) => {
+    const job = (await h.store.claimJob('w', 60_000))!;
+    await new JobWorker(h.store, h.orchestrator, {
+      owner: 'w',
+      delivery: h.delivery,
+      retryBaseMs: 0,
+    }).process(job);
+    return h.store.getJob(job.id);
+  };
+  const released = async (h: Harness, version?: string) => {
+    const r = await h.delivery.create(h.projectId, 'lead', version);
+    expect((await work(h))?.status).toBe('succeeded');
+    return h.delivery.approve(r.id, 'lead');
+  };
+  const deployed = async (h: Harness, releaseId: string) => {
+    const d = await h.delivery.requestDeployment(releaseId, 'staging', 'lead');
+    await h.delivery.decideDeployment(d.id, 'approve', 'lead', null);
+    await work(h);
+    return (await h.store.getDeployment(d.id))!;
+  };
+
+  it('prepares a release from what was merged, and tags exactly that after approval', async () => {
+    const h = await setup({
+      build: ['node', '-e', "require('fs').mkdirSync('dist');require('fs').writeFileSync('dist/app.js','1')"],
+      artifacts: ['dist'],
+    });
+    const first = await released(h);
+    expect(first).toMatchObject({ version: '0.1.0', state: 'RELEASED', decidedBy: 'lead' });
+
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'me');
+    await h.service.runNow(t.id);
+    const [a] = await h.service.listApprovals({ taskId: t.id, status: 'pending' });
+    await h.service.decideApproval(a!.id, 'approve', 'alice', null);
+    await h.service.mergeNow(t.id, 'alice');
+
+    const draft = await h.delivery.create(h.projectId, 'lead');
+    await expect(h.delivery.create(h.projectId, 'lead')).rejects.toThrow(/still PREPARING/);
+    await work(h);
+    const r = await h.delivery.get(draft.id);
+    expect(r).toMatchObject({ version: '0.2.0', previousVersion: '0.1.0', state: 'REVIEW_PENDING' });
+    expect(r.changelog).toBe(`## 0.2.0\n\n### Added and changed\n\n- Add multiply (${t.key})`);
+    expect(r.evidence!.entries).toMatchObject([{ taskKey: t.key, reviewed: true, approvedBy: 'alice' }]);
+    expect(r.artifacts.map((x) => x.name)).toEqual(['dist', 'sbom.cdx.json']);
+    expect(r.readiness.filter((c) => c.status === 'failed')).toEqual([]);
+    expect(await h.delivery.sbom(r.id)).toContain('CycloneDX');
+
+    const renamed = await h.delivery.edit(r.id, 'lead', { version: '1.0.0' });
+    expect(renamed.changelog).toContain('## 1.0.0');
+    await expect(h.delivery.edit(r.id, 'lead', { version: '0.0.9' })).rejects.toThrow(/not newer/);
+    await h.delivery.approve(r.id, 'lead');
+    const tag = (
+      await git(h.repo, [
+        'for-each-ref',
+        '--format=%(objecttype) %(*objectname) %(contents)',
+        'refs/tags/v1.0.0',
+      ])
+    ).stdout;
+    expect(tag).toContain(`tag ${r.sha}`);
+    expect(tag).toContain(`${r.artifacts[0]!.sha256}  dist`);
+    expect(tag).toContain(`Factory-Release: ${r.id}`);
+    await expect(h.delivery.create(h.projectId, 'lead')).rejects.toThrow(/nothing changed/);
+  });
+
+  it('a failing check or a changed artifact cannot be released', async () => {
+    const h = await setup();
+    await commit(
+      h,
+      { 'test/broken.test.js': "require('node:test')('x', () => { throw new Error('no'); });" },
+      'break it',
+    );
+    const bad = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    await expect(h.delivery.approve(bad.id, 'lead')).rejects.toThrow(/not ready: Tests/);
+    await h.delivery.reject(bad.id, 'lead', 'fix the tests');
+
+    await git(h.repo, ['rm', '-q', 'test/broken.test.js']);
+    await commit(h, {}, 'remove it');
+    const r = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    appendFileSync((await h.delivery.get(r.id)).artifacts[0]!.path, ' ');
+    await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/changed after it was prepared/);
+    expect((await git(h.repo, ['tag'])).stdout.trim()).toBe('');
+  });
+
+  it('deploys an approved release, and goes back by itself when the next one is unhealthy', async () => {
+    const h = await setup();
+    const one = await released(h);
+    const d1 = await h.delivery.requestDeployment(one.id, 'staging', 'lead');
+    expect(host(h).log).toEqual([]); // nothing happens before the approval
+    expect(d1.readiness.filter((c) => c.required && c.status !== 'ok')).toEqual([]);
+    await h.delivery.decideDeployment(d1.id, 'approve', 'lead', null);
+    await work(h);
+    expect(await h.store.getDeployment(d1.id)).toMatchObject({ state: 'HEALTHY', decidedBy: 'lead' });
+    expect(host(h).running!.version).toBe('0.1.0');
+
+    await commit(h, { 'compose.yml': 'services:\n  app:\n    image: broken:1\n' }, 'worse');
+    const two = await released(h);
+    const d2 = await deployed(h, two.id);
+    expect(d2).toMatchObject({ state: 'ROLLED_BACK', previousReleaseId: one.id });
+    expect(d2.reason).toContain('0.1.0 runs again');
+    expect(host(h).running!.version).toBe('0.1.0');
+    expect(d2.log).not.toContain('hunter2');
+    expect(JSON.stringify(await h.store.listAudit({ projectId: h.projectId }))).not.toContain('hunter2');
+  });
+
+  it('an unhealthy first deployment is stopped, not left running', async () => {
+    const h = await setup();
+    await commit(h, { 'compose.yml': 'services:\n  app:\n    image: broken:1\n' }, 'broken from the start');
+    const d = await deployed(h, (await released(h)).id);
+    expect(d).toMatchObject({ state: 'FAILED', reason: expect.stringContaining('it was stopped') });
+    expect(host(h).running).toBeNull();
+  });
+
+  it('gate G refuses what would hand over the host, and anything but a released version', async () => {
+    const h = await setup();
+    await commit(
+      h,
+      { 'compose.yml': 'services:\n  app:\n    image: a:1\n    privileged: true\n' },
+      'privileged',
+    );
+    const draft = await h.delivery.create(h.projectId, 'lead');
+    await work(h);
+    await expect(h.delivery.requestDeployment(draft.id, 'staging', 'lead')).rejects.toThrow(
+      /only a released version/,
+    );
+    const r = await h.delivery.approve(draft.id, 'lead');
+    const d = await h.delivery.requestDeployment(r.id, 'staging', 'lead');
+    await expect(h.delivery.decideDeployment(d.id, 'approve', 'lead', null)).rejects.toThrow(
+      /compose-privileged/,
+    );
+    await expect(
+      h.service.updateProject(
+        h.projectId,
+        { delivery: { build: [], artifacts: [], environments: [{ ...staging, name: 'production' }] } },
+        'me',
+      ),
+    ).rejects.toThrow(/production is not supported/);
+  });
+
+  it('one deployment at a time; a restart in the middle continues to a known state', async () => {
+    const h = await setup();
+    const r = await released(h);
+    const [a, b] = [
+      await h.delivery.requestDeployment(r.id, 'staging', 'x'),
+      await h.delivery.requestDeployment(r.id, 'staging', 'y'),
+    ];
+    const both = await Promise.allSettled(
+      [a, b].map((d) => h.delivery.decideDeployment(d.id, 'approve', 'lead', null)),
+    );
+    expect(both.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    const running = (await h.store.listDeployments(h.projectId)).find((d) => d.state === 'DEPLOYING')!;
+    await h.delivery.deploy(running.id); // done, but the factory stopped before the job was marked as done
+    await work(h); // the job runs again
+    expect((await h.store.getDeployment(running.id))!.state).toBe('HEALTHY');
+    expect(host(h).log.filter((l) => l.startsWith('up'))).toHaveLength(1);
+    await h.delivery.abandon('deploy_release', running.id, 'x'); // has no effect on a finished one
+    expect((await h.store.getDeployment(running.id))!.state).toBe('HEALTHY');
+  });
+});

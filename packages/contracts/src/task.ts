@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_DELIVERY, DeliverySchema } from './delivery.js';
 import { DEFAULT_QUALITY, QualitySchema, TestReportSchema, TestTypeSchema } from './quality.js';
 import { AgentRoleSchema, IdSchema, ProviderIdSchema, RiskLevelSchema } from './common.js';
 
@@ -49,8 +50,10 @@ export const IntegrationSchema = z
       .regex(/^[A-Za-z0-9._-]{1,100}$/)
       .default('origin'),
     draft: z.boolean().default(true),
+    /** Checks on the pull request that must pass before the task completes (names as on the host). */
+    requiredChecks: z.array(z.string().min(1).max(200)).max(50).default([]),
   })
-  .default({ mode: 'local-merge', remote: 'origin', draft: true });
+  .default({ mode: 'local-merge', remote: 'origin', draft: true, requiredChecks: [] });
 export type Integration = z.infer<typeof IntegrationSchema>;
 
 /**
@@ -155,6 +158,7 @@ export const ProjectCreateSchema = z.object({
   sandbox: SandboxSchema,
   scanners: ScannersSchema,
   quality: QualitySchema.default(DEFAULT_QUALITY),
+  delivery: DeliverySchema.default(DEFAULT_DELIVERY),
 });
 
 /**
@@ -168,6 +172,8 @@ export const ProjectUpdateSchema = z
     sandbox: SandboxSchema.unwrap().optional(),
     scanners: ScannersSchema.unwrap().optional(),
     gates: z.array(GateCommandSchema).optional(),
+    integration: IntegrationSchema.unwrap().optional(),
+    delivery: DeliverySchema.optional(),
     quality: QualitySchema.partial().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'nothing to update');

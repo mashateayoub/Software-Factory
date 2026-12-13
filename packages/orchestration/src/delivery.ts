@@ -1,0 +1,837 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, join, posix } from 'node:path';
+import { readBlobs, readTree } from '@factory/code-index';
+import {
+  FactoryError,
+  type CommandEvidence,
+  type Deployment,
+  type Environment,
+  type ReadinessCheck,
+  type Release,
+  type ReleaseArtifact,
+  type ReleaseEntry,
+  type ReleaseEvidence,
+} from '@factory/contracts';
+import {
+  changelog,
+  destructiveStatements,
+  isMigration,
+  isNewer,
+  proposeVersion,
+  releaseBlockers,
+  releaseReadiness,
+  rollbackPlan,
+} from '@factory/domain';
+import { evaluateGateCommand } from '@factory/policy-engine';
+import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
+import {
+  composeFindings,
+  containerExecutor,
+  hostExecutor,
+  runGates,
+  scanBillOfMaterials,
+  unavailableGates,
+} from '@factory/quality-gates';
+import { FACTORY_AUTHOR, git, pushTag, type WorkspaceManager } from '@factory/workspace-manager';
+import { makeEvent, type EventBus } from './events.js';
+import type { FactoryStore, ProjectRecord } from './store.js';
+
+export interface DeliveryDeps {
+  store: FactoryStore;
+  workspaces: WorkspaceManager;
+  bus: EventBus;
+  artifactRoot: string;
+  /** Docker binary (tests). */
+  docker?: string;
+  /** Asks an address whether it is healthy (tests). */
+  probe?: (url: string) => Promise<boolean>;
+  /** Pause between health checks. */
+  probeEveryMs?: number;
+}
+
+/** The tree of an empty repository: a first release is compared with nothing. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const MAX_COMMITS = 1_000;
+const SBOM = 'sbom.cdx.json';
+
+async function sha256(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+const answers = (url: string) =>
+  fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5_000) }).then(
+    (r) => r.ok,
+    () => false,
+  );
+
+/** Prepares releases and puts approved ones on a staging environment. Both run as durable jobs. */
+export class DeliveryWorkflow {
+  constructor(private readonly deps: DeliveryDeps) {}
+
+  private namespace(p: ProjectRecord) {
+    return `${p.slug}-${p.id.slice(0, 8)}`;
+  }
+  private async project(id: string): Promise<ProjectRecord> {
+    const p = await this.deps.store.getProject(id);
+    if (!p) throw new FactoryError('NOT_FOUND', `project ${id} not found`);
+    return p;
+  }
+  private event(
+    type: Parameters<typeof makeEvent>[0],
+    projectId: string,
+    actor: string,
+    payload: Record<string, unknown>,
+  ) {
+    return makeEvent(type, { projectId, correlationId: randomUUID() }, actor, payload);
+  }
+
+  // ---------- releases ----------
+
+  /** The last release of the factory, else the newest version tag the branch contains. */
+  private async previous(
+    project: ProjectRecord,
+    sha: string,
+  ): Promise<{ version: string; sha: string } | null> {
+    const own = (await this.deps.store.listReleases(project.id)).filter((r) => r.state === 'RELEASED').at(-1);
+    if (own) return { version: own.version, sha: own.sha };
+    const tags = await git(
+      project.repositoryPath,
+      [
+        'tag',
+        '--merged',
+        sha,
+        '--list',
+        'v*',
+        '--sort=-v:refname',
+        '--format=%(refname:strip=2) %(*objectname)%(objectname)',
+      ],
+      { allowFailure: true },
+    );
+    for (const line of tags.stdout.split('\n')) {
+      const m = /^v(\d+\.\d+\.\d+) ([0-9a-f]{40})/.exec(line);
+      if (m) return { version: m[1]!, sha: m[2]! };
+    }
+    return null;
+  }
+
+  private async entries(project: ProjectRecord, from: string | null, sha: string) {
+    const format = '--format=%H%x1f%s%x1f%(trailers:key=Factory-Task,valueonly,separator=%x2C)%x1f%b%x1e';
+    const out = await git(project.repositoryPath, [
+      'log',
+      '--no-merges',
+      '--reverse',
+      `-${MAX_COMMITS}`,
+      format,
+      from ? `${from}..${sha}` : sha,
+    ]);
+    const entries: Array<ReleaseEntry & { body: string }> = [];
+    for (const raw of out.stdout
+      .split('\x1e')
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      const [commit, subject, ids, body] = raw.split('\x1f');
+      const task = ids ? await this.deps.store.getTask(ids.split(',')[0]!.trim()).catch(() => null) : null;
+      const own = task?.projectId === project.id ? task : null;
+      const [reviews, approvals] = own
+        ? await Promise.all([
+            this.deps.store.listReviews(own.id),
+            this.deps.store.listApprovals({ taskId: own.id }),
+          ])
+        : [[], []];
+      entries.push({
+        commit: commit!,
+        subject: subject!,
+        body: body ?? '',
+        taskId: own?.id ?? null,
+        taskKey: own?.key ?? null,
+        kind: own?.kind ?? null,
+        reviewed: reviews.length > 0,
+        approvedBy: approvals.filter((a) => a.status === 'approved').at(-1)?.decidedBy ?? null,
+        requirementIds: own?.requirementIds ?? [],
+      });
+    }
+    return entries;
+  }
+
+  async create(projectId: string, actor: string, version?: string): Promise<Release> {
+    const project = await this.project(projectId);
+    const { store } = this.deps;
+    const open = (await store.listReleases(projectId)).find((r) =>
+      ['PREPARING', 'REVIEW_PENDING'].includes(r.state),
+    );
+    if (open)
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `release ${open.version} is still ${open.state}: decide it first`,
+      );
+    const sha = (
+      await git(project.repositoryPath, ['rev-parse', '--verify', `${project.defaultBranch}^{commit}`])
+    ).stdout.trim();
+    const previous = await this.previous(project, sha);
+    if (previous?.sha === sha)
+      throw new FactoryError('VALIDATION_FAILED', `nothing changed since ${previous.version}`);
+    const proposal = proposeVersion(
+      previous?.version ?? null,
+      await this.entries(project, previous?.sha ?? null, sha),
+    );
+    const chosen = version ?? proposal.version;
+    if (previous && !isNewer(chosen, previous.version))
+      throw new FactoryError('VALIDATION_FAILED', `version ${chosen} is not newer than ${previous.version}`);
+    const now = new Date().toISOString();
+    const release: Release = {
+      id: randomUUID(),
+      projectId,
+      version: chosen,
+      previousVersion: previous?.version ?? null,
+      state: 'PREPARING',
+      fromSha: previous?.sha ?? null,
+      sha,
+      changelog: '',
+      rollback: '',
+      artifacts: [],
+      evidence: null,
+      readiness: [],
+      reason: null,
+      createdBy: actor,
+      decidedBy: null,
+      decidedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const e = this.event('release.created', projectId, actor, {
+      version: chosen,
+      previous: previous?.version ?? null,
+      sha,
+    });
+    await store.createRelease(release, e);
+    this.deps.bus.publish(e);
+    await store.enqueueJob({
+      type: 'prepare_release',
+      subjectId: release.id,
+      idempotencyKey: `release:${release.id}`,
+    });
+    return release;
+  }
+
+  /** Collect everything a person needs to decide. Runs again from the start after an interruption. */
+  async prepare(id: string): Promise<Release> {
+    const { store, workspaces } = this.deps;
+    const r = await store.getRelease(id);
+    if (!r) throw new FactoryError('NOT_FOUND', `release ${id} not found`);
+    if (r.state !== 'PREPARING') return r;
+    const project = await this.project(r.projectId);
+    const repo = project.repositoryPath;
+    const dir = join(this.deps.artifactRoot, this.namespace(project), 'releases', r.id);
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+
+    const entries = await this.entries(project, r.fromSha, r.sha);
+    const [before, after] = [
+      r.fromSha ? await readTree(repo, r.fromSha) : new Map<string, never>(),
+      await readTree(repo, r.sha),
+    ];
+    const added = [...after.values()].filter((f) => isMigration(f.path) && !before.has(f.path));
+    const texts = await readBlobs(
+      repo,
+      added.map((f) => f.oid),
+    );
+    const migrations = added.map((f) => ({
+      path: f.path,
+      destructive: destructiveStatements(texts.get(f.oid)!),
+    }));
+
+    const snapshot = await workspaces.snapshot({
+      projectSlug: this.namespace(project),
+      repoPath: repo,
+      ref: r.sha,
+      name: `release-${r.version}`,
+      owner: `release:${r.id}`,
+    });
+    try {
+      const base = r.fromSha ?? EMPTY_TREE;
+      const patch = (await git(repo, ['diff', '--no-color', '--no-ext-diff', base, r.sha])).stdout;
+      const gates = await runGates({
+        workspacePath: snapshot.path,
+        commands: project.gates,
+        artifactDir: join(dir, 'gates'),
+        sandbox: project.sandbox,
+        patch,
+        scanners: project.scanners,
+        change: { repoPath: repo, base, head: r.sha },
+        scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
+        ...(this.deps.docker ? { docker: this.deps.docker } : {}),
+      });
+      const missing = unavailableGates(gates);
+      if (missing.length)
+        throw new FactoryError('GATE_UNAVAILABLE', missing.map((g) => g.summary).join('; '));
+      const artifacts: ReleaseArtifact[] = [];
+      const build = project.delivery.build.length
+        ? await this.build(project, snapshot.path, dir, artifacts)
+        : null;
+      const sbom = await scanBillOfMaterials(
+        { repoPath: repo, sha: r.sha },
+        { scratchRoot: dir, ...(this.deps.docker ? { docker: this.deps.docker } : {}) },
+      );
+      if (sbom) {
+        await writeFile(join(dir, SBOM), sbom);
+        artifacts.push(await this.artifact(SBOM, join(dir, SBOM)));
+      }
+      const { reason } = proposeVersion(r.previousVersion, entries);
+      const evidence: ReleaseEvidence = {
+        entries: entries.map(({ body: _, ...x }) => x),
+        gates: gates.map((g) => ({
+          gate: g.gate,
+          status: g.status,
+          summary: g.summary,
+          blocking: g.blocking,
+        })),
+        build,
+        migrations,
+        versionReason: reason,
+      };
+      const patchRecord = {
+        changelog: changelog(r.version, entries),
+        rollback: rollbackPlan(r.version, r.previousVersion, migrations),
+        artifacts,
+        evidence,
+      };
+      const readiness = this.readiness(project, { ...r, ...patchRecord }, evidence);
+      const e = this.event('release.prepared', project.id, 'factory', {
+        version: r.version,
+        ready: !releaseBlockers(readiness).length,
+        artifacts: artifacts.map(({ name, sha256 }) => ({ name, sha256 })),
+      });
+      const done = await store.transitionRelease(
+        id,
+        'PREPARING',
+        { ...patchRecord, readiness, state: 'REVIEW_PENDING' },
+        e,
+      );
+      this.deps.bus.publish(e);
+      return done;
+    } finally {
+      await workspaces.releaseSnapshot(snapshot).catch(() => undefined);
+    }
+  }
+
+  private readiness(project: ProjectRecord, r: Release, evidence: ReleaseEvidence): ReadinessCheck[] {
+    return releaseReadiness(r, evidence, {
+      artifacts: project.delivery.artifacts,
+      build: project.delivery.build.length > 0,
+      tests: project.gates.some((g) => g.gate === 'D'),
+    });
+  }
+
+  private async artifact(name: string, path: string): Promise<ReleaseArtifact> {
+    return { name, path, sha256: await sha256(path), bytes: (await stat(path)).size };
+  }
+
+  /** Build in the same isolated container as the gates, from the released commit. */
+  private async build(
+    project: ProjectRecord,
+    source: string,
+    dir: string,
+    artifacts: ReleaseArtifact[],
+  ): Promise<CommandEvidence> {
+    const argv = project.delivery.build;
+    const policy = evaluateGateCommand(argv);
+    const evidence = (exitCode: number | null, o: Partial<CommandEvidence> = {}): CommandEvidence => ({
+      name: 'build',
+      argv,
+      exitCode,
+      durationMs: 0,
+      timedOut: false,
+      stdoutTail: '',
+      stderrTail: '',
+      ...o,
+    });
+    if (policy.decision !== 'allow') return evidence(null, { stderrTail: `policy: ${policy.reason}` });
+    const container =
+      project.sandbox.mode === 'container'
+        ? await containerExecutor(
+            source,
+            project.sandbox,
+            this.deps.docker ? { docker: this.deps.docker } : {},
+          )
+        : null;
+    const executor = container ?? hostExecutor(source);
+    try {
+      if (container?.setup && container.setup.exitCode !== 0)
+        return evidence(container.setup.exitCode, {
+          stderrTail: `setup failed: ${tail(container.setup.stderr, 2000)}`,
+        });
+      const r = await executor.exec(argv, { timeoutMs: 1_800_000 });
+      if (r.exitCode === 0)
+        for (const path of project.delivery.artifacts) {
+          const to = join(dir, 'artifacts', path.replaceAll('/', '__'));
+          await mkdir(join(dir, 'artifacts'), { recursive: true });
+          if (!(await executor.collect(path, to))) continue;
+          if ((await stat(to)).isDirectory()) {
+            // One file with one checksum; fixed order, times and owner make it repeatable.
+            const tar = await runProcess(
+              [
+                'tar',
+                '--sort=name',
+                '--mtime=@0',
+                '--owner=0',
+                '--group=0',
+                '--numeric-owner',
+                '-cf',
+                `${to}.tar`,
+                '-C',
+                to,
+                '.',
+              ],
+              { env: minimalEnv(), timeoutMs: 600_000 },
+            );
+            if (tar.exitCode !== 0)
+              throw new FactoryError('WORKSPACE_ERROR', `packing ${path} failed: ${tar.stderr.slice(-300)}`);
+            await rm(to, { recursive: true });
+            artifacts.push(await this.artifact(path, `${to}.tar`));
+          } else artifacts.push(await this.artifact(path, to));
+        }
+      return evidence(r.exitCode, {
+        durationMs: r.durationMs,
+        timedOut: r.timedOut,
+        stdoutTail: redactSecrets(tail(r.stdout, 3000)),
+        stderrTail: redactSecrets(tail(r.stderr, 2000)),
+      });
+    } finally {
+      await executor.close();
+    }
+  }
+
+  async edit(
+    id: string,
+    actor: string,
+    patch: { version?: string | undefined; rollback?: string | undefined },
+  ) {
+    const r = await this.get(id);
+    if (r.state !== 'REVIEW_PENDING' || !r.evidence)
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}`);
+    if (patch.version && r.previousVersion && !isNewer(patch.version, r.previousVersion))
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `version ${patch.version} is not newer than ${r.previousVersion}`,
+      );
+    const version = patch.version ?? r.version;
+    const next = {
+      ...r,
+      version,
+      rollback: patch.rollback ?? r.rollback,
+      changelog: changelog(version, r.evidence.entries),
+    };
+    const e = this.event('release.edited', r.projectId, actor, { from: r.version, ...patch });
+    const saved = await this.deps.store.transitionRelease(
+      id,
+      'REVIEW_PENDING',
+      {
+        version,
+        rollback: next.rollback,
+        changelog: next.changelog,
+        readiness: this.readiness(await this.project(r.projectId), next, r.evidence),
+      },
+      e,
+    );
+    this.deps.bus.publish(e);
+    return saved;
+  }
+
+  async get(id: string): Promise<Release> {
+    const r = await this.deps.store.getRelease(id);
+    if (!r) throw new FactoryError('NOT_FOUND', `release ${id} not found`);
+    return r;
+  }
+
+  /** The files are exactly those that were examined: anything else needs a new release. */
+  private async assertIntact(r: Release) {
+    for (const a of r.artifacts)
+      if ((await sha256(a.path).catch(() => null)) !== a.sha256)
+        throw new FactoryError(
+          'POLICY_VIOLATION',
+          `artifact ${a.name} of ${r.version} is missing or was changed after it was prepared: prepare the release again`,
+        );
+  }
+
+  /** A person releases exactly the prepared commit and artifacts: an annotated tag names them. */
+  async approve(id: string, actor: string): Promise<Release> {
+    const r = await this.get(id);
+    if (r.state !== 'REVIEW_PENDING')
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}`);
+    const blockers = releaseBlockers(r.readiness);
+    if (blockers.length)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        `${r.version} is not ready: ${blockers.map((b) => `${b.check} (${b.detail})`).join('; ')}`,
+      );
+    await this.assertIntact(r);
+    const project = await this.project(r.projectId);
+    const repo = project.repositoryPath;
+    const tag = `v${r.version}`;
+    const trailer = `Factory-Release: ${r.id}`;
+    const existing = await git(repo, ['for-each-ref', '--format=%(contents)', `refs/tags/${tag}`]);
+    if (existing.stdout.trim()) {
+      // Ours from an approval that was interrupted after tagging; anybody else's is never touched.
+      if (!existing.stdout.includes(trailer))
+        throw new FactoryError('VALIDATION_FAILED', `the tag ${tag} already exists: choose another version`);
+    } else
+      await git(repo, [
+        ...FACTORY_AUTHOR,
+        'tag',
+        '--annotate',
+        '--cleanup=verbatim',
+        '-m',
+        `${tag}\n\n${r.changelog}\n\n${r.artifacts.map((a) => `${a.sha256}  ${a.name}`).join('\n')}\n\nApproved-by: ${actor}\n${trailer}`,
+        tag,
+        r.sha,
+      ]);
+    if (project.integration.mode === 'pull-request')
+      await pushTag({ repoPath: repo, remote: project.integration.remote, tag });
+    const e = this.event('release.published', r.projectId, actor, { version: r.version, sha: r.sha, tag });
+    const done = await this.deps.store.transitionRelease(
+      id,
+      'REVIEW_PENDING',
+      { state: 'RELEASED', decidedBy: actor, decidedAt: new Date().toISOString() },
+      e,
+    );
+    this.deps.bus.publish(e);
+    return done;
+  }
+
+  async reject(id: string, actor: string, reason: string | null): Promise<Release> {
+    const r = await this.get(id);
+    if (!['REVIEW_PENDING', 'PREPARING'].includes(r.state))
+      throw new FactoryError('INVALID_TRANSITION', `release ${r.version} is ${r.state}`);
+    const e = this.event('release.rejected', r.projectId, actor, { version: r.version, reason });
+    const done = await this.deps.store.transitionRelease(
+      id,
+      r.state,
+      { state: 'REJECTED', reason, decidedBy: actor, decidedAt: new Date().toISOString() },
+      e,
+    );
+    this.deps.bus.publish(e);
+    return done;
+  }
+
+  // ---------- deployments ----------
+
+  private environment(project: ProjectRecord, name: string): Environment {
+    const env = project.delivery.environments.find((e) => e.name === name);
+    if (!env) throw new FactoryError('NOT_FOUND', `${project.name} has no environment named ${name}`);
+    return env;
+  }
+
+  /** The release an environment is running, as far as the factory knows. */
+  private async running(projectId: string, environment: string): Promise<Deployment | null> {
+    return (
+      (await this.deps.store.listDeployments(projectId))
+        .filter((d) => d.environment === environment && d.state === 'HEALTHY')
+        .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''))
+        .at(-1) ?? null
+    );
+  }
+
+  /** Gate G: is everything in place to deploy this release, and to undo it? */
+  private async gateG(
+    project: ProjectRecord,
+    r: Release,
+    env: Environment,
+    previous: Release | null,
+  ): Promise<ReadinessCheck[]> {
+    const out: ReadinessCheck[] = [];
+    const check = (name: string, status: ReadinessCheck['status'], detail: string, required = true) =>
+      out.push({ check: name, status, detail, required });
+    const intact = await this.assertIntact(r).then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    check(
+      'Artifacts',
+      intact ? 'failed' : 'ok',
+      intact ?? `${r.artifacts.length} unchanged since the release`,
+    );
+    const file = (await readTree(project.repositoryPath, r.sha)).get(posix.normalize(env.composeFile));
+    if (!file)
+      check('Deployment configuration', 'missing', `${env.composeFile} does not exist in ${r.version}`);
+    else {
+      const text = (await readBlobs(project.repositoryPath, [file.oid])).get(file.oid)!;
+      const unsafe = composeFindings(env.composeFile, text).filter((f) => f.severity === 'critical');
+      check(
+        'Deployment configuration',
+        unsafe.length ? 'failed' : 'ok',
+        unsafe.length ? unsafe.map((f) => f.detail).join('; ') : env.composeFile,
+      );
+    }
+    if (env.envFile) {
+      const there = (await stat(env.envFile).catch(() => null))?.isFile();
+      check(
+        'Environment settings',
+        there ? 'ok' : 'missing',
+        there
+          ? 'the env file exists; the factory does not read it'
+          : 'the env file does not exist on this machine',
+      );
+    } else check('Environment settings', 'note', 'no env file', false);
+    check('Health check', 'ok', `${env.healthUrl}, for at most ${Math.round(env.healthTimeoutMs / 1000)} s`);
+    const lost = r.evidence?.migrations.filter((m) => m.destructive.length) ?? [];
+    check(
+      'Database',
+      lost.length ? 'note' : 'ok',
+      lost.length
+        ? `cannot be undone by going back: ${lost.map((m) => m.path).join(', ')}`
+        : 'can stay in place when going back',
+      false,
+    );
+    check(
+      'Rollback',
+      'ok',
+      previous
+        ? `${previous.version} is restored if this is unhealthy`
+        : 'first deployment: it is stopped if unhealthy',
+    );
+    return out;
+  }
+
+  async requestDeployment(releaseId: string, environment: string, actor: string): Promise<Deployment> {
+    const r = await this.get(releaseId);
+    if (r.state !== 'RELEASED')
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `only a released version can be deployed; ${r.version} is ${r.state}`,
+      );
+    const project = await this.project(r.projectId);
+    const env = this.environment(project, environment);
+    const last = await this.running(project.id, env.name);
+    const previous = last ? await this.get(last.releaseId) : null;
+    const now = new Date().toISOString();
+    const d: Deployment = {
+      id: randomUUID(),
+      projectId: project.id,
+      releaseId,
+      environment: env.name,
+      state: 'APPROVAL_PENDING',
+      readiness: await this.gateG(project, r, env, previous),
+      previousReleaseId: previous?.id ?? null,
+      log: '',
+      reason: null,
+      requestedBy: actor,
+      decidedBy: null,
+      decidedAt: null,
+      finishedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const e = this.event('deployment.requested', project.id, actor, {
+      version: r.version,
+      environment: env.name,
+    });
+    await this.deps.store.createDeployment(d, e);
+    this.deps.bus.publish(e);
+    return d;
+  }
+
+  async decideDeployment(
+    id: string,
+    decision: 'approve' | 'reject',
+    actor: string,
+    reason: string | null,
+  ): Promise<Deployment> {
+    const { store } = this.deps;
+    const d = await store.getDeployment(id);
+    if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id} not found`);
+    if (d.state !== 'APPROVAL_PENDING')
+      throw new FactoryError('INVALID_TRANSITION', `this deployment is ${d.state}`);
+    const r = await this.get(d.releaseId);
+    const at = { decidedBy: actor, decidedAt: new Date().toISOString(), reason };
+    if (decision === 'approve') {
+      const blockers = releaseBlockers(d.readiness);
+      if (blockers.length)
+        throw new FactoryError(
+          'VALIDATION_FAILED',
+          `not ready: ${blockers.map((b) => `${b.check} (${b.detail})`).join('; ')}`,
+        );
+      const busy = (await store.listDeployments(d.projectId)).some(
+        (x) => x.environment === d.environment && x.state === 'DEPLOYING',
+      );
+      if (busy)
+        throw new FactoryError('INVALID_TRANSITION', `another deployment to ${d.environment} is running`);
+    }
+    const e = this.event(
+      decision === 'approve' ? 'deployment.approved' : 'deployment.rejected',
+      d.projectId,
+      actor,
+      {
+        version: r.version,
+        environment: d.environment,
+        reason,
+      },
+    );
+    const next = await store.transitionDeployment(
+      id,
+      'APPROVAL_PENDING',
+      {
+        ...at,
+        state: decision === 'approve' ? 'DEPLOYING' : 'REJECTED',
+        ...(decision === 'reject' ? { finishedAt: at.decidedAt } : {}),
+      },
+      e,
+    );
+    this.deps.bus.publish(e);
+    if (decision === 'approve')
+      await store.enqueueJob({ type: 'deploy_release', subjectId: id, idempotencyKey: `deployment:${id}` });
+    return next;
+  }
+
+  /**
+   * Deploy, check, and keep or restore. Every step can run again: a job that resumes after a restart
+   * starts the same release again, which Docker treats as "already there".
+   */
+  async deploy(id: string): Promise<Deployment> {
+    const { store } = this.deps;
+    const d = await store.getDeployment(id);
+    if (!d) throw new FactoryError('NOT_FOUND', `deployment ${id} not found`);
+    if (d.state !== 'DEPLOYING') return d;
+    const project = await this.project(d.projectId);
+    const env = this.environment(project, d.environment);
+    const r = await this.get(d.releaseId);
+    await this.assertIntact(r);
+    const log: string[] = [];
+    const finish = async (state: Deployment['state'], reason: string | null) => {
+      const e = this.event('deployment.finished', d.projectId, 'factory', {
+        version: r.version,
+        environment: d.environment,
+        state,
+        reason,
+      });
+      const done = await store.transitionDeployment(
+        id,
+        'DEPLOYING',
+        {
+          state,
+          reason,
+          log: redactSecrets(log.join('\n')).slice(-20_000),
+          finishedAt: new Date().toISOString(),
+        },
+        e,
+      );
+      this.deps.bus.publish(e);
+      return done;
+    };
+    const why = await this.start(project, env, r, log);
+    if (!why) return finish('HEALTHY', null);
+    log.push((await this.compose(project, env, r, ['logs', '--no-color', '--tail', '100'])).stdout);
+    const previous = d.previousReleaseId ? await this.get(d.previousReleaseId) : null;
+    if (!previous) {
+      const down = await this.compose(project, env, r, ['down']);
+      log.push(down.stdout, down.stderr);
+      return finish('FAILED', `${why}. It was the first deployment, so it was stopped`);
+    }
+    const broken = await this.start(project, env, previous, log);
+    return broken
+      ? finish('FAILED', `${why}. Going back to ${previous.version} failed as well: ${broken}`)
+      : finish('ROLLED_BACK', `${why}. ${previous.version} runs again`);
+  }
+
+  private releaseDir(project: ProjectRecord, env: Environment, r: Release) {
+    return join(this.deps.artifactRoot, this.namespace(project), 'deployments', env.name, r.version);
+  }
+
+  private compose(project: ProjectRecord, env: Environment, r: Release, args: string[]) {
+    const dir = this.releaseDir(project, env, r);
+    return runProcess(
+      [
+        this.deps.docker ?? 'docker',
+        ...(env.dockerContext ? ['--context', env.dockerContext] : []),
+        'compose',
+        '--project-name',
+        `factory-${project.id.slice(0, 8)}-${env.name}`,
+        '--file',
+        join(dir, env.composeFile),
+        ...(env.envFile ? ['--env-file', env.envFile] : []),
+        ...args,
+      ],
+      {
+        cwd: dir,
+        env: minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG', 'SSH_AUTH_SOCK'], { RELEASE_VERSION: r.version }),
+        timeoutMs: 1_800_000,
+      },
+    );
+  }
+
+  /** Put one release on the environment. Returns why it is not healthy, or null. */
+  private async start(
+    project: ProjectRecord,
+    env: Environment,
+    r: Release,
+    log: string[],
+  ): Promise<string | null> {
+    const dir = this.releaseDir(project, env, r);
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(join(dir, 'release-artifacts'), { recursive: true });
+    const tar = join(dir, '..', `${r.version}.tar`);
+    await git(project.repositoryPath, ['archive', '--format=tar', `--output=${tar}`, r.sha]);
+    const unpack = await runProcess(['tar', '-xf', tar, '-C', dir], {
+      env: minimalEnv(),
+      timeoutMs: 600_000,
+    });
+    await rm(tar, { force: true });
+    if (unpack.exitCode !== 0) throw new FactoryError('WORKSPACE_ERROR', `unpacking ${r.version} failed`);
+    for (const a of r.artifacts) await copyFile(a.path, join(dir, 'release-artifacts', basename(a.path)));
+    const up = await this.compose(project, env, r, ['up', '--detach', '--build', '--remove-orphans']);
+    log.push(`# ${r.version}`, tail(up.stdout, 4000), tail(up.stderr, 4000));
+    if (up.exitCode !== 0) return `${r.version} did not start`;
+    const probe = this.deps.probe ?? answers;
+    const until = Date.now() + env.healthTimeoutMs;
+    // Two good answers in a row: one can come from the version that is being replaced.
+    for (let good = 0; Date.now() < until;) {
+      good = (await probe(env.healthUrl)) ? good + 1 : 0;
+      if (good >= 2) return null;
+      await new Promise((ok) => setTimeout(ok, this.deps.probeEveryMs ?? 2_000));
+    }
+    return `${r.version} was not healthy within ${Math.round(env.healthTimeoutMs / 1000)} s`;
+  }
+
+  /** The job gave up (e.g. Docker stayed unreachable): say so instead of leaving it "in progress". */
+  async abandon(type: 'prepare_release' | 'deploy_release', id: string, message: string) {
+    const e = (projectId: string, payload: Record<string, unknown>) =>
+      this.event(
+        type === 'prepare_release' ? 'release.failed' : 'deployment.finished',
+        projectId,
+        'job-worker',
+        payload,
+      );
+    if (type === 'prepare_release') {
+      const r = await this.deps.store.getRelease(id);
+      if (r?.state === 'PREPARING')
+        await this.deps.store.transitionRelease(
+          id,
+          'PREPARING',
+          { state: 'FAILED', reason: message },
+          e(r.projectId, { version: r.version, reason: message }),
+        );
+      return;
+    }
+    const d = await this.deps.store.getDeployment(id);
+    if (d?.state === 'DEPLOYING')
+      await this.deps.store.transitionDeployment(
+        id,
+        'DEPLOYING',
+        {
+          state: 'FAILED',
+          reason: `${message}. Check ${d.environment} by hand: it may run either version`,
+          finishedAt: new Date().toISOString(),
+        },
+        e(d.projectId, { environment: d.environment, state: 'FAILED', reason: message }),
+      );
+  }
+
+  /** The bill of materials of a release, to read or download. */
+  async sbom(id: string): Promise<string> {
+    const a = (await this.get(id)).artifacts.find((x) => x.name === SBOM);
+    if (!a) throw new FactoryError('NOT_FOUND', 'this release has no bill of materials');
+    return readFile(a.path, 'utf8');
+  }
+}

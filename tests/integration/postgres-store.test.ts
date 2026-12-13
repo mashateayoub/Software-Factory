@@ -133,6 +133,7 @@ describe.skipIf(!enabled)('pull-request integration on PostgreSQL', () => {
       mode: 'pull-request',
       remote: 'origin',
       draft: false,
+      requiredChecks: [],
     });
     const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
     await h.service.runNow(task.id);

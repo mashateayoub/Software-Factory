@@ -20,6 +20,11 @@ import type {
   SpecificationEdit,
   SpecificationStage,
   SpecificationState,
+  Delivery,
+  Deployment,
+  DeploymentState,
+  Release,
+  ReleaseState,
   PromptRef,
   PromptVersion,
   Scanners,
@@ -28,7 +33,9 @@ import type {
   TaskKind,
   TaskState,
 } from '@factory/contracts';
+import type { GeneratedFile } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
+import type { PullRequestCheck } from '@factory/workspace-manager';
 
 /** A template as shipped with the code. */
 export interface PromptSeed {
@@ -64,8 +71,17 @@ export interface ProjectRecord {
   sandbox: Sandbox;
   scanners: Scanners;
   quality: Quality;
+  delivery: Delivery;
   createdAt: string;
 }
+
+/** What can be changed after a project exists. */
+export type ProjectPatch = Partial<
+  Pick<
+    ProjectRecord,
+    'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality' | 'integration' | 'delivery'
+  >
+>;
 
 export interface TaskRecord {
   id: string;
@@ -96,6 +112,10 @@ export interface TaskRecord {
   /** Set in pull-request integration mode once the factory has opened a PR. */
   pullRequestUrl: string | null;
   pullRequestNumber: number | null;
+  /** Checks of the open pull request, as last seen on the host. */
+  checks: PullRequestCheck[];
+  /** Files the factory itself wrote for this task (a pipeline, instructions): no agent implements it. */
+  generated: GeneratedFile[] | null;
   /** Traceability: the approved specification this task came from, and the requirements it implements. */
   specificationId: string | null;
   requirementIds: string[];
@@ -250,16 +270,23 @@ export interface ApprovalEffects {
   events?: FactoryEvent[];
 }
 
-export type JobType = 'run_task' | 'merge_task' | 'run_specification' | 'check_specification';
+export type JobType =
+  | 'run_task'
+  | 'merge_task'
+  | 'run_specification'
+  | 'check_specification'
+  | 'prepare_release'
+  | 'deploy_release';
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
 
 export interface JobRecord {
   id: string;
   type: JobType;
-  /** Exactly one of taskId and specificationId is set. */
+  /** Exactly one of these is set; `subjectId` is a release or a deployment. */
   taskId: string | null;
   specificationId: string | null;
+  subjectId: string | null;
   status: JobStatus;
   attempts: number;
   maxAttempts: number;
@@ -288,11 +315,13 @@ export type NewTask = Omit<
   | 'specificationId'
   | 'requirementIds'
   | 'planRef'
+  | 'checks'
+  | 'generated'
   | 'operationalPlan'
   | 'weakenedTests'
   | 'acceptedTests'
 > &
-  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds' | 'planRef'>>;
+  Partial<Pick<TaskRecord, 'specificationId' | 'requirementIds' | 'planRef' | 'generated'>>;
 
 export type NewSpecification = Pick<
   SpecificationRecord,
@@ -308,12 +337,7 @@ export interface FactoryStore {
   createProject(p: Omit<ProjectRecord, 'id' | 'createdAt'>): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
   listProjects(): Promise<ProjectRecord[]>;
-  updateProject(
-    id: string,
-    patch: Partial<
-      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
-    >,
-  ): Promise<ProjectRecord>;
+  updateProject(id: string, patch: ProjectPatch): Promise<ProjectRecord>;
   /** Reported provider usage summed over all executions of a project (unknown usage counts as 0). */
   projectUsage(projectId: string): Promise<{ costUsd: number; tokens: number; executions: number }>;
 
@@ -459,6 +483,28 @@ export interface FactoryStore {
   ): Promise<SettingRecord>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
+  createRelease(r: Release, audit: FactoryEvent): Promise<Release>;
+  getRelease(id: string): Promise<Release | null>;
+  /** Oldest first. */
+  listReleases(projectId: string): Promise<Release[]>;
+  /** Compare-and-set on the state, with the audit event written in the same transaction. */
+  transitionRelease(
+    id: string,
+    from: ReleaseState,
+    patch: Partial<Release>,
+    audit: FactoryEvent,
+  ): Promise<Release>;
+  createDeployment(d: Deployment, audit: FactoryEvent): Promise<Deployment>;
+  getDeployment(id: string): Promise<Deployment | null>;
+  listDeployments(projectId: string): Promise<Deployment[]>;
+  /** Compare-and-set; at most one deployment per environment can be DEPLOYING. */
+  transitionDeployment(
+    id: string,
+    from: DeploymentState,
+    patch: Partial<Deployment>,
+    audit: FactoryEvent,
+  ): Promise<Deployment>;
+
   /** Every stored prompt version, by template and version. */
   listPromptVersions(): Promise<PromptVersion[]>;
   /** Store the templates shipped with the code, following `seedAction`. Atomic and idempotent. */
@@ -473,7 +519,9 @@ export interface FactoryStore {
   /** Idempotent: returns the existing job when the key was already enqueued. */
   enqueueJob(
     j: { type: JobType; idempotencyKey: string; maxAttempts?: number } & (
-      { taskId: string; specificationId?: undefined } | { specificationId: string; taskId?: undefined }
+      | { taskId: string; specificationId?: undefined; subjectId?: undefined }
+      | { specificationId: string; taskId?: undefined; subjectId?: undefined }
+      | { subjectId: string; taskId?: undefined; specificationId?: undefined }
     ),
   ): Promise<JobRecord>;
   /** Claim one due job (queued, or running with an expired lease). */

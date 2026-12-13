@@ -11,6 +11,8 @@ import {
 } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
+  DeliveryWorkflow,
+  type DeliveryDeps,
   EventBus,
   FactoryService,
   InMemoryFactoryStore,
@@ -105,6 +107,7 @@ export interface Harness {
   artifactRoot: string;
   projectId: string;
   specifications: SpecificationWorkflow;
+  delivery: DeliveryWorkflow;
   workspaceRoot: string;
 }
 
@@ -132,6 +135,7 @@ export async function createHarness(opts: {
   withRemote?: boolean;
   integration?: { mode: 'local-merge' | 'pull-request'; remote?: string; draft?: boolean };
   pullRequests?: PullRequestHost;
+  delivery?: Pick<DeliveryDeps, 'docker' | 'probe' | 'probeEveryMs'>;
 }): Promise<Harness> {
   const repo = await createTinyRepo();
   let remote: string | null = null;
@@ -185,6 +189,7 @@ export async function createHarness(opts: {
     config,
   });
   const service = new FactoryService(store, orchestrator, providers, bus, specifications);
+  const delivery = new DeliveryWorkflow({ store, workspaces, bus, artifactRoot, ...opts.delivery });
   const project = await service.createProject(
     {
       name: 'Tiny Repo',
@@ -210,6 +215,7 @@ export async function createHarness(opts: {
     bus,
     artifactRoot,
     projectId: project.id,
+    delivery,
     specifications,
     workspaceRoot,
   };

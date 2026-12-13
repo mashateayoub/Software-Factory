@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { z } from 'zod';
-import { FactoryError, TaskStateSchema } from '@factory/contracts';
+import { FactoryError, ReleaseCreateSchema, ReleaseUpdateSchema, TaskStateSchema } from '@factory/contracts';
 import type { EventBus, FactoryService } from '@factory/orchestration';
 import { actorOf } from './http.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
@@ -110,6 +110,11 @@ export class ProjectsController {
     return this.svc.projectUsage(id);
   }
   /** Project knowledge (conventions, decisions, skills, lessons). */
+  /** Propose a CI pipeline made from the project's gates; it is reviewed and approved like any change. */
+  @Post(':id/pipeline')
+  pipeline(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.proposePipeline(id, actorOf(h), body);
+  }
   /** Kinds of test this project seems to need; a person confirms them in the quality policy. */
   @Get(':id/test-proposal')
   testProposal(@Param('id') id: string) {
@@ -279,6 +284,58 @@ export class SpecificationsController {
   }
 }
 
+/** Releases and staging deployments. Nothing here reaches production (ADR 0023). */
+@Controller()
+export class DeliveryController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('projects/:id/releases')
+  releases(@Param('id') id: string) {
+    return this.c.store.listReleases(id);
+  }
+  @Post('projects/:id/releases')
+  create(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.create(id, actorOf(h), ReleaseCreateSchema.parse(body ?? {}).version);
+  }
+  @Get('releases/:id')
+  release(@Param('id') id: string) {
+    return this.c.delivery.get(id);
+  }
+  @Get('releases/:id/sbom')
+  async sbom(@Param('id') id: string) {
+    return JSON.parse(await this.c.delivery.sbom(id)) as unknown;
+  }
+  @Patch('releases/:id')
+  edit(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.edit(id, actorOf(h), ReleaseUpdateSchema.parse(body));
+  }
+  @Post('releases/:id/approve')
+  approve(@Param('id') id: string, @Headers() h: H) {
+    return this.c.delivery.approve(id, actorOf(h));
+  }
+  @Post('releases/:id/reject')
+  reject(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.delivery.reject(id, actorOf(h), NoteSchema.parse(body ?? {}).note ?? null);
+  }
+  @Get('projects/:id/deployments')
+  deployments(@Param('id') id: string) {
+    return this.c.store.listDeployments(id);
+  }
+  @Post('releases/:id/deployments')
+  deploy(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { environment } = z.object({ environment: z.string().min(1) }).parse(body);
+    return this.c.delivery.requestDeployment(id, environment, actorOf(h));
+  }
+  @Post('deployments/:id/approve')
+  approveDeployment(@Param('id') id: string, @Headers() h: H) {
+    return this.c.delivery.decideDeployment(id, 'approve', actorOf(h), null);
+  }
+  @Post('deployments/:id/reject')
+  rejectDeployment(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    const { note } = NoteSchema.parse(body ?? {});
+    return this.c.delivery.decideDeployment(id, 'reject', actorOf(h), note ?? null);
+  }
+}
+
 @Controller('prompts')
 export class PromptsController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -388,5 +445,6 @@ export const CONTROLLERS = [
   SpecificationsController,
   RolesController,
   PromptsController,
+  DeliveryController,
   EventsController,
 ];

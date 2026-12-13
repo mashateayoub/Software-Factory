@@ -346,6 +346,24 @@ project
       ),
     );
   });
+project
+  .command('pipeline <id>')
+  .description("Propose a CI pipeline that runs the project's gates; it becomes a task to review")
+  .addOption(new Option('--system <name>').choices(['github-actions', 'jenkins']).makeOptionMandatory())
+  .action(async (id: string, o: { system: string }) => {
+    const t = await client().post<Json>(`/projects/${id}/pipeline`, { system: o.system });
+    out(t, () => console.log(`${t.key} ${t.title} (${t.id})`));
+  });
+project
+  .command('delivery <id>')
+  .description('Show build, artifacts and staging environments as JSON, or replace them from a file')
+  .option('--file <path>')
+  .action(async (id: string, o: { file?: string }) => {
+    const p = o.file
+      ? await client().patch<Json>(`/projects/${id}`, { delivery: JSON.parse(readFileSync(o.file, 'utf8')) })
+      : await client().get<Json>(`/projects/${id}`);
+    console.log(JSON.stringify(p.delivery, null, 2));
+  });
 project.command('usage <id>').action(async (id: string) => {
   const u = await client().get<Json>(`/projects/${id}/usage`);
   out(u, () =>
@@ -939,6 +957,93 @@ settings
       table(rows);
       if (v.updatedBy) console.log(`saved by ${v.updatedBy} at ${v.updatedAt} (version ${v.version})`);
     });
+  });
+
+// ---------- releases and staging ----------
+const printReadiness = (checks: Json[]) =>
+  console.log(
+    checks
+      .map((c) => `  ${c.status.padEnd(8)} ${c.check.padEnd(24)} ${c.detail.replace(/\n/g, ' ')}`)
+      .join('\n'),
+  );
+const release = program.command('release').description('Prepare, approve and deploy versions of a project');
+release
+  .command('prepare')
+  .description('Test the default branch once more and collect changelog, artifacts, SBOM and rollback plan')
+  .requiredOption('--project <id>')
+  .option('--version <x.y.z>', 'default: proposed from what changed')
+  .option('--wait', 'wait until it is ready for a decision', false)
+  .action(async (o: { project: string; version?: string; wait: boolean }) => {
+    let r = await client().post<Json>(
+      `/projects/${o.project}/releases`,
+      o.version ? { version: o.version } : {},
+    );
+    while (o.wait && r.state === 'PREPARING') {
+      await new Promise((ok) => setTimeout(ok, 2_000));
+      r = await client().get<Json>(`/releases/${r.id}`);
+    }
+    out(r, () => {
+      console.log(`${r.version} ${r.state} (${r.id})`);
+      printReadiness(r.readiness);
+    });
+    if (o.wait && r.state !== 'REVIEW_PENDING') process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
+  });
+release
+  .command('list')
+  .requiredOption('--project <id>')
+  .action(async (o: { project: string }) => {
+    const rs = await client().get<Json[]>(`/projects/${o.project}/releases`);
+    out(rs, () =>
+      table(rs.map((r) => ({ id: r.id, version: r.version, state: r.state, commit: r.sha.slice(0, 10) }))),
+    );
+  });
+release.command('show <id>').action(async (id: string) => {
+  const r = await client().get<Json>(`/releases/${id}`);
+  out(r, () => {
+    console.log(`${r.version} ${r.state}\n\n${r.changelog}\n\nRollback:\n${r.rollback}\n\nReadiness:`);
+    printReadiness(r.readiness);
+  });
+});
+release
+  .command('edit <id>')
+  .option('--version <x.y.z>')
+  .option('--rollback <text>')
+  .action(async (id: string, o: { version?: string; rollback?: string }) => {
+    const r = await client().patch<Json>(`/releases/${id}`, o);
+    out(r, () => console.log(`${r.version} saved`));
+  });
+for (const verb of ['approve', 'reject'] as const)
+  release.command(`${verb} <id>`).action(async (id: string) => {
+    const r = await client().post<Json>(`/releases/${id}/${verb}`, {});
+    out(r, () => console.log(`${r.version} ${r.state}`));
+  });
+release
+  .command('deploy <id>')
+  .description('Ask to deploy a release to a staging environment; it runs only after `deployment approve`')
+  .requiredOption('--to <environment>')
+  .action(async (id: string, o: { to: string }) => {
+    const d = await client().post<Json>(`/releases/${id}/deployments`, { environment: o.to });
+    out(d, () => {
+      console.log(`deployment ${d.id} ${d.state}`);
+      printReadiness(d.readiness);
+    });
+  });
+const deployment = program.command('deployment').description('Staging deployments');
+deployment
+  .command('list')
+  .requiredOption('--project <id>')
+  .action(async (o: { project: string }) => {
+    const ds = await client().get<Json[]>(`/projects/${o.project}/deployments`);
+    out(ds, () =>
+      table(
+        ds.map((d) => ({ id: d.id, environment: d.environment, state: d.state, reason: d.reason ?? '' })),
+      ),
+    );
+  });
+for (const verb of ['approve', 'reject'] as const)
+  deployment.command(`${verb} <id>`).action(async (id: string) => {
+    const d = await client().post<Json>(`/deployments/${id}/${verb}`, {});
+    out(d, () => console.log(`deployment to ${d.environment}: ${d.state}`));
   });
 
 const prompts = program.command('prompts').description('The versioned texts agents are given (read-only)');

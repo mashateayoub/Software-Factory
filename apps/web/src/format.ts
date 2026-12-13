@@ -63,6 +63,33 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `${key} merged ${shortSha(String(p.mergedSha))} via ${String(p.via)}`;
     case 'pull_request.opened':
       return `${key} pull request #${String(p.number)} opened`;
+    case 'pull_request.checks': {
+      const cs = (Array.isArray(p.checks) ? p.checks : []) as Array<{ name: string; state: string }>;
+      return `${key} checks: ${cs.map((c) => `${c.name} ${c.state}`).join(', ') || 'none yet'}`;
+    }
+    case 'release.created':
+      return `release ${String(p.version)} is being prepared`;
+    case 'release.prepared':
+      return `release ${String(p.version)} ${p.ready ? 'is ready for approval' : 'is not ready: see what is missing'}`;
+    case 'release.published':
+      return `release ${String(p.version)} published as ${String(p.tag)}`;
+    case 'release.edited':
+    case 'release.rejected':
+    case 'release.failed':
+      return `release ${String(p.version ?? p.from)} ${e.type.slice(8)}${p.reason ? ` · ${String(p.reason)}` : ''}`;
+    case 'deployment.requested':
+      return `${String(p.version)} to ${String(p.environment)} awaits approval`;
+    case 'deployment.approved':
+    case 'deployment.rejected':
+      return `${String(p.version)} to ${String(p.environment)} ${e.type.slice(11)}`;
+    case 'deployment.finished':
+      return `${String(p.environment)}: ${String(p.version ?? '')} ${String(p.state).toLowerCase().replace('_', ' ')}${p.reason ? ` · ${String(p.reason)}` : ''}`;
+    case 'task.operational_plan.attached':
+      return `${key} operational plan attached`;
+    case 'task.operational_plan.approved':
+      return `${key} operational plan approved`;
+    case 'task.tests.accepted':
+      return `${key} weakened tests accepted: ${String(p.reason)}`;
     case 'job.deferred':
       return `${key} deferred: ${String(p.reason ?? '')}`;
     case 'agent.event': {

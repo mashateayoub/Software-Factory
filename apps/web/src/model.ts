@@ -68,7 +68,25 @@ export interface Project {
   name: string;
   repositoryPath: string;
   defaultBranch: string;
-  integration: { mode: 'local-merge' | 'pull-request'; remote: string; draft: boolean };
+  integration: {
+    mode: 'local-merge' | 'pull-request';
+    remote: string;
+    draft: boolean;
+    requiredChecks: string[];
+  };
+  delivery: {
+    build: string[];
+    artifacts: string[];
+    environments: Array<{
+      name: string;
+      kind: 'compose';
+      composeFile: string;
+      healthUrl: string;
+      healthTimeoutMs: number;
+      dockerContext: string;
+      envFile: string;
+    }>;
+  };
   scheduling: { autoRun: boolean };
   budget: { usd?: number; tokens?: number };
   sandbox: {
@@ -109,6 +127,8 @@ export interface Task {
     approvedBy: string | null;
     approvedAt: string | null;
   } | null;
+  /** Checks of the open pull request, as last seen on the host. */
+  checks: Array<{ name: string; state: 'pending' | 'success' | 'failure'; url: string | null }>;
   /** Tests the last change weakened and nobody accepted yet, as `kind:file:name`. */
   weakenedTests: string[];
   dependsOn: string[];
@@ -332,6 +352,41 @@ export interface Requirement {
 export interface PlanIssue {
   code: string;
   message: string;
+}
+
+export interface ReadinessCheck {
+  check: string;
+  status: 'ok' | 'failed' | 'missing' | 'note';
+  required: boolean;
+  detail: string;
+}
+export interface Release {
+  id: string;
+  version: string;
+  previousVersion: string | null;
+  state: 'PREPARING' | 'REVIEW_PENDING' | 'RELEASED' | 'REJECTED' | 'FAILED';
+  sha: string;
+  changelog: string;
+  rollback: string;
+  artifacts: Array<{ name: string; sha256: string; bytes: number }>;
+  evidence: { versionReason: string } | null;
+  readiness: ReadinessCheck[];
+  reason: string | null;
+  createdAt: string;
+}
+export interface Deployment {
+  id: string;
+  releaseId: string;
+  environment: string;
+  state: 'APPROVAL_PENDING' | 'DEPLOYING' | 'HEALTHY' | 'ROLLED_BACK' | 'FAILED' | 'REJECTED';
+  readiness: ReadinessCheck[];
+  previousReleaseId: string | null;
+  log: string;
+  reason: string | null;
+  requestedBy: string;
+  decidedBy: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
 }
 
 export interface DesignDocument {

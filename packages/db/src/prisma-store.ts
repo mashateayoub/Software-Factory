@@ -5,11 +5,16 @@ import {
   FactoryError,
   IntegrationSchema,
   SandboxSchema,
+  DeliverySchema,
   QualitySchema,
   StoredScannersSchema,
   SchedulingSchema,
   type AgentExecutionResult,
+  type Deployment,
+  type DeploymentState,
   type FactoryEvent,
+  type Release,
+  type ReleaseState,
   type GateResult,
   type PromptVersion,
   type SpecificationCheck,
@@ -31,6 +36,7 @@ import type {
   JobType,
   NewSpecification,
   NewTask,
+  ProjectPatch,
   ProjectRecord,
   PromptPins,
   PromptSeed,
@@ -75,6 +81,8 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     specificationId: r.specificationId,
     requirementIds: r.requirementIds as string[],
     planRef: r.planRef,
+    checks: r.checks as unknown as TaskRecord['checks'],
+    generated: (r.generated as unknown as TaskRecord['generated']) ?? null,
     operationalPlan: (r.operationalPlan as TaskRecord['operationalPlan']) ?? null,
     weakenedTests: r.weakenedTests as string[],
     acceptedTests: r.acceptedTests as string[],
@@ -126,6 +134,7 @@ function taskPatch(patch: Partial<TaskRecord>): Prisma.TaskUpdateInput {
   if (patch.riskReasons !== undefined) out.riskReasons = json(patch.riskReasons);
   if (patch.operationalPlan !== undefined)
     out.operationalPlan = patch.operationalPlan ? json(patch.operationalPlan) : Prisma.DbNull;
+  if (patch.checks !== undefined) out.checks = json(patch.checks);
   if (patch.weakenedTests !== undefined) out.weakenedTests = json(patch.weakenedTests);
   if (patch.acceptedTests !== undefined) out.acceptedTests = json(patch.acceptedTests);
   return out;
@@ -223,6 +232,7 @@ const toJob = (r: JobRow): JobRecord => ({
   type: r.type as JobType,
   taskId: r.taskId,
   specificationId: r.specificationId,
+  subjectId: r.subjectId,
   status: r.status,
   attempts: r.attempts,
   maxAttempts: r.maxAttempts,
@@ -264,6 +274,47 @@ const toPromptVersion = (
   createdAt: r.createdAt.toISOString(),
 });
 
+type ReleaseRow = Prisma.ReleaseGetPayload<object>;
+const toRelease = (r: ReleaseRow): Release => ({
+  ...r,
+  state: r.state as ReleaseState,
+  artifacts: r.artifacts as unknown as Release['artifacts'],
+  evidence: (r.evidence as unknown as Release['evidence']) ?? null,
+  readiness: r.readiness as unknown as Release['readiness'],
+  decidedAt: iso(r.decidedAt),
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+const releaseData = (r: Partial<Release>) => {
+  const { artifacts, evidence, readiness, decidedAt, createdAt: _, updatedAt: __, ...rest } = r;
+  return {
+    ...rest,
+    ...(artifacts ? { artifacts: json(artifacts) } : {}),
+    ...(evidence ? { evidence: json(evidence) } : {}),
+    ...(readiness ? { readiness: json(readiness) } : {}),
+    ...(decidedAt !== undefined ? { decidedAt: decidedAt ? new Date(decidedAt) : null } : {}),
+  };
+};
+type DeploymentRow = Prisma.DeploymentGetPayload<object>;
+const toDeployment = (d: DeploymentRow): Deployment => ({
+  ...d,
+  state: d.state as DeploymentState,
+  readiness: d.readiness as unknown as Deployment['readiness'],
+  decidedAt: iso(d.decidedAt),
+  finishedAt: iso(d.finishedAt),
+  createdAt: d.createdAt.toISOString(),
+  updatedAt: d.updatedAt.toISOString(),
+});
+const deploymentData = (d: Partial<Deployment>) => {
+  const { readiness, decidedAt, finishedAt, createdAt: _, updatedAt: __, ...rest } = d;
+  return {
+    ...rest,
+    ...(readiness ? { readiness: json(readiness) } : {}),
+    ...(decidedAt !== undefined ? { decidedAt: decidedAt ? new Date(decidedAt) : null } : {}),
+    ...(finishedAt !== undefined ? { finishedAt: finishedAt ? new Date(finishedAt) : null } : {}),
+  };
+};
+
 /** Retire first: the database allows one active version per template at any moment. */
 async function activatePrompt(tx: Prisma.TransactionClient, template: string, version: number) {
   await tx.promptVersion.updateMany({
@@ -297,6 +348,7 @@ export class PrismaFactoryStore implements FactoryStore {
         sandbox: json(p.sandbox),
         scanners: json(p.scanners),
         quality: json(p.quality),
+        delivery: json(p.delivery),
       },
     });
     return { ...p, id: r.id, createdAt: r.createdAt.toISOString() };
@@ -316,15 +368,11 @@ export class PrismaFactoryStore implements FactoryStore {
       sandbox: SandboxSchema.parse(r.sandbox),
       scanners: StoredScannersSchema.parse(r.scanners),
       quality: QualitySchema.parse(r.quality),
+      delivery: DeliverySchema.parse(r.delivery),
       createdAt: r.createdAt.toISOString(),
     };
   }
-  async updateProject(
-    id: string,
-    patch: Partial<
-      Pick<ProjectRecord, 'scheduling' | 'budget' | 'sandbox' | 'scanners' | 'gates' | 'quality'>
-    >,
-  ) {
+  async updateProject(id: string, patch: ProjectPatch) {
     const r = await this.prisma.project.update({
       where: { id },
       data: {
@@ -334,6 +382,8 @@ export class PrismaFactoryStore implements FactoryStore {
         ...(patch.scanners ? { scanners: json(patch.scanners) } : {}),
         ...(patch.gates ? { gates: json(patch.gates) } : {}),
         ...(patch.quality ? { quality: json(patch.quality) } : {}),
+        ...(patch.delivery ? { delivery: json(patch.delivery) } : {}),
+        ...(patch.integration ? { integration: json(patch.integration) } : {}),
       },
     });
     return this.toProject(r);
@@ -383,6 +433,8 @@ export class PrismaFactoryStore implements FactoryStore {
           planning: t.planning,
           specificationId: t.specificationId ?? null,
           requirementIds: json(t.requirementIds ?? []),
+          planRef: t.planRef ?? null,
+          generated: t.generated ? json(t.generated) : Prisma.DbNull,
           dependsOn: { create: t.dependsOn.map((d) => ({ dependsOnId: d })) },
         },
         include: TASK_INCLUDE,
@@ -873,6 +925,83 @@ export class PrismaFactoryStore implements FactoryStore {
   async appendAudit(e: FactoryEvent) {
     await this.prisma.auditEvent.create({ data: auditData(e) });
   }
+  async createRelease(r: Release, audit: FactoryEvent) {
+    const [row] = await this.prisma.$transaction([
+      this.prisma.release.create({ data: releaseData(r) as Prisma.ReleaseUncheckedCreateInput }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+    return toRelease(row);
+  }
+  async getRelease(id: string) {
+    const r = await this.prisma.release.findUnique({ where: { id } });
+    return r ? toRelease(r) : null;
+  }
+  async listReleases(projectId: string) {
+    return (await this.prisma.release.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } })).map(
+      toRelease,
+    );
+  }
+  async transitionRelease(id: string, from: ReleaseState, patch: Partial<Release>, audit: FactoryEvent) {
+    return toRelease(
+      await this.prisma.$transaction(async (tx) => {
+        const done = await tx.release.updateMany({ where: { id, state: from }, data: releaseData(patch) });
+        const row = await tx.release.findUnique({ where: { id } });
+        if (!row) throw new FactoryError('NOT_FOUND', `release ${id}`);
+        if (done.count !== 1)
+          throw new FactoryError(
+            'INVALID_TRANSITION',
+            `release ${row.version} is ${row.state}, expected ${from}`,
+          );
+        await tx.auditEvent.create({ data: auditData(audit) });
+        return row;
+      }),
+    );
+  }
+  async createDeployment(d: Deployment, audit: FactoryEvent) {
+    const [row] = await this.prisma.$transaction([
+      this.prisma.deployment.create({ data: deploymentData(d) as Prisma.DeploymentUncheckedCreateInput }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+    return toDeployment(row);
+  }
+  async getDeployment(id: string) {
+    const d = await this.prisma.deployment.findUnique({ where: { id } });
+    return d ? toDeployment(d) : null;
+  }
+  async listDeployments(projectId: string) {
+    return (
+      await this.prisma.deployment.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } })
+    ).map(toDeployment);
+  }
+  async transitionDeployment(
+    id: string,
+    from: DeploymentState,
+    patch: Partial<Deployment>,
+    audit: FactoryEvent,
+  ) {
+    try {
+      return toDeployment(
+        await this.prisma.$transaction(async (tx) => {
+          const done = await tx.deployment.updateMany({
+            where: { id, state: from },
+            data: deploymentData(patch),
+          });
+          const row = await tx.deployment.findUnique({ where: { id } });
+          if (!row) throw new FactoryError('NOT_FOUND', `deployment ${id}`);
+          if (done.count !== 1)
+            throw new FactoryError('INVALID_TRANSITION', `this deployment is ${row.state}, expected ${from}`);
+          await tx.auditEvent.create({ data: auditData(audit) });
+          return row;
+        }),
+      );
+    } catch (e) {
+      // The database itself allows one running deployment per environment.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
+        throw new FactoryError('INVALID_TRANSITION', 'another deployment to this environment is running');
+      throw e;
+    }
+  }
+
   async listPromptVersions() {
     const rows = await this.prisma.promptVersion.findMany({
       include: { promptTemplate: true },
@@ -952,11 +1081,15 @@ export class PrismaFactoryStore implements FactoryStore {
     type: JobType;
     taskId?: string;
     specificationId?: string;
+    subjectId?: string;
     idempotencyKey: string;
     maxAttempts?: number;
   }) {
-    if ((j.taskId === undefined) === (j.specificationId === undefined))
-      throw new FactoryError('VALIDATION_FAILED', 'a job belongs to exactly one task or specification');
+    if ([j.taskId, j.specificationId, j.subjectId].filter((x) => x !== undefined).length !== 1)
+      throw new FactoryError(
+        'VALIDATION_FAILED',
+        'a job belongs to exactly one task, specification or release',
+      );
     const r = await this.prisma.job.upsert({
       where: { idempotencyKey: j.idempotencyKey },
       create: {
@@ -964,6 +1097,7 @@ export class PrismaFactoryStore implements FactoryStore {
         type: j.type,
         taskId: j.taskId ?? null,
         specificationId: j.specificationId ?? null,
+        subjectId: j.subjectId ?? null,
         idempotencyKey: j.idempotencyKey,
         maxAttempts: j.maxAttempts ?? 3,
       },
