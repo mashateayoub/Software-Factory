@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   Cpu,
   Factory,
@@ -74,6 +74,20 @@ function useTheme() {
   return [dark, setDark] as const;
 }
 
+/**
+ * Load again what is shown. A first load that is still under way is not repeated by the query client, and
+ * its answer may be from before the change: then once more when it is there.
+ */
+async function refresh(qc: QueryClient, queryKey?: unknown[]) {
+  const filter = queryKey ? { queryKey } : {};
+  const loading = qc
+    .getQueryCache()
+    .findAll({ ...filter, fetchStatus: 'fetching' })
+    .some((q) => q.state.data === undefined);
+  await qc.invalidateQueries(filter);
+  if (loading) await qc.invalidateQueries(filter);
+}
+
 export function App() {
   const qc = useQueryClient();
   const [dark, setDark] = useTheme();
@@ -142,23 +156,27 @@ export function App() {
   const stream = useEventStream(pid, (e) => {
     setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, 300)));
     if (e.type === 'agent.event') return; // shown live; no refetch for high-frequency events
-    void qc.invalidateQueries({ queryKey: ['tasks', pid] });
-    void qc.invalidateQueries({ queryKey: ['approvals'] });
-    void qc.invalidateQueries({ queryKey: ['usage', pid] });
-    if (/^(?:release|deployment|project)\./.test(e.type))
-      void qc.invalidateQueries({ queryKey: ['delivery', pid] });
+    void refresh(qc, ['tasks', pid]);
+    void refresh(qc, ['approvals']);
+    void refresh(qc, ['usage', pid]);
+    if (/^(?:release|deployment|project)\./.test(e.type)) void refresh(qc, ['delivery', pid]);
     if (e.workflowId && e.type.startsWith('specification.')) {
-      void qc.invalidateQueries({ queryKey: ['specs', pid] });
-      void qc.invalidateQueries({ queryKey: ['spec', e.workflowId] });
+      void refresh(qc, ['specs', pid]);
+      void refresh(qc, ['spec', e.workflowId]);
       // Decisions become active knowledge when the approval's tasks are created, after the transition.
       if (e.type === 'specification.transitioned' || e.type === 'specification.tasks.created')
-        void qc.invalidateQueries({ queryKey: ['knowledge'] });
+        void refresh(qc, ['knowledge']);
     }
     if (e.taskId) {
-      void qc.invalidateQueries({ queryKey: ['task', e.taskId] });
-      void qc.invalidateQueries({ queryKey: ['diff', e.taskId] });
+      void refresh(qc, ['task', e.taskId]);
+      void refresh(qc, ['diff', e.taskId]);
     }
   });
+
+  // What happened before the connection was there, or while it was down, was never announced.
+  useEffect(() => {
+    if (stream === 'live') void refresh(qc);
+  }, [stream, qc]);
 
   const byId = useMemo(() => new Map((tasks.data ?? []).map((t) => [t.id, t])), [tasks.data]);
   const pending = (approvals.data ?? []).filter((a) => a.projectId === pid);
