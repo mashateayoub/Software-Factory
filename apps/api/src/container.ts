@@ -1,4 +1,5 @@
-import { homedir } from 'node:os';
+import { mkdirSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProviderId } from '@factory/contracts';
@@ -91,6 +92,8 @@ export function agentLauncher(
     throw new Error(
       `FACTORY_AGENT_ALLOWED_HOSTS must list host names, without * or ports: ${bad.join(', ')}`,
     );
+  // Adapters hand files to the CLI through here; in a container TMPDIR names a folder Docker can mount.
+  mkdirSync(tmpdir(), { recursive: true });
   return new ContainerLauncher({
     image: env.FACTORY_AGENT_IMAGE ?? 'software-factory-agent:local',
     seccompProfile: fileURLToPath(new URL('../../../docker/agent/seccomp.json', import.meta.url)),

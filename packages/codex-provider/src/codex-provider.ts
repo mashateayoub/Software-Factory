@@ -83,6 +83,28 @@ export async function readCodexModelDefaults(
   return { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
+/**
+ * In a container of its own, Codex's built-in sandbox plus one rule: commands cannot read the sign-in,
+ * neither the file nor an API key in their environment. Only a permissions profile can say that, and it
+ * replaces `--sandbox`.
+ */
+export function codexContainerPermissions(
+  signInFolder: string,
+  sandbox: 'read-only' | 'workspace-write',
+  network: boolean,
+): string[] {
+  const base = sandbox === 'workspace-write' ? ':workspace' : ':read-only';
+  const net = sandbox === 'workspace-write' && network ? ',network={enabled=true}' : '';
+  return [
+    ...['-c', 'default_permissions="factory"'],
+    // Nobody is there to ask: what the sandbox refuses stays refused.
+    ...['-c', 'approval_policy="never"'],
+    '-c',
+    `permissions.factory={extends="${base}",filesystem={"${signInFolder}/auth.json"="deny"}${net}}`,
+    ...['-c', 'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY"]'],
+  ];
+}
+
 /** Env var names Codex may legitimately need when the user authenticates with an API key. */
 const CODEX_ENV_KEYS = ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'];
 
@@ -154,7 +176,18 @@ export class CodexProvider implements AgentProvider {
   /** Start a no-op inside Codex's own sandbox (Linux only; no model call). */
   private async sandboxWorks(): Promise<boolean> {
     if (process.platform !== 'linux') return true;
-    const probe = await this.probe(['sandbox', '--', 'true']);
+    const l = this.opts.launcher;
+    // In a container the same start also proves that a command cannot read the sign-in.
+    const probe = await this.probe(
+      l
+        ? [
+            'sandbox',
+            ...['-P', 'factory', '-C', '/tmp'], // a workspace: Codex prepares folders in it
+            ...codexContainerPermissions(l.signInFolder, 'workspace-write', false),
+            ...['--', 'test', '!', '-r', `${l.signInFolder}/auth.json`],
+          ]
+        : ['sandbox', '--', 'true'],
+    );
     return probe.exitCode === 0;
   }
 
@@ -174,7 +207,8 @@ export class CodexProvider implements AgentProvider {
       };
     const r = await this.probe(['login', 'status']);
     const text = `${r.stdout}\n${r.stderr}`;
-    const authenticated = r.exitCode === 0 && /logged in/i.test(text) && !/not logged in/i.test(text);
+    const authenticated =
+      r.exitCode === 0 && /logged in|api key configured/i.test(text) && !/not logged in/i.test(text);
     const authMethod = /chatgpt/i.test(text) ? 'chatgpt' : /api key/i.test(text) ? 'api-key' : null;
     // Codex runs every execution in its sandbox; where it cannot start (e.g. a container that forbids
     // user namespaces) executions would fail, so report the provider unavailable instead of healthy.
@@ -187,8 +221,9 @@ export class CodexProvider implements AgentProvider {
         authenticated,
         authMethod,
         version: caps.version,
-        detail:
-          'codex sandbox cannot start here (user namespaces are not permitted); run the API on the host or see docs/deployment/docker.md',
+        detail: this.opts.launcher
+          ? 'the sandbox of codex does not work in the agent container, or it does not keep commands away from the sign-in; rebuild the image with `npm run agent:image`'
+          : 'codex sandbox cannot start here (user namespaces are not permitted); run the API on the host or see docs/deployment/docker.md',
         checkedAt,
       };
     return {
@@ -223,13 +258,14 @@ export class CodexProvider implements AgentProvider {
         this.binary,
         'exec',
         '--json',
-        '--sandbox',
-        sandbox,
+        ...(this.opts.launcher
+          ? codexContainerPermissions(this.opts.launcher.signInFolder, sandbox, req.policy.networkAccess)
+          : ['--sandbox', sandbox]),
         '--cd',
         req.workspacePath,
         '--ephemeral',
       ];
-      if (sandbox === 'workspace-write')
+      if (!this.opts.launcher && sandbox === 'workspace-write')
         argv.push('-c', `sandbox_workspace_write.network_access=${req.policy.networkAccess}`);
       argv.push(...this.isolation.args);
       const model = req.model ?? this.isolation.model;

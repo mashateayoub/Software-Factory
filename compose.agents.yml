@@ -1,0 +1,16 @@
+# Opt-in: real agents, each execution in a throwaway container of its own (ADR 0026).
+#   npm run agent:image
+#   docker compose -f docker-compose.yml -f compose.agents.yml up -d
+#   docker compose run --rm cli doctor      # prints how to sign in
+# The sign-ins are made for the factory, in a folder of their own; your personal ones are not mounted.
+services:
+  api:
+    environment:
+      FACTORY_AGENT_SANDBOX: container
+      FACTORY_AGENT_HOME: ${FACTORY_AGENT_HOME:-${HOME}/.config/software-factory/agents}
+      FACTORY_AGENT_ALLOWED_HOSTS: ${FACTORY_AGENT_ALLOWED_HOSTS:-}
+      # Files for an agent's container have to be in a folder that can be mounted.
+      TMPDIR: ${FACTORY_DATA_DIR:-${PWD}/var}/tmp
+    volumes:
+      - ${FACTORY_AGENT_HOME:-${HOME}/.config/software-factory/agents}:${FACTORY_AGENT_HOME:-${HOME}/.config/software-factory/agents}
+      - ${HOME}/.config/gh:/home/node/.config/gh:ro

@@ -729,3 +729,76 @@ test('add an existing repository, start a bug fix and a specification from a doc
   await dialog.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('shop');
 });
+
+test('a change that happens while a page loads, or before the live connection is made, is not missed', async ({
+  page,
+}) => {
+  const pid = await projectId(page);
+  // Other tests leave another project selected.
+  await page.getByRole('combobox', { name: 'Project' }).click();
+  await page.getByRole('option', { name: 'E2E line' }).click();
+  const create = async (title: string) => {
+    const r = await page.request.post('/specifications', {
+      data: { projectId: pid, title, idea: 'Something small' },
+    });
+    return ((await r.json()) as { id: string }).id;
+  };
+  const written = async (id: string) =>
+    expect
+      .poll(async () => JSON.stringify(await (await page.request.get(`/specifications/${id}`)).json()))
+      .toContain('"state":"REVIEW_PENDING"');
+  const open = async (title: string) => {
+    await page.getByRole('tab', { name: 'Specifications' }).click();
+    await page
+      .getByRole('navigation', { name: 'Specifications' })
+      .getByRole('button', { name: new RegExp(title) })
+      .click();
+  };
+  const shown = (title: string) =>
+    expect(
+      page.getByRole('article', { name: new RegExp(`SPEC-\\d+ ${title}`) }).getByText('Awaiting approval'),
+    ).toBeVisible({ timeout: 8_000 });
+
+  /**
+   * Opens a specification whose first answer is from before the change and arrives after it. The worker may
+   * be faster than the click; then there is nothing to miss, and another one is tried.
+   */
+  const openOutdated = async (title: string, before = async () => {}) => {
+    for (let i = 1; i <= 8; i++) {
+      const name = `${title} ${Date.now()}`;
+      await before();
+      const id = await create(name);
+      let outdated: boolean | undefined;
+      await page.route(`**/specifications/${id}`, async (route) => {
+        const response = await route.fetch();
+        if (outdated === undefined) {
+          outdated = (await response.text()).includes('"state":"DRAFTING"');
+          await written(id);
+          await new Promise((ok) => setTimeout(ok, 500));
+        }
+        await route.fulfill({ response });
+      });
+      await open(name);
+      await expect(page.getByRole('article', { name: new RegExp(`SPEC-\\d+ ${name}`) })).toBeVisible();
+      if (outdated) return name;
+    }
+    throw new Error('the worker was always faster');
+  };
+
+  await shown(await openOutdated('Slow answer'));
+
+  // Now without a live connection until the page has its outdated answer.
+  let connect = () => {};
+  const connected = new Promise<void>((ok) => (connect = ok));
+  await page.route('**/events?*', async (route) => {
+    await connected;
+    await route.continue();
+  });
+  const late = await openOutdated('Late connection', async () => {
+    await page.getByRole('tab', { name: 'Board' }).click();
+    await page.reload();
+    await expect(page.getByRole('tab', { name: 'Specifications' })).toBeVisible();
+  });
+  connect();
+  await shown(late);
+});

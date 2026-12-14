@@ -1,5 +1,6 @@
 import type { CommandEvidence } from '@factory/contracts';
 import { minimalEnv, runProcess, tail } from '@factory/provider-sdk';
+import { scannerUser } from './scanners.js';
 
 export const GITLEAKS_IMAGE = process.env.FACTORY_GITLEAKS_IMAGE ?? 'zricethezav/gitleaks:v8.28.0';
 
@@ -46,6 +47,8 @@ export async function scanPatchForSecrets(
     '-i',
     '--network',
     'none',
+    '--user',
+    scannerUser(),
     '--cap-drop',
     'ALL',
     '--security-opt',

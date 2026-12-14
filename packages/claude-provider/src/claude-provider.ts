@@ -46,6 +46,25 @@ export interface ClaudeCodeProviderOptions {
 export const CLAUDE_SANDBOX_SETTINGS = JSON.stringify({
   sandbox: { enabled: true, autoAllowBashIfSandboxed: true },
 });
+/**
+ * In a container of its own every command runs in that sandbox, also the git commands of a reviewer
+ * (`git diff --no-index` reads any file), and the sign-in is hidden from all of them. If the sandbox
+ * cannot start, nothing runs. `Read` rules cover the CLI's own file tools.
+ */
+export const claudeContainerSettings = (signInFolder: string, autoAllow: boolean) =>
+  JSON.stringify({
+    permissions: { deny: [`Read(/${signInFolder}/**)`] },
+    sandbox: {
+      enabled: true,
+      autoAllowBashIfSandboxed: autoAllow,
+      allowUnsandboxedCommands: false,
+      failIfUnavailable: true,
+      credentials: {
+        files: [{ path: signInFolder, mode: 'deny' }],
+        envVars: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'].map((name) => ({ name, mode: 'deny' })),
+      },
+    },
+  });
 /** Shell commands an implementer may never run, sandboxed or not. The factory owns git and the network. */
 export const CLAUDE_DENIED_SHELL = [
   'Bash(git commit:*)',
@@ -234,7 +253,9 @@ export class ClaudeCodeProvider implements AgentProvider {
     ];
     if (opts.restrictToolDefinitions ?? this.supportsToolsFlag)
       argv.push('--tools', [...new Set(allowed.map((t) => t.split('(')[0]!))].join(','));
-    if (sandboxedShell) argv.push('--settings', CLAUDE_SANDBOX_SETTINGS);
+    if (this.opts.launcher)
+      argv.push('--settings', claudeContainerSettings(this.opts.launcher.signInFolder, sandboxedShell));
+    else if (sandboxedShell) argv.push('--settings', CLAUDE_SANDBOX_SETTINGS);
     if (req.model) argv.push('--model', req.model);
     if (req.effort) {
       // A configured effort is never silently dropped: an older CLI without --effort refuses the run.
@@ -399,7 +420,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 }
 
-const BWRAP_PROBE = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-all', 'true'];
+const BWRAP_PROBE = ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'];
 
 /**
  * Claude Code's sandbox uses bubblewrap on Linux and the built-in Seatbelt on macOS. On Linux, an
