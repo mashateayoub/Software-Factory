@@ -1,7 +1,8 @@
 # Software Factory stack.
 #   docker compose up -d db                         # just PostgreSQL (for running the API on the host)
 #   docker compose up -d --build                    # db + migrations + API/worker/dashboard
-#   docker compose -f docker-compose.yml -f compose.providers.yml up -d   # + your Codex/Claude/gh logins
+#   docker compose -f docker-compose.yml -f compose.agents.yml up -d      # + agents, each in its own container
+#   docker compose -f docker-compose.yml -f compose.providers.yml up -d   # + agents inside the API container
 #   docker compose run --rm cli doctor              # the CLI, against the API container
 # See docs/deployment/docker.md.
 
@@ -49,15 +50,14 @@ services:
     init: true
     # Run as your user so worktrees and artifacts on the host stay yours.
     user: '${FACTORY_UID:-1000}:${FACTORY_GID:-1000}'
-    # Access to the host's Docker for gate sandboxes (see docs: this is root-equivalent on the host).
-    group_add:
-      - '${DOCKER_GID:-999}'
     environment:
       <<: *factory-env
+      # Never the Docker socket itself, which is control of the host: the guard's (ADR 0027).
+      DOCKER_HOST: unix:///run/factory-docker/docker.sock
     ports:
       - '127.0.0.1:${FACTORY_HTTP_PORT:-3100}:3100'
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - docker-guard:/run/factory-docker
       - ${FACTORY_DATA_DIR:-${PWD}/var}:${FACTORY_DATA_DIR:-${PWD}/var}
       # Repositories the factory works on, mounted at their host paths.
       - ${FACTORY_REPOS_DIR:-${HOME}/Projects}:${FACTORY_REPOS_DIR:-${HOME}/Projects}
@@ -66,6 +66,37 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      docker-guard:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The only service with the Docker socket. It starts containers for the API: without privileges, as your
+  # user, with nothing of the host but the folders below. It has no network and reads no repository.
+  docker-guard:
+    image: software-factory:local
+    build: .
+    init: true
+    # Owner of the socket, and nothing else of root.
+    user: '0:0'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges']
+    read_only: true
+    tmpfs: [/tmp]
+    network_mode: none
+    command: ['node_modules/.bin/tsx', 'apps/api/src/docker-guard.ts']
+    environment:
+      GUARD_SOCKET: /run/factory-docker/docker.sock
+      GUARD_FOLDERS: ${FACTORY_DATA_DIR:-${PWD}/var}:${FACTORY_REPOS_DIR:-${HOME}/Projects}:${FACTORY_AGENT_HOME:-${HOME}/.config/software-factory/agents}
+      GUARD_UID: ${FACTORY_UID:-1000}
+      GUARD_GID: ${FACTORY_GID:-1000}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - docker-guard:/run/factory-docker
+    healthcheck:
+      test: ['CMD', 'test', '-S', '/run/factory-docker/docker.sock']
+      interval: 2s
+      timeout: 2s
+      retries: 20
     restart: unless-stopped
 
   cli:
@@ -83,4 +114,5 @@ services:
         condition: service_healthy
 
 volumes:
+  docker-guard:
   factory-db:

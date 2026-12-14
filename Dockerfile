@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Software Factory: API + job worker + dashboard (served at /ui) + CLI, in one image.
-# The API starts throwaway gate containers through the host's Docker (socket mounted by compose).
+# The API starts throwaway containers through the Docker guard, which runs from this image too (ADR 0027).
 
 ARG NODE_IMAGE=node:20-bookworm-slim
 

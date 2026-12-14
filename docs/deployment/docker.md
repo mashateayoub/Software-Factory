@@ -1,6 +1,6 @@
 # Running the Software Factory with Docker
 
-One image (`Dockerfile`) contains the API, the job worker, the dashboard (served at `/ui`) and the `factory` CLI, plus pinned Codex, Claude Code and GitHub CLIs. `docker-compose.yml` runs PostgreSQL, a one-shot migration and the API.
+One image (`Dockerfile`) contains the API, the job worker, the dashboard (served at `/ui`) and the `factory` CLI, plus pinned Codex, Claude Code and GitHub CLIs. `docker-compose.yml` runs PostgreSQL, a one-shot migration, the Docker guard and the API.
 
 ## Quick start
 
@@ -11,16 +11,16 @@ open http://127.0.0.1:3100/ui/
 docker compose run --rm cli doctor
 ```
 
-The defaults assume your repositories live under `~/Projects` and that `/var/run/docker.sock` belongs to group 999. Set these variables (in `.env` or the shell) if that is not the case:
+The defaults assume your repositories live under `~/Projects` and that your user and group are 1000. Set these variables (in `.env` or the shell) if that is not the case:
 
-| Variable                      | Default                  | Meaning                                                                         |
-| ----------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
-| `FACTORY_REPOS_DIR`           | `~/Projects`             | Folder with the repositories the factory works on, mounted at the **same path** |
-| `FACTORY_DATA_DIR`            | `./var` of this checkout | Worktrees and artifacts, mounted at the **same path**                           |
-| `FACTORY_UID` / `FACTORY_GID` | `1000`                   | Your user, so files on the host stay yours (`id -u`, `id -g`)                   |
-| `DOCKER_GID`                  | `999`                    | Group of the Docker socket (`stat -c %g /var/run/docker.sock`)                  |
-| `FACTORY_HTTP_PORT`           | `3100`                   | Host port (bound to 127.0.0.1)                                                  |
-| `FACTORY_PROVIDERS`           | `codex,claude-code,mock` | Which providers to register                                                     |
+| Variable                      | Default                             | Meaning                                                                         |
+| ----------------------------- | ----------------------------------- | ------------------------------------------------------------------------------- |
+| `FACTORY_REPOS_DIR`           | `~/Projects`                        | Folder with the repositories the factory works on, mounted at the **same path** |
+| `FACTORY_DATA_DIR`            | `./var` of this checkout            | Worktrees and artifacts, mounted at the **same path**                           |
+| `FACTORY_UID` / `FACTORY_GID` | `1000`                              | Your user, so files on the host stay yours (`id -u`, `id -g`)                   |
+| `FACTORY_AGENT_HOME`          | `~/.config/software-factory/agents` | Sign-ins made for the factory (with `compose.agents.yml`)                       |
+| `FACTORY_HTTP_PORT`           | `3100`                              | Host port (bound to 127.0.0.1)                                                  |
+| `FACTORY_PROVIDERS`           | `codex,claude-code,mock`            | Which providers to register                                                     |
 
 ### Why identical paths
 
@@ -28,7 +28,15 @@ The API starts quality-gate sandboxes through the **host's** Docker. It passes w
 
 ## Real agents (Codex, Claude Code, GitHub)
 
-Your logins are mounted, never baked into the image:
+Recommended: every agent execution in a throwaway container of its own (ADR 0026), with sign-ins made for the factory.
+
+```bash
+npm run agent:image
+docker compose -f docker-compose.yml -f compose.agents.yml up -d
+docker compose run --rm cli doctor    # prints the sign-in commands; run them on the host
+```
+
+The older way runs the CLIs inside the API container and mounts your personal logins:
 
 ```bash
 docker compose -f docker-compose.yml -f compose.providers.yml up -d
@@ -36,7 +44,7 @@ docker compose -f docker-compose.yml -f compose.providers.yml up -d
 
 This mounts `~/.codex`, `~/.claude`, `~/.claude.json` and `~/.config/gh`. Only the provider CLIs read them; they are never passed to agents as context or environment.
 
-### Agent sandboxes inside a container
+### Agent sandboxes inside the API container
 
 Both agent CLIs sandbox their commands with bubblewrap, which needs user namespaces. Docker's default seccomp and AppArmor profiles forbid those, with these consequences:
 
@@ -50,7 +58,8 @@ Both agent CLIs sandbox their commands with bubblewrap, which needs user namespa
 
 ## Security notes
 
-- **The Docker socket is root-equivalent on the host.** The API container needs it to start gate sandboxes. Anyone who controls the API container controls the host's Docker. Keep the API bound to 127.0.0.1 (the default) and set `FACTORY_API_TOKEN` if other local users exist.
+- **The API container has no Docker socket**, because that is control of the host. The `docker-guard` service has it and starts only containers without privileges, as your user, that see only the folders above (ADR 0027). What it refuses is in `docker compose logs docker-guard`. Deploying to environments is not possible from the API container; run the API on the host for that.
+- Keep the API bound to 127.0.0.1 (the default) and set `FACTORY_API_TOKEN` if other local users exist.
 - The image runs as the unprivileged `node` user (or your UID/GID from compose).
 - `.env` files are excluded from the build context (`.dockerignore`); credentials are only ever mounted.
 

@@ -219,10 +219,9 @@ export class CodexProvider implements AgentProvider {
         authenticated,
         authMethod,
         version: caps.version,
-        detail:
-          this.opts.launcher
-            ? 'the sandbox of codex does not work in the agent container, or it does not keep commands away from the sign-in; rebuild the image with `npm run agent:image`'
-            : 'codex sandbox cannot start here (user namespaces are not permitted); run the API on the host or see docs/deployment/docker.md',
+        detail: this.opts.launcher
+          ? 'the sandbox of codex does not work in the agent container, or it does not keep commands away from the sign-in; rebuild the image with `npm run agent:image`'
+          : 'codex sandbox cannot start here (user namespaces are not permitted); run the API on the host or see docs/deployment/docker.md',
         checkedAt,
       };
     return {

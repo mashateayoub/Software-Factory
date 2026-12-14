@@ -74,7 +74,7 @@ export async function materialize(
 }
 
 /** Never root, even when the factory is: these images have no unprivileged user we can name. */
-function scannerUser(): string {
+export function scannerUser(): string {
   const uid = process.getuid?.();
   const gid = process.getgid?.();
   return uid !== undefined && gid !== undefined && uid !== 0 ? `${uid}:${gid}` : '65534:65534';

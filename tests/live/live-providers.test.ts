@@ -1,6 +1,7 @@
 /**
  * LIVE provider smoke tests — consume real Codex / Claude Code quota.
  * Run only with FACTORY_LIVE_TESTS=1 (npm run test:live). Results are recorded in .factory/PROJECT_STATE.md.
+ * With FACTORY_AGENT_SANDBOX=container the CLIs run in their own containers, signed in for the factory.
  */
 import { describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -18,6 +19,7 @@ import {
   ProviderRegistry,
 } from '@factory/orchestration';
 import { WorkspaceManager, git } from '@factory/workspace-manager';
+import { agentLauncher } from '../../apps/api/src/container.js';
 import { createTinyRepo } from '../support/harness.js';
 
 const live = process.env.FACTORY_LIVE_TESTS === '1';
@@ -26,7 +28,13 @@ async function liveRun(implementer: ProviderId, reviewer: ProviderId) {
   const repo = await createTinyRepo();
   const store = new InMemoryFactoryStore();
   const bus = new EventBus();
-  const providers = new ProviderRegistry([new CodexProvider(), new ClaudeCodeProvider()]);
+  const launcher = agentLauncher(process.env, store, bus);
+  const where = launcher ? { launcher } : {};
+  const providers = new ProviderRegistry([new CodexProvider(where), new ClaudeCodeProvider(where)]);
+  for (const p of [implementer, reviewer]) {
+    const health = await providers.health(p);
+    if (health.status !== 'healthy') throw new Error(`${p}: ${health.detail}`);
+  }
   const orchestrator = new Orchestrator({
     store,
     providers,
@@ -66,6 +74,7 @@ async function liveRun(implementer: ProviderId, reviewer: ProviderId) {
   const done = await service.runNow(task.id);
   const detail = await service.taskDetail(task.id);
   const summary = {
+    where: launcher?.description ?? 'host',
     implementer,
     reviewer,
     state: done.state,
