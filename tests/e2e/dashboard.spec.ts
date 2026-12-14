@@ -734,6 +734,9 @@ test('a change that happens while a page loads, or before the live connection is
   page,
 }) => {
   const pid = await projectId(page);
+  // Other tests leave another project selected.
+  await page.getByRole('combobox', { name: 'Project' }).click();
+  await page.getByRole('option', { name: 'E2E line' }).click();
   const create = async (title: string) => {
     const r = await page.request.post('/specifications', {
       data: { projectId: pid, title, idea: 'Something small' },
