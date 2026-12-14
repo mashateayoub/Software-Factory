@@ -182,6 +182,7 @@ export class CodexProvider implements AgentProvider {
       l
         ? [
             'sandbox',
+            ...['-C', '/tmp'], // a workspace: Codex prepares folders in it
             ...codexContainerPermissions(l.signInFolder, 'workspace-write', false),
             ...['--', 'test', '!', '-r', `${l.signInFolder}/auth.json`],
           ]

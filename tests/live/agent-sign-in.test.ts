@@ -85,6 +85,11 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
         extraEnv: { ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: 'http://127.0.0.1:8099' },
       });
 
+    it('Codex with a sign-in is healthy: its sandbox starts and hides the file', async () => {
+      const codex = new CodexProvider({ launcher: scripted([]) });
+      expect(await codex.healthCheck()).toMatchObject({ status: 'healthy', authMethod: 'api-key' });
+    });
+
     it.each(['implement', 'review'] as const)('Codex, %s', async (mode) => {
       const codex = new CodexProvider({
         launcher: scripted(
