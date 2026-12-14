@@ -182,7 +182,7 @@ export class CodexProvider implements AgentProvider {
       l
         ? [
             'sandbox',
-            ...['-C', '/tmp'], // a workspace: Codex prepares folders in it
+            ...['-P', 'factory', '-C', '/tmp'], // a workspace: Codex prepares folders in it
             ...codexContainerPermissions(l.signInFolder, 'workspace-write', false),
             ...['--', 'test', '!', '-r', `${l.signInFolder}/auth.json`],
           ]
@@ -207,7 +207,8 @@ export class CodexProvider implements AgentProvider {
       };
     const r = await this.probe(['login', 'status']);
     const text = `${r.stdout}\n${r.stderr}`;
-    const authenticated = r.exitCode === 0 && /logged in/i.test(text) && !/not logged in/i.test(text);
+    const authenticated =
+      r.exitCode === 0 && /logged in|api key configured/i.test(text) && !/not logged in/i.test(text);
     const authMethod = /chatgpt/i.test(text) ? 'chatgpt' : /api key/i.test(text) ? 'api-key' : null;
     // Codex runs every execution in its sandbox; where it cannot start (e.g. a container that forbids
     // user namespaces) executions would fail, so report the provider unavailable instead of healthy.

@@ -122,6 +122,18 @@ describe.skipIf(!live)('live providers (opt-in, consumes quota)', () => {
   );
 
   it(
+    'Codex alone: implements, and another session of it reviews',
+    async () => {
+      const { done, detail } = await liveRun('codex', 'codex');
+      expect(detail.executions.map((e) => `${e.provider} ${e.mode} ${e.status}`)).toEqual(
+        expect.arrayContaining(['codex implement succeeded', 'codex review succeeded']),
+      );
+      expect(['APPROVAL_PENDING', 'BLOCKED']).toContain(done.state);
+    },
+    25 * 60_000,
+  );
+
+  it(
     'Claude Code implements → Codex reviews',
     async () => {
       const { done, detail } = await liveRun('claude-code', 'codex');
