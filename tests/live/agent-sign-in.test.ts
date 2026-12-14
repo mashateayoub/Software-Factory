@@ -15,6 +15,9 @@ import { makeRequest } from '../support/request.js';
 
 const path = (p: string) => fileURLToPath(new URL(`../../${p}`, import.meta.url));
 const SERVER = readFileSync(path('tests/fixtures/fake-model/server.mjs'), 'utf8');
+const START = `node --input-type=module -e "$1" & shift
+until curl -s --noproxy '*' -o /dev/null http://127.0.0.1:8099; do sleep 0.1; done
+exec env -u FAKE_MODEL_STEPS NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 "$@"`;
 const FILE = 'SECRET-IN-FILE';
 const KEY = 'SECRET-IN-ENVIRONMENT';
 
@@ -55,8 +58,7 @@ function scripted(steps: Step[], extraArgs: string[] = []): AgentLauncher {
       return {
         env: box.env,
         close: () => box.close(),
-        argv: ([cli, ...rest]) =>
-          box.argv(['node', '--input-type=module', '-e', SERVER, '--', cli!, ...extraArgs, ...rest]),
+        argv: ([cli, ...rest]) => box.argv(['sh', '-c', START, 'sh', SERVER, cli!, ...extraArgs, ...rest]),
       };
     },
   };

@@ -1,7 +1,6 @@
 // Plays the model for a real agent CLI, so that tests use no quota: asks for every command in
-// FAKE_MODEL_STEPS, then answers with everything the CLI sent back. Runs inside the agent container and
-// starts the CLI given as arguments. Speaks just enough of both streaming APIs.
-import { spawn } from 'node:child_process';
+// FAKE_MODEL_STEPS, then answers with everything the CLI sent back. Runs inside the agent container,
+// next to the CLI. Speaks just enough of both streaming APIs.
 import { createServer } from 'node:http';
 
 const steps = JSON.parse(process.env.FAKE_MODEL_STEPS);
@@ -77,9 +76,4 @@ const server = createServer((req, res) => {
     res.end();
   });
 });
-server.listen(8099, '127.0.0.1', () => {
-  const [command, ...args] = process.argv.slice(1); // started with node -e
-  const env = { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' };
-  delete env.FAKE_MODEL_STEPS;
-  spawn(command, args, { stdio: 'inherit', env }).on('exit', (code) => process.exit(code ?? 1));
-});
+server.listen(8099, '127.0.0.1');
