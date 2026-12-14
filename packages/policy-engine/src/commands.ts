@@ -14,6 +14,7 @@ export const FORBIDDEN_PROVIDER_ARGS = [
   /^--yolo$/i,
   /^--full-auto$/i,
   /sandbox_mode\s*=\s*"?danger-full-access/i,
+  /:danger-(full-access|no-sandbox)/i,
 ];
 
 export function assertProviderArgvSafe(argv: readonly string[]): void {

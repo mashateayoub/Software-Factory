@@ -39,7 +39,7 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')(
       });
       for (const argv of [
         ['codex', 'sandbox', '--', 'true'],
-        ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-all', 'true'],
+        ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'],
       ])
         expect((await launcher().probe('codex', argv, {})).exitCode).toBe(0);
       // With its own sandbox working, Claude Code gives an implementer a shell.

@@ -19,6 +19,8 @@ import { minimalEnv, runProcess, type ProcessOutcome } from './process.js';
 /** What an adapter needs to start its CLI somewhere other than directly on the host. */
 export interface AgentLauncher {
   readonly description: string;
+  /** Where the CLI finds its sign-in. Adapters keep the commands of an agent out of it. */
+  readonly signInFolder: string;
   /** How a person signs the CLI in for executions here. */
   signIn(provider: ProviderId, command: string): string;
   /** A short command without a workspace: version, help, sign-in status. */
@@ -79,6 +81,7 @@ export const agentSignInFolder = (home: string, provider: ProviderId) => {
 };
 
 const AGENT_HOME = '/home/agent';
+const SIGN_IN_FOLDER = '/agent-sign-in';
 const PROXY_PORT = 3128;
 
 /**
@@ -145,6 +148,7 @@ async function commonGitDir(workspace: string): Promise<string | null> {
 
 export class ContainerLauncher implements AgentLauncher {
   readonly description: string;
+  readonly signInFolder = SIGN_IN_FOLDER;
   private readonly o: Required<Omit<ContainerLauncherOptions, 'onBlocked'>> &
     Pick<ContainerLauncherOptions, 'onBlocked'>;
 
@@ -212,6 +216,9 @@ export class ContainerLauncher implements AgentLauncher {
       ...['--security-opt', `seccomp=${this.o.seccompProfile}`],
       // The default AppArmor profile forbids the mounts the CLIs' own sandboxes make in their namespace.
       ...['--security-opt', 'apparmor=unconfined'],
+      // The kernel allows a new /proc, which hides the CLI's process from its commands, only where nothing
+      // of the old one is covered. What Docker covers belongs to root, and the agent is never root.
+      ...['--security-opt', 'systempaths=unconfined'],
       '--read-only',
       ...['--tmpfs', `/tmp:mode=1777,size=1g`],
       ...['--tmpfs', `${AGENT_HOME}:uid=${uid},gid=${gid},mode=700,size=512m`],
@@ -222,8 +229,8 @@ export class ContainerLauncher implements AgentLauncher {
       ...['--env', `HOME=${AGENT_HOME}`],
       ...(signIn
         ? [
-            ...['--env', `${signIn.variable}=/agent-sign-in`],
-            ...['--mount', `type=bind,source=${signIn.path},target=/agent-sign-in`],
+            ...['--env', `${signIn.variable}=${SIGN_IN_FOLDER}`],
+            ...['--mount', `type=bind,source=${signIn.path},target=${SIGN_IN_FOLDER}`],
           ]
         : []),
       // By name only: the value is read from the environment of the docker client.
