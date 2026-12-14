@@ -1,6 +1,6 @@
 # ADR 0026 — Agent CLIs in a container of their own
 
-- **Status:** Accepted as an option (2026-12-13). The default stays `host` until a signed-in run of both CLIs in the container has been made and recorded.
+- **Status:** Accepted as an option (2026-12-13). The default stays `host` until a signed-in run of both CLIs in the container has been made and recorded. Codex: made on 2026-12-14, it implemented and another session of it reviewed (`live-providers.test.ts`, "Codex alone"). Claude Code: not made, it is not signed in for the factory.
 
 ## Context
 
