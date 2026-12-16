@@ -61,7 +61,7 @@ docker run --rm --network "$net" --user 1001:1001 --group-add "$sock_gid" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$shared:$shared" -e TMPDIR="$shared" -e HOME="$shared" \
   -e DATABASE_URL="postgresql://factory:factory@$db:5432/factory?schema=public" \
   -e FACTORY_LIVE_TESTS=0 -e CI=true -e FACTORY_REQUIRE_SANDBOX_TESTS=1 \
-  "$image" bash -c 'npx vitest run --configLoader runner packages/quality-gates/test/sandbox.test.ts tests/integration/sandboxed-gates.test.ts tests/integration/sandboxed-checks.test.ts tests/integration/agent-sandbox.test.ts tests/integration/docker-guard.test.ts tests/integration/cli-package.test.ts'
+  "$image" bash -c 'npx vitest run --configLoader runner packages/quality-gates/test/sandbox.test.ts tests/integration/sandboxed-gates.test.ts tests/integration/sandboxed-checks.test.ts tests/integration/agent-sandbox.test.ts tests/integration/docker-guard.test.ts tests/integration/dependency-lock.test.ts tests/integration/cli-package.test.ts'
 echo "== dashboard end-to-end (Playwright, Chromium)"
 run 'npm run -s test:e2e'
 echo "== dependency audit (production, report only)"

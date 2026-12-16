@@ -221,6 +221,27 @@ export async function writeLockfile(
   });
 }
 
+/**
+ * The lockfile for changed manifests, starting from the current one so that what was already resolved
+ * stays as it is. Agents work without network and cannot do this themselves; without it `npm ci` refuses
+ * every change that adds a dependency. Returns null when npm keeps the lockfile as it is.
+ */
+export async function refreshLockfile(
+  files: ReadonlyArray<{ path: string; content: string }>,
+  lock: string,
+  opts: ScanOptions & { image: string },
+): Promise<string | null> {
+  return withScratch(opts, async (dir) => {
+    for (const f of [...files, { path: 'package-lock.json', content: lock }]) {
+      await mkdir(dirname(join(dir, f.path)), { recursive: true });
+      await writeFile(join(dir, f.path), f.content);
+    }
+    await runNpm(dir, ['install'], opts);
+    const next = await readFile(join(dir, 'package-lock.json'), 'utf8');
+    return next === lock ? null : next;
+  });
+}
+
 export interface UpdatedFiles {
   files: Array<{ path: string; content: string }>;
   from: Record<string, string>;
