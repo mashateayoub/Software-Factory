@@ -23,6 +23,9 @@ describe('redactSecrets', () => {
     ['password: "s3cr3tvalue"', 's3cr3tvalue'],
     ['POSTGRES_PASSWORD=$ecretvalue', 'ecretvalue'],
     ['postgres://app:pa55word@db:5432/app', 'pa55word'],
+    ['password: ${DB_PASS:-hunter2hunter2}', 'hunter2'],
+    ['password:?abc123secret', 'abc123secret'],
+    ['postgres://app:${PW:-pa55word}@db/app', 'pa55word'],
   ])('still redacts %s', (input, leaked) => expect(redactSecrets(input)).not.toContain(leaked));
   it.each([
     'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}',
