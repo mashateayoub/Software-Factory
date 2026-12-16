@@ -9,7 +9,7 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/(\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, '$1[REDACTED]'],
   [
     // `${VAR}` and Compose's `${VAR:?message}` name a value; they are not one. A default (`${VAR:-value}`) is redacted.
-    /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*(?:=|(?<!\$\{[A-Za-z_]\w*):|:(?!\?))\s*)("?)(?!\$\{[A-Za-z_]\w*(?::?\?[^}]*)?\})[^\s"']{4,}\2/gi,
+    /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*(?:=|(?<!\$\{[A-Za-z_]\w*):|:(?!\?))\s*)("?)(?!\$\{[A-Za-z_]\w*(?::?\?[^}]*)?\}\2(?=$|[\s"']))[^\s"']{4,}\2/gi,
     '$1$2[REDACTED]$2',
   ],
   [/(postgres(?:ql)?:\/\/[^:\s/]+:)(?!\$\{[A-Za-z_]\w*\}@)[^@\s]+@/gi, '$1[REDACTED]@'],

@@ -25,12 +25,15 @@ describe('redactSecrets', () => {
     ['postgres://app:pa55word@db:5432/app', 'pa55word'],
     ['password: ${DB_PASS:-hunter2hunter2}', 'hunter2'],
     ['password:?abc123secret', 'abc123secret'],
+    ['password: ${DB_PREFIX}hunter2hunter2', 'hunter2'],
+    ['password: "${DB_PREFIX}hunter2hunter2"', 'hunter2'],
     ['postgres://app:${PW:-pa55word}@db/app', 'pa55word'],
   ])('still redacts %s', (input, leaked) => expect(redactSecrets(input)).not.toContain(leaked));
   it.each([
     'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}',
     'DATABASE_URL: postgres://taskhub:${POSTGRES_PASSWORD}@db:5432/taskhub',
     'password: ${DB_PASSWORD}',
+    'password: "${DB_PASSWORD}"',
   ])('keeps the variable reference in %s', (input) => expect(redactSecrets(input)).toBe(input));
   it('leaves normal text alone', () =>
     expect(redactSecrets('all 3 tests passed')).toBe('all 3 tests passed'));
