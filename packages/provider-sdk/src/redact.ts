@@ -8,10 +8,11 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_JWT]'],
   [/(\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, '$1[REDACTED]'],
   [
-    /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[=:]\s*)("?)[^\s"']{4,}\2/gi,
+    // `KEY:?message` (Compose's required-variable form) and `${VAR}` references name a value; they are not one.
+    /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*(?:=|:(?!\?))\s*)("?)(?!\$\{)[^\s"']{4,}\2/gi,
     '$1$2[REDACTED]$2',
   ],
-  [/(postgres(?:ql)?:\/\/[^:\s/]+:)[^@\s]+@/gi, '$1[REDACTED]@'],
+  [/(postgres(?:ql)?:\/\/[^:\s/]+:)(?!\$\{)[^@\s]+@/gi, '$1[REDACTED]@'],
 ];
 
 /** Remove credential-looking values before anything is logged or persisted. */
