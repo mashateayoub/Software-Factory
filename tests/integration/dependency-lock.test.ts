@@ -8,6 +8,7 @@ import {
   CORRECT_MATH,
   MULTIPLY_TEST,
   approve,
+  changesRequired,
   createHarness,
   implReport,
   multiplyTask,
@@ -94,5 +95,40 @@ describe.skipIf(!dockerOk)('a change that declares a new dependency', () => {
     expect(event.payload).toMatchObject({ changed: false });
     expect(String(event.payload.error)).toMatch(/npm could not resolve/);
     expect((await git(h.repo, ['show', `${detail.task.branch}:package-lock.json`])).stdout).toBe(LOCK);
+  });
+
+  it('keeps the dependency through a repair, and an agent cannot write the lockfile itself', async () => {
+    const tampered = LOCK.replace('"requires": true', '"requires": true, "tampered": true');
+    const h = await createHarness({
+      sandbox: { mode: 'container', setup: ['npm', 'ci'] },
+      config: { maxRepairCycles: 1 },
+      implement: (_req, i) => ({
+        edits:
+          i === 0
+            ? [
+                { path: 'package.json', content: manifest({ ms: '2.1.3' }) },
+                { path: 'package-lock.json', content: tampered },
+                { path: 'src/math.js', content: CORRECT_MATH },
+                { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+              ]
+            : [{ path: 'src/math.js', content: CORRECT_MATH }],
+        structuredOutput: implReport(),
+      }),
+      review: (req, i) => ({
+        structuredOutput: i === 0 ? changesRequired() : approve(req.acceptanceCriteria),
+      }),
+    });
+    await withLockfile(h.repo);
+    const task = await h.service.createTask(
+      multiplyTask(h.projectId, { allowedPaths: ['src/**', 'test/**', 'package.json'] }),
+      'test',
+    );
+    const done = await h.service.runNow(task.id);
+    expect(done).toMatchObject({ state: 'APPROVAL_PENDING', reviewCycles: 1 });
+    const detail = await h.service.taskDetail(task.id);
+    const text = (await git(h.repo, ['show', `${detail.task.branch}:package-lock.json`])).stdout;
+    expect(text).not.toContain('tampered');
+    expect(JSON.parse(text).packages['node_modules/ms']).toMatchObject({ version: '2.1.3' });
+    expect(detail.audit.some((e) => e.type === 'policy.violation')).toBe(false);
   });
 });
