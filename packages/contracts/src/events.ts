@@ -28,6 +28,7 @@ export const FACTORY_EVENT_TYPES = [
   'task.rework.requested',
   'task.escalated',
   'policy.violation',
+  'dependencies.locked',
   'approval.requested',
   'approval.granted',
   'approval.rejected',
