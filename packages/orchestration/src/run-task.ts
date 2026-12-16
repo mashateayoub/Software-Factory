@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, appendFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   FactoryError,
@@ -1165,6 +1165,7 @@ class TaskRun {
       if (result.status !== 'succeeded') await this.deps.workspaces.resetToHead(this.ws!);
       await this.stopOnFailure(result, 'implementation', executionId);
 
+      await this.restoreLockfile();
       const diff = await this.deps.workspaces.diff(this.ws!);
       const violations = checkFileScope(
         diff.files.map((f) => f.path),
@@ -1211,6 +1212,27 @@ class TaskRun {
    * what was added. If npm cannot resolve it, the lockfile stays as it is and the gates show npm's error
    * to the repair.
    */
+  /**
+   * package-lock.json is the factory's unless the task may change it: back to the baseline's before the
+   * scope check, then written again from the manifests. A repair therefore keeps a dependency an earlier
+   * cycle declared, and no agent decides what the lockfile resolves to.
+   */
+  private async restoreLockfile() {
+    const path = 'package-lock.json';
+    if (!checkFileScope([path], this.task.allowedPaths).length) return;
+    const ws = this.ws!;
+    const base = await git(ws.path, ['cat-file', '-e', `${ws.baselineSha}:${path}`], { allowFailure: true });
+    if (base.exitCode === 0) {
+      const same = await git(ws.path, ['diff', '--quiet', ws.baselineSha, '--', path], {
+        allowFailure: true,
+      });
+      if (same.exitCode !== 0) await git(ws.path, ['checkout', ws.baselineSha, '--', path]);
+    } else {
+      await git(ws.path, ['rm', '-q', '--cached', '--ignore-unmatch', '--', path]);
+      await rm(join(ws.path, path), { force: true });
+    }
+  }
+
   private async lockDependencies(
     files: ReadonlyArray<{ path: string; status: string }>,
     executionId: string,
