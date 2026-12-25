@@ -440,7 +440,7 @@ project
         `tasks ${t.completedTasks} of ${t.tasks} completed  repairs ${t.repairs}  decisions of people ${t.decisions}`,
       );
       console.log(
-        `executions ${t.executions} (${t.failedExecutions} failed)  cost $${t.costUsd}  tokens ${t.tokens}  time ${t.minutes} min`,
+        `executions ${t.executions} (${t.failedExecutions} failed)  cost $${t.costUsd}  tokens ${t.tokens}  time ${t.minutes} min${t.untimedExecutions ? ` (${t.untimedExecutions} without a usable time)` : ''}`,
       );
       console.log(`most tasks worked on at once: ${t.tasksAtOnce}`);
       table(r.usage);

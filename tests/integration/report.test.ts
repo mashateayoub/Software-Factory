@@ -70,4 +70,24 @@ describe('execution report of a project', () => {
     expect(tasksAtOnce([run('a', 0, 5), run('a', 1, 4), run('b', 4, 9), run('c', 8, 9)])).toBe(2);
     expect(tasksAtOnce([])).toBe(0);
   });
+
+  it('does not count a time that runs backwards, and says how many it left out', async () => {
+    const h = await createHarness({
+      implement: () => ({
+        edits: [{ path: 'src/math.js', content: CORRECT_MATH }],
+        structuredOutput: implReport(),
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'owner');
+    await h.service.runNow(t.id);
+    const list = h.store.listExecutions.bind(h.store);
+    h.store.listExecutions = async (id) =>
+      (await list(id)).map((e) =>
+        e.mode === 'implement' ? { ...e, startedAt: '2999-01-01T00:00:00.000Z' } : e,
+      );
+    const { totals } = await h.service.projectReport(h.projectId);
+    expect(totals.untimedExecutions).toBe(1);
+    expect(totals.minutes).toBeGreaterThanOrEqual(0);
+  });
 });

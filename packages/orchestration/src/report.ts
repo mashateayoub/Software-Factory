@@ -57,6 +57,8 @@ export interface ExecutionReport {
     tokens: number;
     /** Sum of execution times. Executions that ran side by side both count. */
     minutes: number;
+    /** Executions without a usable time. They are not in `minutes`. */
+    untimedExecutions: number;
     /** The most tasks that had an agent running at the same moment. */
     tasksAtOnce: number;
     tasks: number;
@@ -110,8 +112,24 @@ function decision(e: FactoryEvent): string | null {
   return DECISIONS[e.type] ?? null;
 }
 
-const minutesOf = (e: ExecutionRecord) =>
-  e.finishedAt ? (Date.parse(e.finishedAt) - Date.parse(e.startedAt)) / 60_000 : 0;
+/** Null when the times cannot be used: still running, or the clock of the machine was set back meanwhile. */
+function minutesOf(e: Pick<ExecutionRecord, 'startedAt' | 'finishedAt'>): number | null {
+  if (!e.finishedAt) return null;
+  const ms = Date.parse(e.finishedAt) - Date.parse(e.startedAt);
+  return ms < 0 ? null : ms / 60_000;
+}
+/** Not simply the first and last event: the clock can be set back between two events. */
+function period(audit: readonly FactoryEvent[]): ExecutionReport['period'] {
+  const first = audit[0];
+  if (!first) return null;
+  let from = first.at;
+  let to = first.at;
+  for (const { at } of audit) {
+    if (at < from) from = at;
+    if (at > to) to = at;
+  }
+  return { from, to };
+}
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
 function usageLines(executions: readonly ExecutionRecord[]): UsageLine[] {
@@ -132,7 +150,7 @@ function usageLines(executions: readonly ExecutionRecord[]): UsageLine[] {
     if (e.result && e.result.status !== 'succeeded') line.failed++;
     if (usage?.costUsd !== undefined) line.costUsd = (line.costUsd ?? 0) + usage.costUsd;
     line.tokens += (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
-    line.minutes += minutesOf(e);
+    line.minutes += minutesOf(e) ?? 0;
     lines.set(id, line);
   }
   return [...lines.values()]
@@ -150,10 +168,10 @@ export function tasksAtOnce(
 ): number {
   const steps = executions
     .flatMap((e) =>
-      e.taskId && e.finishedAt
+      e.taskId && minutesOf(e) !== null
         ? [
             { at: Date.parse(e.startedAt), task: e.taskId, change: 1 },
-            { at: Date.parse(e.finishedAt), task: e.taskId, change: -1 },
+            { at: Date.parse(e.finishedAt!), task: e.taskId, change: -1 },
           ]
         : [],
     )
@@ -241,7 +259,7 @@ export async function executionReport(
   const sum = (of: (l: UsageLine) => number) => usage.reduce((n, l) => n + of(l), 0);
   return {
     project: { id: project.id, name: project.name },
-    period: audit.length ? { from: audit[0]!.at, to: audit.at(-1)!.at } : null,
+    period: period(audit),
     totals: {
       executions: executions.length,
       failedExecutions: sum((l) => l.failed),
@@ -254,6 +272,7 @@ export async function executionReport(
         sum((l) => l.minutes),
         1,
       ),
+      untimedExecutions: executions.filter((e) => minutesOf(e) === null).length,
       tasksAtOnce: tasksAtOnce(executions),
       tasks: tasks.length,
       completedTasks: tasks.filter((t) => t.state === 'COMPLETED').length,
