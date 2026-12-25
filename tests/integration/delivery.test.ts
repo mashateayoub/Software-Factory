@@ -431,6 +431,15 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
     expect((await save(['dist', 'docs/dist', 'out.tar'])).delivery.artifacts).toHaveLength(3);
   });
 
+  it('a build command that the policy would refuse is not saved', async () => {
+    const h = await setup();
+    const save = (build: string[]) =>
+      h.service.updateProject(h.projectId, { delivery: { build, artifacts: [], environments: [] } }, 'me');
+    await expect(save(['npm run build'])).rejects.toThrow(/would never run: executable "npm run build"/);
+    await expect(save(['npm', 'install', 'left-pad'])).rejects.toThrow(/would never run/);
+    expect((await save(['npm', 'run', 'build'])).delivery.build).toEqual(['npm', 'run', 'build']);
+  });
+
   it('links left by a build or a repository never lead to files of this machine', async () => {
     const mine = join(tmp, 'mine.json');
     writeFileSync(mine, '{"private":true}');

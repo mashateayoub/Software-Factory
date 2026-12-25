@@ -8,7 +8,7 @@ export interface HumanDecision {
   at: string;
   actor: string;
   what: string;
-  /** The task, specification or release it was about (null: the project). */
+  /** The task, specification, release or settings it was about. */
   subject: string | null;
   note: string | null;
 }
@@ -206,10 +206,7 @@ export async function executionReport(
     store.listDeployments(projectId),
     store.listAudit({ projectId, limit: auditLimit }),
   ]);
-  const names = new Map<string, string>([
-    ...tasks.map((t) => [t.id, t.key] as const),
-    ...specifications.map((s) => [s.id, s.key] as const),
-  ]);
+  const names = new Map(tasks.map((t) => [t.id, t.key]));
   const repairs = new Map<string, number>();
   for (const e of audit)
     if (e.type === 'task.rework.requested' && e.taskId)
@@ -250,10 +247,13 @@ export async function executionReport(
     if (!what) return [];
     const subject =
       names.get(e.taskId ?? '') ??
-      names.get(String(e.payload.specificationId ?? '')) ??
-      text(e.payload.key) ??
+      text(e.payload.specification) ??
+      // Which settings; their values can be private paths.
+      (e.type === 'project.updated' ? Object.keys(e.payload).join(', ') : null) ??
       text(e.payload.version);
-    return [{ at: e.at, actor: e.actor, what, subject, note: text(e.payload.note) }];
+    return [
+      { at: e.at, actor: e.actor, what, subject, note: text(e.payload.note) ?? text(e.payload.reason) },
+    ];
   });
   const usage = usageLines(executions);
   const sum = (of: (l: UsageLine) => number) => usage.reduce((n, l) => n + of(l), 0);

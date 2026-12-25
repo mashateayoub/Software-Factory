@@ -116,6 +116,25 @@ describe('readiness', () => {
     expect(blockers(evidence(), release, { artifacts: ['dist'], build: true, tests: true })).toEqual([
       'Build',
     ]);
+    const refused = releaseReadiness(
+      release,
+      evidence({
+        build: {
+          name: 'build',
+          argv: ['make'],
+          exitCode: null,
+          durationMs: 0,
+          timedOut: false,
+          stdoutTail: '',
+          stderrTail: 'first line\npolicy: "make" is not allowed\n',
+        },
+      }),
+      { ...none, build: true },
+    );
+    expect(refused.find((c) => c.check === 'Build')).toMatchObject({
+      status: 'failed',
+      detail: 'the build failed: policy: "make" is not allowed',
+    });
     const byHand = releaseReadiness(
       release,
       evidence({ entries: [entry({ reviewed: false, subject: 'quick fix' })] }),
