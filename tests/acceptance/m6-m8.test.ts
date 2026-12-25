@@ -630,7 +630,10 @@ describe('#82 the reference application, built with Codex and Claude Code (recor
 
   it('point 16: a release was approved, and staging was healthy with it', () => {
     const healthy = run.deployments.find((d) => d.environment === 'staging' && d.state === 'HEALTHY');
-    expect(run.releases.find((r) => r.version === healthy?.version)?.state).toBe('RELEASED');
+    // The first try was rejected and has the same version: the readiness check had found a vulnerability.
+    expect(run.releases.filter((r) => r.version === healthy?.version).map((r) => r.state)).toContain(
+      'RELEASED',
+    );
     const decisions = run.decisions.map((d) => d.what);
     expect(decisions).toEqual(expect.arrayContaining(['approved a release', 'approved a deployment']));
   });
