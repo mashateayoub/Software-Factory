@@ -1,5 +1,6 @@
 import type { FactoryEvent, ProviderId, TaskState } from '@factory/contracts';
 import { FactoryError } from '@factory/contracts';
+import { currentSpecification } from './specification-view.js';
 import type { ExecutionRecord, FactoryStore } from './store.js';
 
 /** What a person did, as the audit trail recorded it. */
@@ -35,6 +36,17 @@ export interface ReportTask {
   gates: { passed: number; failed: number };
   pullRequest: string | null;
 }
+export interface ReportSpecification {
+  key: string;
+  title: string;
+  state: string;
+  runs: number;
+  /** What the version in force holds: the person's edit, if there is one. */
+  requirements: number;
+  decisions: number;
+  endpoints: number;
+  tasks: number;
+}
 export interface ExecutionReport {
   project: { id: string; name: string };
   period: { from: string; to: string } | null;
@@ -45,13 +57,15 @@ export interface ExecutionReport {
     tokens: number;
     /** Sum of execution times. Executions that ran side by side both count. */
     minutes: number;
+    /** The most tasks that had an agent running at the same moment. */
+    tasksAtOnce: number;
     tasks: number;
     completedTasks: number;
     repairs: number;
     decisions: number;
   };
   usage: UsageLine[];
-  specifications: Array<{ key: string; title: string; state: string; runs: number }>;
+  specifications: ReportSpecification[];
   tasks: ReportTask[];
   releases: Array<{ version: string; state: string; sha: string }>;
   deployments: Array<{ environment: string; version: string | null; state: string }>;
@@ -128,6 +142,32 @@ function usageLines(executions: readonly ExecutionRecord[]): UsageLine[] {
       minutes: round(l.minutes, 1),
     }))
     .sort((a, b) => `${a.provider} ${a.mode}`.localeCompare(`${b.provider} ${b.mode}`));
+}
+
+/** The most tasks with a running agent at one moment. Two agents of one task count once. */
+export function tasksAtOnce(
+  executions: ReadonlyArray<Pick<ExecutionRecord, 'taskId' | 'startedAt' | 'finishedAt'>>,
+): number {
+  const steps = executions
+    .flatMap((e) =>
+      e.taskId && e.finishedAt
+        ? [
+            { at: Date.parse(e.startedAt), task: e.taskId, change: 1 },
+            { at: Date.parse(e.finishedAt), task: e.taskId, change: -1 },
+          ]
+        : [],
+    )
+    // One that ends when another starts is not running beside it.
+    .sort((a, b) => a.at - b.at || a.change - b.change);
+  const running = new Map<string, number>();
+  let most = 0;
+  for (const s of steps) {
+    const n = (running.get(s.task) ?? 0) + s.change;
+    if (n > 0) running.set(s.task, n);
+    else running.delete(s.task);
+    most = Math.max(most, running.size);
+  }
+  return most;
 }
 
 /**
@@ -214,18 +254,26 @@ export async function executionReport(
         sum((l) => l.minutes),
         1,
       ),
+      tasksAtOnce: tasksAtOnce(executions),
       tasks: tasks.length,
       completedTasks: tasks.filter((t) => t.state === 'COMPLETED').length,
       repairs: reported.reduce((n, t) => n + t.repairs, 0),
       decisions: decisions.length,
     },
     usage,
-    specifications: specifications.map((s) => ({
-      key: s.key,
-      title: s.title,
-      state: s.state,
-      runs: s.runNumber,
-    })),
+    specifications: specifications.map((s) => {
+      const { product, design } = currentSpecification(s);
+      return {
+        key: s.key,
+        title: s.title,
+        state: s.state,
+        runs: s.runNumber,
+        requirements: product?.requirements.length ?? 0,
+        decisions: design?.decisions.length ?? 0,
+        endpoints: design?.api.length ?? 0,
+        tasks: s.createdTaskIds.length,
+      };
+    }),
     tasks: reported,
     releases: releases.map((r) => ({ version: r.version, state: r.state, sha: r.sha })),
     deployments: deployments.map((d) => ({

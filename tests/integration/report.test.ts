@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { executionReport } from '@factory/orchestration';
+import { executionReport, tasksAtOnce } from '@factory/orchestration';
 import {
   CORRECT_MATH,
   approve,
@@ -38,6 +38,7 @@ describe('execution report of a project', () => {
       tasks: 1,
       completedTasks: 0,
       failedExecutions: 0,
+      tasksAtOnce: 1,
     });
     // Two implementations with a cost; the reviewer reports none, which is said and not counted as zero.
     expect(r.usage.find((l) => l.mode === 'implement')).toMatchObject({ executions: 2, costUsd: 1 });
@@ -57,5 +58,16 @@ describe('execution report of a project', () => {
     await expect(h.service.projectReport('00000000-0000-4000-8000-000000000000')).rejects.toThrow(
       /not found/,
     );
+  });
+
+  it('counts the tasks that were worked on at once, not the agents of one task', () => {
+    const run = (taskId: string | null, from: number, to: number | null) => ({
+      taskId,
+      startedAt: new Date(from * 1000).toISOString(),
+      finishedAt: to === null ? null : new Date(to * 1000).toISOString(),
+    });
+    expect(tasksAtOnce([run('a', 0, 5), run('a', 1, 4), run('b', 5, 9), run(null, 0, 9)])).toBe(1);
+    expect(tasksAtOnce([run('a', 0, 5), run('a', 1, 4), run('b', 4, 9), run('c', 8, 9)])).toBe(2);
+    expect(tasksAtOnce([])).toBe(0);
   });
 });

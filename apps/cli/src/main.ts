@@ -442,7 +442,9 @@ project
       console.log(
         `executions ${t.executions} (${t.failedExecutions} failed)  cost $${t.costUsd}  tokens ${t.tokens}  time ${t.minutes} min`,
       );
+      console.log(`most tasks worked on at once: ${t.tasksAtOnce}`);
       table(r.usage);
+      table(r.specifications);
       table(
         r.tasks.map((x: Json) => ({
           key: x.key,
