@@ -8,6 +8,8 @@ export interface CodexParseState {
   files: Map<string, 'created' | 'modified' | 'deleted'>;
   usage?: Usage;
   errors: string[];
+  /** Codex reported how its turn ended (completed, failed or an error). */
+  turnEnded?: boolean;
 }
 
 export const newCodexState = (): CodexParseState => ({ commands: [], files: new Map(), errors: [] });
@@ -38,6 +40,7 @@ export function parseCodexLine(
       state.sessionId = str(ev.thread_id);
       return [{ ...base, type: 'log', level: 'info', text: `codex thread ${state.sessionId ?? '?'}` }];
     case 'turn.completed': {
+      state.turnEnded = true;
       const u = obj(ev.usage);
       if (!u) return [];
       state.usage = {
@@ -50,6 +53,7 @@ export function parseCodexLine(
     }
     case 'turn.failed':
     case 'error': {
+      state.turnEnded = true;
       const msg = str(obj(ev.error)?.message) ?? str(ev.message) ?? JSON.stringify(ev).slice(0, 500);
       state.errors.push(msg);
       return [{ ...base, type: 'log', level: 'error', text: msg }];

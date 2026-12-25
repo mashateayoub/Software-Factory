@@ -188,6 +188,23 @@ describe('M4 scheduling', () => {
     expect((await h.service.runNow(second.id)).state).toBe('APPROVAL_PENDING');
   });
 
+  it('a retry starts the new run by itself when the project has auto-run on, and only then', async () => {
+    const h = await harness();
+    for (const autoRun of [false, true]) {
+      await h.service.updateProject(h.projectId, { scheduling: { autoRun: false } }, 'lead');
+      const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+      await h.service.runNow(task.id);
+      const [approval] = await h.store.listApprovals({ status: 'pending' });
+      await h.service.decideApproval(approval!.id, 'reject', 'lead', 'again');
+      await h.service.updateProject(h.projectId, { scheduling: { autoRun } }, 'lead');
+      await h.service.retryTask(task.id, 'lead');
+      const started = (await h.store.listAudit({ taskId: task.id, limit: 100 })).filter(
+        (e) => e.type === 'job.enqueued' && e.payload.reason === 'retry',
+      );
+      expect(started).toHaveLength(autoRun ? 1 : 0);
+    }
+  });
+
   it('changing one project setting leaves the others untouched', async () => {
     const h = await harness();
     await h.service.updateProject(h.projectId, { scheduling: { autoRun: true } }, 'lead');

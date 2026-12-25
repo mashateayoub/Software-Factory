@@ -383,8 +383,14 @@ export class CodexProvider implements AgentProvider {
           retryable: true,
         },
       };
-    // Stopped from outside (e.g. the host shutting down): retry, not a failure.
-    if (interruptedBySignal(o))
+    // Stopped from outside (e.g. the host shutting down): retry, not a failure. Codex handles SIGTERM itself
+    // and then exits 1 without saying how its turn ended.
+    const stoppedMidTurn =
+      o.exitCode === 1 &&
+      state.sessionId !== undefined &&
+      !state.turnEnded &&
+      classifyCliFailure(o.stderr) === 'PROVIDER_PROCESS_FAILED';
+    if (interruptedBySignal(o) || stoppedMidTurn)
       return {
         ...common,
         status: 'failed',
