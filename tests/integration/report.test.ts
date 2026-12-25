@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { executionReport } from '@factory/orchestration';
+import {
+  CORRECT_MATH,
+  approve,
+  changesRequired,
+  createHarness,
+  implReport,
+  multiplyTask,
+} from '../support/harness.js';
+
+describe('execution report of a project', () => {
+  it('adds up usage, repairs and findings, and lists each decision of a person', async () => {
+    let reviews = 0;
+    const h = await createHarness({
+      implement: (req) => ({
+        edits: [{ path: 'src/math.js', content: `${CORRECT_MATH}// ${req.executionId}\n` }],
+        structuredOutput: implReport(),
+        usage: { source: 'reported', inputTokens: 100, outputTokens: 10, costUsd: 0.5 },
+      }),
+      review: (req) => ({
+        structuredOutput: reviews++ === 0 ? changesRequired() : approve(req.acceptanceCriteria),
+        usage: { source: 'reported', inputTokens: 20, outputTokens: 5, costUsd: undefined },
+      }),
+    });
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'owner');
+    await h.service.runNow(t.id);
+    const [first] = await h.service.listApprovals({ taskId: t.id, status: 'pending' });
+    await h.service.decideApproval(first!.id, 'reject', 'owner', 'use another name');
+    await h.service.retryTask(t.id, 'owner', 'again');
+
+    const r = await h.service.projectReport(h.projectId);
+    const used = (await h.service.projectUsage(h.projectId)).usage;
+    expect(r.totals).toMatchObject({
+      executions: used.executions,
+      costUsd: used.costUsd,
+      tokens: used.tokens,
+      tasks: 1,
+      completedTasks: 0,
+      failedExecutions: 0,
+    });
+    // Two implementations with a cost; the reviewer reports none, which is said and not counted as zero.
+    expect(r.usage.find((l) => l.mode === 'implement')).toMatchObject({ executions: 2, costUsd: 1 });
+    expect(r.usage.find((l) => l.mode === 'review')).toMatchObject({ costUsd: null, tokens: 50 });
+    expect(r.tasks[0]).toMatchObject({
+      key: t.key,
+      runs: 2,
+      findings: { [changesRequired().findings[0]!.severity]: 1 },
+    });
+    expect(r.tasks[0]!.repairs).toBeGreaterThanOrEqual(1);
+    expect(r.decisions.map((d) => [d.actor, d.what, d.subject, d.note])).toEqual([
+      ['owner', 'rejected a change', t.key, 'use another name'],
+      ['owner', 'retried a task', t.key, 'again'],
+    ]);
+    expect(r.auditTruncated).toBe(false);
+    expect((await executionReport(h.store, h.projectId, 3)).auditTruncated).toBe(true);
+    await expect(h.service.projectReport('00000000-0000-4000-8000-000000000000')).rejects.toThrow(
+      /not found/,
+    );
+  });
+});

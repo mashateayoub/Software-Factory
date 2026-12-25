@@ -1,0 +1,239 @@
+import type { FactoryEvent, ProviderId, TaskState } from '@factory/contracts';
+import { FactoryError } from '@factory/contracts';
+import type { ExecutionRecord, FactoryStore } from './store.js';
+
+/** What a person did, as the audit trail recorded it. */
+export interface HumanDecision {
+  at: string;
+  actor: string;
+  what: string;
+  /** The task, specification or release it was about (null: the project). */
+  subject: string | null;
+  note: string | null;
+}
+export interface UsageLine {
+  provider: ProviderId;
+  mode: string;
+  executions: number;
+  failed: number;
+  /** Null when the provider reports no cost (Codex reports tokens only). */
+  costUsd: number | null;
+  tokens: number;
+  minutes: number;
+}
+export interface ReportTask {
+  key: string;
+  title: string;
+  risk: string;
+  state: TaskState;
+  implementer: ProviderId | null;
+  reviewer: ProviderId | null;
+  runs: number;
+  repairs: number;
+  /** Findings of the independent reviews, by severity. */
+  findings: Record<string, number>;
+  gates: { passed: number; failed: number };
+  pullRequest: string | null;
+}
+export interface ExecutionReport {
+  project: { id: string; name: string };
+  period: { from: string; to: string } | null;
+  totals: {
+    executions: number;
+    failedExecutions: number;
+    costUsd: number;
+    tokens: number;
+    /** Sum of execution times. Executions that ran side by side both count. */
+    minutes: number;
+    tasks: number;
+    completedTasks: number;
+    repairs: number;
+    decisions: number;
+  };
+  usage: UsageLine[];
+  specifications: Array<{ key: string; title: string; state: string; runs: number }>;
+  tasks: ReportTask[];
+  releases: Array<{ version: string; state: string; sha: string }>;
+  deployments: Array<{ environment: string; version: string | null; state: string }>;
+  decisions: HumanDecision[];
+  /** True when the audit trail is longer than what was read: the oldest decisions are missing. */
+  auditTruncated: boolean;
+}
+
+/** Actors of steps the factory takes by itself. */
+const FACTORY_ACTORS: ReadonlySet<string> = new Set([
+  'orchestrator',
+  'factory',
+  'job-worker',
+  'scheduler',
+  'pr-sync',
+]);
+const DECISIONS: Readonly<Record<string, string>> = {
+  'approval.granted': 'approved a change',
+  'approval.rejected': 'rejected a change',
+  'specification.edited': 'edited a specification',
+  'task.operational_plan.attached': 'wrote an operational plan',
+  'task.operational_plan.approved': 'approved an operational plan',
+  'project.updated': 'changed the project settings',
+  'release.edited': 'edited a release',
+  'release.approved': 'approved a release',
+  'release.rejected': 'rejected a release',
+  'deployment.approved': 'approved a deployment',
+  'deployment.rejected': 'rejected a deployment',
+};
+const SPECIFICATION: Readonly<Record<string, string>> = {
+  APPROVED: 'approved a specification',
+  REJECTED: 'rejected a specification',
+  DRAFTING: 'asked for a specification again',
+};
+
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+
+function decision(e: FactoryEvent): string | null {
+  if (FACTORY_ACTORS.has(e.actor)) return null;
+  if (e.type === 'task.transitioned') return e.payload.newRun === undefined ? null : 'retried a task';
+  if (e.type === 'specification.transitioned') return SPECIFICATION[String(e.payload.to)] ?? null;
+  return DECISIONS[e.type] ?? null;
+}
+
+const minutesOf = (e: ExecutionRecord) =>
+  e.finishedAt ? (Date.parse(e.finishedAt) - Date.parse(e.startedAt)) / 60_000 : 0;
+const round = (n: number, digits: number) => Number(n.toFixed(digits));
+
+function usageLines(executions: readonly ExecutionRecord[]): UsageLine[] {
+  const lines = new Map<string, UsageLine>();
+  for (const e of executions) {
+    const id = `${e.provider} ${e.mode}`;
+    const line = lines.get(id) ?? {
+      provider: e.provider,
+      mode: e.mode,
+      executions: 0,
+      failed: 0,
+      costUsd: null,
+      tokens: 0,
+      minutes: 0,
+    };
+    const usage = e.result?.usage;
+    line.executions++;
+    if (e.result && e.result.status !== 'succeeded') line.failed++;
+    if (usage?.costUsd !== undefined) line.costUsd = (line.costUsd ?? 0) + usage.costUsd;
+    line.tokens += (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+    line.minutes += minutesOf(e);
+    lines.set(id, line);
+  }
+  return [...lines.values()]
+    .map((l) => ({
+      ...l,
+      costUsd: l.costUsd === null ? null : round(l.costUsd, 4),
+      minutes: round(l.minutes, 1),
+    }))
+    .sort((a, b) => `${a.provider} ${a.mode}`.localeCompare(`${b.provider} ${b.mode}`));
+}
+
+/**
+ * What a project took to build: usage, repairs, findings and every decision of a person. Everything is read
+ * from what the factory stored while it worked; nothing is estimated.
+ */
+export async function executionReport(
+  store: FactoryStore,
+  projectId: string,
+  auditLimit = 100_000,
+): Promise<ExecutionReport> {
+  const project = await store.getProject(projectId);
+  if (!project) throw new FactoryError('NOT_FOUND', `project ${projectId} not found`);
+  const [tasks, specifications, releases, deployments, audit] = await Promise.all([
+    store.listTasks({ projectId }),
+    store.listSpecifications({ projectId }),
+    store.listReleases(projectId),
+    store.listDeployments(projectId),
+    store.listAudit({ projectId, limit: auditLimit }),
+  ]);
+  const names = new Map<string, string>([
+    ...tasks.map((t) => [t.id, t.key] as const),
+    ...specifications.map((s) => [s.id, s.key] as const),
+  ]);
+  const repairs = new Map<string, number>();
+  for (const e of audit)
+    if (e.type === 'task.rework.requested' && e.taskId)
+      repairs.set(e.taskId, (repairs.get(e.taskId) ?? 0) + 1);
+
+  const executions: ExecutionRecord[] = [];
+  for (const s of specifications) executions.push(...(await store.listSpecificationExecutions(s.id)));
+  const reported: ReportTask[] = [];
+  for (const t of tasks) {
+    const [own, reviews, gates] = await Promise.all([
+      store.listExecutions(t.id),
+      store.listReviews(t.id),
+      store.listGateResults(t.id),
+    ]);
+    executions.push(...own);
+    const findings: Record<string, number> = {};
+    for (const f of reviews.flatMap((r) => r.review.findings))
+      findings[f.severity] = (findings[f.severity] ?? 0) + 1;
+    reported.push({
+      key: t.key,
+      title: t.title,
+      risk: t.risk,
+      state: t.state,
+      implementer: t.implementerProvider,
+      reviewer: t.reviewerProvider,
+      runs: t.runNumber,
+      repairs: repairs.get(t.id) ?? 0,
+      findings,
+      gates: {
+        passed: gates.filter((g) => g.result.status === 'PASSED').length,
+        failed: gates.filter((g) => g.result.status === 'FAILED').length,
+      },
+      pullRequest: t.pullRequestUrl,
+    });
+  }
+  const decisions = audit.flatMap((e): HumanDecision[] => {
+    const what = decision(e);
+    if (!what) return [];
+    const subject =
+      names.get(e.taskId ?? '') ??
+      names.get(String(e.payload.specificationId ?? '')) ??
+      text(e.payload.key) ??
+      text(e.payload.version);
+    return [{ at: e.at, actor: e.actor, what, subject, note: text(e.payload.note) }];
+  });
+  const usage = usageLines(executions);
+  const sum = (of: (l: UsageLine) => number) => usage.reduce((n, l) => n + of(l), 0);
+  return {
+    project: { id: project.id, name: project.name },
+    period: audit.length ? { from: audit[0]!.at, to: audit.at(-1)!.at } : null,
+    totals: {
+      executions: executions.length,
+      failedExecutions: sum((l) => l.failed),
+      costUsd: round(
+        sum((l) => l.costUsd ?? 0),
+        4,
+      ),
+      tokens: sum((l) => l.tokens),
+      minutes: round(
+        sum((l) => l.minutes),
+        1,
+      ),
+      tasks: tasks.length,
+      completedTasks: tasks.filter((t) => t.state === 'COMPLETED').length,
+      repairs: reported.reduce((n, t) => n + t.repairs, 0),
+      decisions: decisions.length,
+    },
+    usage,
+    specifications: specifications.map((s) => ({
+      key: s.key,
+      title: s.title,
+      state: s.state,
+      runs: s.runNumber,
+    })),
+    tasks: reported,
+    releases: releases.map((r) => ({ version: r.version, state: r.state, sha: r.sha })),
+    deployments: deployments.map((d) => ({
+      environment: d.environment,
+      version: releases.find((r) => r.id === d.releaseId)?.version ?? null,
+      state: d.state,
+    })),
+    decisions,
+    auditTruncated: audit.length >= auditLimit,
+  };
+}

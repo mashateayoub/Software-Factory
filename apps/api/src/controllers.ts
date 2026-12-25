@@ -149,6 +149,11 @@ export class ProjectsController {
   usage(@Param('id') id: string) {
     return this.svc.projectUsage(id);
   }
+  /** What the project took to build: usage, repairs, findings and every decision of a person. */
+  @Get(':id/report')
+  report(@Param('id') id: string) {
+    return this.svc.projectReport(id);
+  }
   /** Project knowledge (conventions, decisions, skills, lessons). */
   /** Propose a CI pipeline made from the project's gates; it is reviewed and approved like any change. */
   @Post(':id/pipeline')

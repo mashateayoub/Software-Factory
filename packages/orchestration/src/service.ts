@@ -59,6 +59,7 @@ import { assembleContext } from './context.js';
 import { toMaterials } from './materials.js';
 import { currentSpecification } from './specification-view.js';
 import { traceDocument, traceSource, traceSpecification } from './trace.js';
+import { executionReport } from './report.js';
 import {
   specificationCheckJobKey,
   specificationJobKey,
@@ -244,6 +245,11 @@ export class FactoryService {
   async projectUsage(id: string) {
     const project = await this.getProject(id);
     return { budget: project.budget, usage: await this.store.projectUsage(id) };
+  }
+
+  /** What the project took to build: usage, repairs, findings and every decision of a person. */
+  projectReport(id: string) {
+    return executionReport(this.store, id);
   }
 
   /**
