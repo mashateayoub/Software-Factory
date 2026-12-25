@@ -1,7 +1,7 @@
 # Next actions (highest value first)
 
-1. **Build the reference application with the factory (#82).** Live providers, small specifications, a record of every point where a person had to step in.
-2. **One signed-in run of both CLIs in the agent container (#45):** `npm run agent:image`, set `FACTORY_AGENT_SANDBOX=container`, sign both in with the commands `factory doctor` prints, then run one small task. When it works, make it the default.
+1. **Fix what the reference application showed (#82).** First #160 (a rate limit fails the task), #164 (merged results are never tested) and #165 (owner decisions do not reach the tasks); then #161, #162, #163 and #166.
+2. **Optional: one signed-in run of Claude Code in the agent container (from #45, closed):** `npm run agent:image`, set `FACTORY_AGENT_SANDBOX=container`, sign both in with the commands `factory doctor` prints, then run one small task. When it works, make it the default.
 3. **M9** (#13): evaluation, comparison of prompts and skills, and improvement from outcomes.
 4. **M10** (#33).
 

@@ -2,7 +2,7 @@
 
 An engineering platform that orchestrates **OpenAI Codex** and **Anthropic Claude Code** through interchangeable provider adapters, under deterministic, human-governed workflows.
 
-> **Status:** milestones 0 to 8 are built and tested ([audit](docs/acceptance/m6-m8.md)). Not yet proven in practice: a complete product built with live providers (#82), and signed-in agents in their own container (#45). M9 and M10 are planned as GitHub issues.
+> **Status:** milestones 0 to 8 are built and tested ([audit](docs/acceptance/m6-m8.md)). The factory built a complete small product with live providers ([report](docs/acceptance/reference-app.md)). Not proven in practice: Claude Code signed in in its own container (#45). M9 and M10 are planned as GitHub issues.
 
 ## What works today
 

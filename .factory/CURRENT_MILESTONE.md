@@ -2,10 +2,9 @@
 
 **Built and tested:** M0–M8. Every deliverable of M6, M7 and M8 in the roadmap has a test ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-13).
 
-**Still open before M8 is proven in practice:**
+**Proven in practice:** the factory built the reference application with live providers, up to a healthy staging release (#82, [report](../docs/acceptance/reference-app.md), 2026-12-25). Claude approved on the owner's instruction; the owner's own check of the application is still to be done.
 
-- #82: build the reference application with live providers. It needs quota and a person's approvals.
-- #45: one signed-in run of both CLIs in the agent container, then make it the default.
+**Accepted as it is:** agents in containers stay an option. Claude Code has not run signed in there (#45, closed 2026-12-14).
 
 What was added on 2026-12-13, with its decision record:
 
@@ -13,4 +12,4 @@ What was added on 2026-12-13, with its decision record:
 - **M8:** detailed designs with diagrams and contracts, stories, design review, traceability (ADR 0022); pipelines, releases and staging (ADR 0023); maintenance workflows and intake (ADR 0024).
 - **M6:** skills, knowledge versions and expiry, code context by symbol, generated instruction files (ADR 0025).
 
-**Next:** #82, then M9 (#13) and M10 (#33).
+**Next:** the factory problems that #82 showed (#160 to #166), then M9 (#13) and M10 (#33).

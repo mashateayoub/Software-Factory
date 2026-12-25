@@ -14,7 +14,13 @@ import { architectureViolations, indexCommit } from '@factory/code-index';
 import { ArchitecturePolicySchema, DEFAULT_QUALITY, NO_EXTRA } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { componentDiagram, entityDiagram, openApi, riskRequirement } from '@factory/domain';
-import { JobWorker, MaintenanceWorkflow, ProjectMemory, makeEvent } from '@factory/orchestration';
+import {
+  JobWorker,
+  MaintenanceWorkflow,
+  ProjectMemory,
+  makeEvent,
+  type ExecutionReport,
+} from '@factory/orchestration';
 import { CodexProvider } from '@factory/codex-provider';
 import { ContainerLauncher, buildPrompt } from '@factory/provider-sdk';
 import type { PullRequestHost } from '@factory/workspace-manager';
@@ -398,6 +404,17 @@ describe('M8 complete lifecycle', () => {
     }
     const { tasks } = await h.service.approveSpecification(spec.id, 'owner');
     expect(tasks.map((t) => t.task.planRef).sort()).toEqual(design.tasks.map((t) => t.ref).sort());
+    const report = await h.service.projectReport(h.projectId);
+    expect(report.specifications).toEqual([
+      expect.objectContaining({
+        key: 'SPEC-001',
+        state: 'APPROVED',
+        requirements: richProduct.requirements.length,
+        endpoints: design.api.length,
+        tasks: tasks.length,
+      }),
+    ]);
+    expect(report.decisions).toMatchObject([{ what: 'approved a specification', subject: 'SPEC-001' }]);
   });
 
   it('CI/CD: a pipeline is generated for a project, and a failing one keeps a task from completing', async () => {
@@ -516,6 +533,17 @@ describe('M8 complete lifecycle', () => {
     bad = second.version;
     expect(await deploy(second.id)).toBe('ROLLED_BACK');
     expect(running()).toBe(first.version);
+    const report = await h.service.projectReport(h.projectId);
+    expect(report.deployments.map((d) => `${d.version} ${d.state}`).sort()).toEqual(
+      [`${first.version} HEALTHY`, `${second.version} ROLLED_BACK`].sort(),
+    );
+    expect(report.decisions.map((d) => [d.what, d.subject])).toEqual([
+      ['changed the project settings', 'delivery'],
+      ['approved a release', first.version],
+      ['approved a deployment', first.version],
+      ['approved a release', second.version],
+      ['approved a deployment', second.version],
+    ]);
     vi.unstubAllEnvs();
   });
 
@@ -548,5 +576,70 @@ describe('M8 complete lifecycle', () => {
     expect(t.workflow).toEqual({ id: 'bug-fix', version: 1 });
     expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
     expect(JSON.stringify((await h.service.taskDetail(t.id)).gates)).toContain('do not show the bug');
+  });
+});
+
+/**
+ * #82 is proven by a run with the real providers, which a test cannot repeat: it took hours and quota. Claude
+ * gave the approvals on the owner's instruction, not the owner (docs/acceptance/reference-app.md).
+ * `reference-app.json` is the unedited output of `factory project report --json` for that run. These tests check
+ * that the record shows the points of the original prompt (§38); they start no agent.
+ */
+describe('#82 the reference application, built with Codex and Claude Code (recorded run)', () => {
+  const run = JSON.parse(
+    readFileSync(join(root, 'tests/acceptance/reference-app.json'), 'utf8'),
+  ) as ExecutionReport;
+  const total = (count: (t: ExecutionReport['tasks'][number]) => number) =>
+    run.tasks.reduce((n, t) => n + count(t), 0);
+
+  it('points 1 to 5: ideas became requirements, architecture, API contracts and a backlog', () => {
+    expect(run.specifications.length).toBeGreaterThan(0);
+    for (const s of run.specifications) {
+      expect(s, s.key).toMatchObject({ state: 'APPROVED' });
+      expect(s.requirements, s.key).toBeGreaterThan(0);
+      expect(s.decisions, s.key).toBeGreaterThan(0);
+    }
+    expect(run.specifications.some((s) => s.endpoints > 0)).toBe(true);
+    // One task was added by hand, for a vulnerability that the check before the release found.
+    expect(run.specifications.reduce((n, s) => n + s.tasks, 0)).toBe(run.tasks.length - 1);
+  });
+
+  it('points 7 to 9: both real providers wrote and reviewed code, on several tasks at once', () => {
+    expect(new Set(run.usage.map((l) => l.provider))).toEqual(new Set(['codex', 'claude-code']));
+    for (const provider of ['codex', 'claude-code'] as const)
+      for (const mode of ['implement', 'review'])
+        expect(run.usage.find((l) => l.provider === provider && l.mode === mode)?.tokens).toBeGreaterThan(0);
+    expect(run.totals.tasksAtOnce).toBeGreaterThan(1);
+  });
+
+  it('points 10 to 14: gates, independent review, repairs and a pull request for every task', () => {
+    for (const t of run.tasks) {
+      expect(t.state, t.key).toBe('COMPLETED');
+      expect(t.gates.passed, t.key).toBeGreaterThan(0);
+      expect(t.reviewer, t.key).not.toBeNull();
+      expect(t.reviewer, t.key).not.toBe(t.implementer);
+      expect(t.pullRequest, t.key).toMatch(/\/pull\/\d+$/);
+    }
+    expect(total((t) => (t.findings.high ?? 0) + (t.findings.medium ?? 0))).toBeGreaterThan(0);
+    expect(run.totals.repairs).toBeGreaterThan(0);
+    // A gate that never stops anything proves nothing.
+    expect(total((t) => t.gates.failed)).toBeGreaterThan(0);
+    const approved = run.decisions.filter((d) => d.what === 'approved a change').map((d) => d.subject);
+    for (const t of run.tasks) expect(approved, t.key).toContain(t.key);
+  });
+
+  it('point 16: a release was approved, and staging was healthy with it', () => {
+    const healthy = run.deployments.find((d) => d.environment === 'staging' && d.state === 'HEALTHY');
+    expect(run.releases.find((r) => r.version === healthy?.version)?.state).toBe('RELEASED');
+    const decisions = run.decisions.map((d) => d.what);
+    expect(decisions).toEqual(expect.arrayContaining(['approved a release', 'approved a deployment']));
+  });
+
+  it('point 17: the report gives cost, tokens, time, repairs and every decision', () => {
+    expect(run.auditTruncated).toBe(false);
+    for (const n of ['costUsd', 'tokens', 'minutes', 'repairs'] as const)
+      expect(run.totals[n], n).toBeGreaterThan(0);
+    expect(run.decisions.length).toBe(run.totals.decisions);
+    for (const d of run.decisions) expect(d.actor).not.toBe('');
   });
 });
