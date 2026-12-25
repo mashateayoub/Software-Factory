@@ -4,7 +4,7 @@ TaskHub is a task management application: sign-in, organizations, projects, role
 
 ![The board of a project in TaskHub](images/reference-app-board.png)
 
-**Who decided.** The owner asked Claude to act as the approver, in a separate factory instance. So the 80 decisions below were made by Claude on the owner's instruction, under the name `claude-for-owner`. They show that the factory stops and waits for a decision. They do not show that a person read the result. The owner's own check of the application is still to be done.
+**Who decided.** The owner asked Claude to act as the approver, in a separate factory instance. Of the 95 decisions below, Claude made 81 on the owner's instruction: 79 under the name `claude-for-owner` and 2 without a name (`local-user`). The other 14 were made in the dashboard by somebody else, who confirmed 14 lessons from earlier reviews as project knowledge. So the record shows that the factory stops and waits for a decision. It does not show that a person read the result. The owner's own check of the application is still to be done.
 
 **The record.** [`tests/acceptance/reference-app.json`](../../tests/acceptance/reference-app.json) is the unedited output of `factory project report <id> --json`. The #82 tests in `m6-m8.test.ts` check it. They start no agent and prove nothing beyond what the record shows.
 
@@ -84,6 +84,7 @@ Each review counts its own findings, so one that was still open in the next revi
 | Decision                        | Times |
 | ------------------------------- | ----: |
 | approved a change               |    24 |
+| changed project knowledge       |    14 |
 | changed the project settings    |    13 |
 | retried a task                  |    13 |
 | asked for a specification again |     6 |
@@ -93,6 +94,7 @@ Each review counts its own findings, so one that was still open in the next revi
 | wrote an operational plan       |     2 |
 | approved an operational plan    |     2 |
 | rejected a change               |     2 |
+| added project knowledge         |     1 |
 | rejected a release              |     1 |
 | approved a release              |     1 |
 | approved a deployment           |     1 |

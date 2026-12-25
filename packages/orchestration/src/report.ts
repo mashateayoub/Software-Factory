@@ -90,6 +90,11 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'specification.edited': 'edited a specification',
   'task.operational_plan.attached': 'wrote an operational plan',
   'task.operational_plan.approved': 'approved an operational plan',
+  'task.tests.accepted': 'accepted removed or weakened tests',
+  'knowledge.created': 'added project knowledge',
+  'knowledge.updated': 'changed project knowledge',
+  'knowledge.confirmed': 'confirmed project knowledge',
+  'knowledge.deleted': 'deleted project knowledge',
   'project.updated': 'changed the project settings',
   'release.edited': 'edited a release',
   'release.approved': 'approved a release',
@@ -101,13 +106,17 @@ const SPECIFICATION: Readonly<Record<string, string>> = {
   APPROVED: 'approved a specification',
   REJECTED: 'rejected a specification',
   DRAFTING: 'asked for a specification again',
+  CANCELLED: 'cancelled a specification',
 };
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
 
 function decision(e: FactoryEvent): string | null {
   if (FACTORY_ACTORS.has(e.actor)) return null;
-  if (e.type === 'task.transitioned') return e.payload.newRun === undefined ? null : 'retried a task';
+  if (e.type === 'task.transitioned') {
+    if (e.payload.to === 'CANCELLED') return 'cancelled a task';
+    return e.payload.newRun === undefined ? null : 'retried a task';
+  }
   if (e.type === 'specification.transitioned') return SPECIFICATION[String(e.payload.to)] ?? null;
   return DECISIONS[e.type] ?? null;
 }
@@ -250,7 +259,8 @@ export async function executionReport(
       text(e.payload.specification) ??
       // Which settings; their values can be private paths.
       (e.type === 'project.updated' ? Object.keys(e.payload).join(', ') : null) ??
-      text(e.payload.version);
+      text(e.payload.version) ??
+      text(e.payload.title);
     return [
       { at: e.at, actor: e.actor, what, subject, note: text(e.payload.note) ?? text(e.payload.reason) },
     ];

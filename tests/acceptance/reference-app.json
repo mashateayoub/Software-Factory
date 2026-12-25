@@ -18,7 +18,7 @@
     "tasks": 24,
     "completedTasks": 24,
     "repairs": 34,
-    "decisions": 80
+    "decisions": 95
   },
   "usage": [
     {
@@ -671,6 +671,13 @@
       "note": null
     },
     {
+      "at": "2026-12-16T09:57:34.126Z",
+      "actor": "claude-for-owner",
+      "what": "added project knowledge",
+      "subject": "Integration tests are named 'integration: ...'",
+      "note": null
+    },
+    {
       "at": "2026-12-16T09:57:42.764Z",
       "actor": "claude-for-owner",
       "what": "changed the project settings",
@@ -1033,6 +1040,104 @@
       "what": "approved a specification",
       "subject": "SPEC-004",
       "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-25T11:32:50.014Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Membership removal samples the injected clock before acquiring the organization lock and checking removal authority.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:50.794Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: The task list accepts an unknown filter when the query starts with an extra question mark.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:51.500Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: Project creation and rename accept request fields beyond the contract’s only accepted field, name.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:52.098Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: PATCH validates the body before checking whether the project belongs to the organization in the URL.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:52.704Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: The migration command can modify an unintended PostgreSQL database when DATABASE_URL is unset or empty.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:54.497Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: A PostgreSQL restart or network interruption can crash the API after it has begun serving requests.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:55.980Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: PostgreSQL can merge distinct email keys and change organization names when a JSON string contains an escaped lone surrogate.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:56.748Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: The documented migration loop continues after a failed migration, which can leave the database on an incomplete schema when the operator starts the API.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:57.395Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: PostgreSQL rejects normalized emails containing an embedded U+0000 that the in-memory adapter accepts.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:58.524Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Organization creation accepts names containing control characters that the final owner decision requires it to reject with 400 invalid_input.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:59.097Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Email validation accepts leading and trailing control characters, contrary to the owner's requirement to reject any U+0000–U+001F or U+007F before storage access.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:00.606Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The concurrent registration test can pass when a losing request overwrites the winner’s password hash and salt.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:01.270Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The race tests lack a barrier that confirms the competing operation has reached the serialization boundary before the first operation is released.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:01.843Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The rollback test can pass if a failed creation leaves an orphan organization.",
+      "note": null
     },
     {
       "at": "2026-12-25T11:40:27.551Z",

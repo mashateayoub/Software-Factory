@@ -60,6 +60,27 @@ describe('execution report of a project', () => {
     );
   });
 
+  it('names the exceptions a person made: weaker tests, a cancelled task, new knowledge', async () => {
+    const h = await createHarness({ implement: () => ({}), review: () => ({}) });
+    const t = await h.service.createTask(multiplyTask(h.projectId), 'owner');
+    const tests = ['removed: test/math.test.js'];
+    await h.store.updateTask(t.id, { weakenedTests: tests });
+    await h.service.acceptWeakenedTests(t.id, 'owner', { tests, reason: 'the feature is gone' });
+    await h.service.cancelTask(t.id, 'owner');
+    await h.service.createKnowledge(
+      h.projectId,
+      { kind: 'convention', title: 'Names', body: 'Use short names.' },
+      'owner',
+    );
+    const { decisions } = await h.service.projectReport(h.projectId);
+    expect(decisions.map((d) => [d.what, d.subject])).toEqual([
+      ['accepted removed or weakened tests', t.key],
+      ['cancelled a task', t.key],
+      ['added project knowledge', 'Names'],
+    ]);
+    expect(decisions[0]!.note).toBe('the feature is gone');
+  });
+
   it('counts the tasks that were worked on at once, not the agents of one task', () => {
     const run = (taskId: string | null, from: number, to: number | null) => ({
       taskId,
