@@ -1128,6 +1128,7 @@ export class FactoryService {
     const direction = note?.trim() || null;
     const reason = direction ? `retry: ${direction}` : 'retry requested';
     const task = await this.getTask(taskId);
+    const project = await this.openProject(task.projectId);
     if (!RETRYABLE_STATES.includes(task.state))
       throw new FactoryError('INVALID_TRANSITION', `task in ${task.state} cannot be retried`);
     // Never make a task runnable ahead of its prerequisites.
@@ -1165,6 +1166,8 @@ export class FactoryService {
       ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
     });
     this.bus.publish(e);
+    // Like a new task: a project that starts ready work by itself also starts the new run.
+    if (project.scheduling.autoRun) await enqueueTaskRun(this.store, this.bus, updated, actor, 'retry');
     return updated;
   }
 
@@ -1176,7 +1179,9 @@ export class FactoryService {
     for (let run = 1; run < task.runNumber; run++)
       if (await this.store.getStep(task.id, run, 'pipeline-failure', 0)) return;
     const ready = await this.retryTask(task.id, actor);
-    await enqueueTaskRun(this.store, this.bus, ready, actor, 'repair of a failed pipeline');
+    // With auto-run on, the retry has already started it.
+    if (!(await this.getProject(task.projectId)).scheduling.autoRun)
+      await enqueueTaskRun(this.store, this.bus, ready, actor, 'repair of a failed pipeline');
   }
 
   /**

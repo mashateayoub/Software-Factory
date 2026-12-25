@@ -169,6 +169,17 @@ describe('CodexProvider (fake binary)', () => {
     }
   });
 
+  it('reports a turn that stops without an end (Codex handles SIGTERM and exits 1) as an interruption', async () => {
+    const run = (env: Record<string, string>) =>
+      runToCompletion(provider(env), makeRequest({ workspacePath: tmpdir() }));
+    const stopped = { FAKE_FIXTURE: fixture('jsonl/codex-stopped.jsonl') };
+    expect((await run({ ...stopped, FAKE_EXIT: '1' })).error?.code).toBe('EXECUTION_INTERRUPTED');
+    // A crash, and a CLI that never started its turn, stay failures.
+    expect((await run({ ...stopped, FAKE_EXIT: '101' })).error?.code).toBe('PROVIDER_PROCESS_FAILED');
+    const never = await run({ FAKE_FIXTURE: '/dev/null', FAKE_EXIT: '1' });
+    expect(never.error?.code).toBe('PROVIDER_PROCESS_FAILED');
+  });
+
   it('classifies usage-limit failures as rate limiting', async () => {
     const r = await runToCompletion(
       provider({ FAKE_FIXTURE: fixture('jsonl/codex-failed.jsonl'), FAKE_EXIT: '1' }),
