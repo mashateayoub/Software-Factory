@@ -1128,7 +1128,7 @@ export class FactoryService {
     const direction = note?.trim() || null;
     const reason = direction ? `retry: ${direction}` : 'retry requested';
     const task = await this.getTask(taskId);
-    const project = await this.getProject(task.projectId);
+    const project = await this.openProject(task.projectId);
     if (!RETRYABLE_STATES.includes(task.state))
       throw new FactoryError('INVALID_TRANSITION', `task in ${task.state} cannot be retried`);
     // Never make a task runnable ahead of its prerequisites.

@@ -139,6 +139,7 @@ describe.each(stores)('approvals and archive: %s', (_n, make) => {
       h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'me'),
     ).rejects.toThrow(/is archived/);
     await expect(h.service.enqueueRun(t.id, 'me')).rejects.toThrow(/is archived/);
+    await expect(h.service.retryTask(t.id, 'me')).rejects.toThrow(/is archived/);
     await expect(h.delivery.create(h.projectId, 'me')).rejects.toThrow(/is archived/);
     expect((await h.service.taskDetail(t.id)).reviews).toHaveLength(1);
     expect((await h.service.archiveProject(h.projectId, false, 'me')).archivedAt).toBeNull();
