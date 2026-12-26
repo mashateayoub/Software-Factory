@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { cp, lstat, readFile, realpath, rm } from 'node:fs/promises';
 import { join, sep } from 'node:path';
-import { FactoryError } from '@factory/contracts';
+import { FactoryError, type GateService } from '@factory/contracts';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { minimalEnv, runProcess, type ProcessOutcome } from '@factory/provider-sdk';
+import { startServices, type Services, type ServiceState } from './services.js';
 
 /** Where gate commands run. `container` is the default for new projects; `host` is explicit opt-out. */
 export interface GateSandbox {
@@ -14,6 +15,7 @@ export interface GateSandbox {
   memoryMb: number;
   cpus: number;
   pidsLimit: number;
+  services?: readonly GateService[] | undefined;
 }
 
 export const DEFAULT_GATE_SANDBOX: GateSandbox = {
@@ -34,6 +36,8 @@ export interface GateExecutor {
    * refused: read here, it would lead to a file of this machine.
    */
   collect(path: string, to: string): Promise<boolean>;
+  /** How the services of this run are, and what they logged. */
+  services(): Promise<ServiceState[]>;
   close(): Promise<void>;
 }
 
@@ -78,6 +82,7 @@ export function hostExecutor(workspacePath: string): GateExecutor {
       await cp(from, to, { recursive: true, verbatimSymlinks: true });
       return notALink(path, to);
     },
+    services: async () => [],
     close: async () => undefined,
   };
 }
@@ -102,7 +107,8 @@ export function gateUser(
  * - the worktree is mounted read-only at /src and copied to a scratch directory, so code under test
  *   can never change what the factory reviews and commits;
  * - non-root user, all capabilities dropped, no-new-privileges, memory/CPU/pid limits;
- * - network only for the optional setup step, disconnected before any gate command runs.
+ * - network only for the optional setup step, disconnected before any gate command runs;
+ * - with services: a network that has only them, without internet and without this machine.
  * If the container cannot be started, this throws: gates never fall back to the host.
  */
 export async function containerExecutor(
@@ -121,7 +127,9 @@ export async function containerExecutor(
   const env = minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']);
   const d = (args: string[], timeoutMs = 120_000, signal?: AbortSignal) =>
     runProcess([docker, ...args], { env, timeoutMs, ...(signal ? { signal } : {}) });
-  const network = sandbox.setup?.length ? 'bridge' : 'none';
+  // Nothing of the project runs before `bridge` is left again, except the setup. A container that starts
+  // without a network could not join the one of the services.
+  const network = sandbox.setup?.length || sandbox.services?.length ? 'bridge' : 'none';
   const started = await d(
     [
       'run',
@@ -162,8 +170,15 @@ export async function containerExecutor(
       'WORKSPACE_ERROR',
       `gate sandbox unavailable: ${(started.stderr || started.stdout || 'docker not reachable').trim().slice(-500)}`,
     );
+  let services: Services | null = null;
   const close = async () => {
     await d(['rm', '-f', name], 60_000);
+    await services?.close(); // after the gates: a network in use cannot be removed
+  };
+  const must = async (args: string[]) => {
+    const r = await d(args);
+    if (r.exitCode !== 0)
+      throw new FactoryError('GATE_UNAVAILABLE', `gate sandbox: ${args[0]} ${args[1]}: ${r.stderr.trim()}`);
   };
   try {
     for (const step of [
@@ -175,12 +190,13 @@ export async function containerExecutor(
         throw new FactoryError('WORKSPACE_ERROR', `gate sandbox: ${step[0]} failed: ${r.stderr.trim()}`);
     }
     let setup: ProcessOutcome | null = null;
-    if (sandbox.setup?.length) {
+    if (sandbox.setup?.length)
       setup = await d(
         ['exec', '-w', WORKDIR, ...envArgs(), name, ...sandbox.setup],
         opts.setupTimeoutMs ?? 600_000,
         opts.signal,
       );
+    if (network === 'bridge') {
       const cut = await d(['network', 'disconnect', '--force', 'bridge', name]);
       if (cut.exitCode !== 0)
         throw new FactoryError(
@@ -188,10 +204,23 @@ export async function containerExecutor(
           `gate sandbox: could not remove network: ${cut.stderr.trim()}`,
         );
     }
+    if (sandbox.services?.length && (setup?.exitCode ?? 0) === 0) {
+      const user = gateUser();
+      services = await startServices(
+        sandbox.services,
+        `${name}-net`,
+        user === 'node' ? '65534:65534' : user,
+        d,
+        opts.signal,
+      );
+      await must(['network', 'connect', services.network, name]);
+    }
+    const variables = envArgs(services?.env);
     return {
-      description: `container ${sandbox.image} (no network, read-only source)`,
+      description: `container ${sandbox.image} (${services ? `no internet, services: ${services.describe}` : 'no network'}, read-only source)`,
       setup,
-      exec: (argv, o) => d(['exec', '-w', WORKDIR, ...envArgs(), name, ...argv], o.timeoutMs, o.signal),
+      services: async () => (await services?.states()) ?? [],
+      exec: (argv, o) => d(['exec', '-w', WORKDIR, ...variables, name, ...argv], o.timeoutMs, o.signal),
       put: async (path, content) => {
         const r = await runProcess(
           [docker, 'exec', '-i', name, 'sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', path],
@@ -219,4 +248,5 @@ export async function containerExecutor(
   }
 }
 
-const envArgs = () => Object.entries(GATE_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+const envArgs = (more: Record<string, string> = {}) =>
+  Object.entries({ ...more, ...GATE_ENV }).flatMap(([k, v]) => ['-e', `${k}=${v}`]);

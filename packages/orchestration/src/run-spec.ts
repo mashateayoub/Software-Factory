@@ -33,6 +33,7 @@ import {
   validateDesign,
   validatePlan,
   type SpecificationRole,
+  describeServices,
 } from '@factory/domain';
 import { globToRegExp } from '@factory/policy-engine';
 import { redactDeep, runToCompletion, toProviderJsonSchema } from '@factory/provider-sdk';
@@ -399,6 +400,17 @@ class SpecRun {
       const designContext = [
         this.item('Product specification (requirements to design for)', product, 'product-manager'),
         this.item('Independent requirements analysis', analysis, 'business-analyst'),
+        ...(this.project.sandbox.services?.length
+          ? [
+              {
+                kind: 'requirement' as const,
+                title: 'What the tests of the tasks can use',
+                content: describeServices(this.project.sandbox.services),
+                trusted: true, // settings of the project, by a person
+                provenance: 'project settings',
+              },
+            ]
+          : []),
       ];
       let design = await this.stage(
         'architecture',

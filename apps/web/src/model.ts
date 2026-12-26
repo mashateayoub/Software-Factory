@@ -113,6 +113,7 @@ export interface Project {
     memoryMb: number;
     cpus: number;
     pidsLimit: number;
+    services?: GateService[];
   };
   scanners: {
     dependencies: ScannerSetting;
@@ -232,6 +233,19 @@ export interface Finding {
   late?: true;
 }
 
+/** A database or another service that runs next to the gates. */
+export interface GateService {
+  name: string;
+  image: string;
+  user?: string | undefined;
+  env: Record<string, string>;
+  command?: string[];
+  ready: string[];
+  readyTimeoutSeconds: number;
+  memoryMb: number;
+  gateEnv: Record<string, string>;
+}
+
 export interface Approval {
   id: string;
   projectId: string;
@@ -249,6 +263,8 @@ export interface Approval {
     /** `summary` explains a warning; absent on older approvals. */
     gates?: Array<{ gate: string; status: string; summary?: string }>;
     riskReasons?: string[];
+    /** Acceptance criteria nobody has checked yet: the approver does. */
+    openCriteria?: string[];
   };
   requiredRole: string;
   expiresAt: string;

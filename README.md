@@ -163,6 +163,13 @@ $F finding list --task $T                 # what stops it, each with a fingerpri
 $F finding accept <fingerprint> --task $T --reason "gosu never opens a TLS connection" --until 2027-03-26
 $F finding list --project $P              # what was accepted; `finding withdraw` lets it count again
 
+# A database for the tests: started for each run of the gates, without internet, then removed (ADR 0028)
+echo '[{"name":"db","image":"postgres:16-alpine","user":"70:70","env":{"POSTGRES_PASSWORD":"test"},
+  "ready":["pg_isready","-h","127.0.0.1"],
+  "gateEnv":{"DATABASE_URL":"postgresql://postgres:test@db:5432/postgres"}}]' > services.json
+$F project services $P --file services.json
+$F task criterion $T 2 person             # no gate can show it: the approver checks it
+
 # Several tasks with dependencies at once (cycles are rejected), auto-run and a budget
 $F task graph plan.json --project $P      # {"tasks":[{"ref":"api",...,"dependsOn":["db"]}, ...]}
 $F project update $P --auto-run --budget-usd 5 --budget-tokens 2000000

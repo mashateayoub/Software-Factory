@@ -17,7 +17,7 @@ The factory starts containers for gates, scanners and agents. In the Docker depl
 ## Decision
 
 - **Only `docker-guard` has the socket** (`apps/api/src/docker-guard.ts`). It has no network, no capabilities and a read-only system. The API gets a socket made by the guard, in a volume only the two share.
-- **Containers must be harmless:** the factory's own user or nobody, all capabilities dropped, `no-new-privileges`, a memory limit, no ports, devices or namespaces of the host, and no seccomp profile but Docker's and the one of ADR 0026.
+- **Containers must be harmless:** the factory's own user or nobody (another user that is not root, when the container sees no files of the factory; ADR 0028), all capabilities dropped, `no-new-privileges`, a memory limit, no ports, devices or namespaces of the host, and no seccomp profile but Docker's and the one of ADR 0026.
 - **Only the factory's folders can be mounted.** The guard turns a path into a path inside a volume, so that Docker does not follow a link out of the folder, also when the link appears after the check.
 - **Only what was made through the guard can be used:** it labels containers and networks, and looks for the label before every further request.
 - **Nothing is passed on as received.** Requests to Docker are written anew from checked values; an unknown option is refused. Docker would also accept names in another case.

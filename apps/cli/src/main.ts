@@ -434,6 +434,21 @@ project
     console.log(JSON.stringify({ gates: p.gates, quality: p.quality }, null, 2));
   });
 project
+  .command('services <id>')
+  .description('Show the services the gates can use, e.g. a database, or replace them from a file')
+  .option(
+    '--file <path>',
+    '[{"name": "db", "image": "postgres:16-alpine", "user": "70:70", "env": {...}, "ready": [...], "gateEnv": {...}}]',
+  )
+  .action(async (id: string, o: { file?: string }) => {
+    let p = await client().get<Json>(`/projects/${id}`);
+    if (o.file)
+      p = await client().patch<Json>(`/projects/${id}`, {
+        sandbox: { ...p.sandbox, services: JSON.parse(readFileSync(o.file, 'utf8')) },
+      });
+    console.log(JSON.stringify(p.sandbox.services ?? [], null, 2));
+  });
+project
   .command('propose-tests <id>')
   .description('The kinds of test the project seems to need, judged from its files')
   .action(async (id: string) => {
@@ -655,6 +670,8 @@ task
       console.log(
         `${t.key} ${t.title}\nstate: ${t.state}  risk: ${t.risk}  run: ${t.runNumber}  repair cycles: ${t.reviewCycles}\nbranch: ${t.branch ?? '-'}  baseline: ${t.baselineSha?.slice(0, 10) ?? '-'}\nworktree: ${t.worktreePath ?? '-'}\nplanning: ${t.planning}`,
       );
+      console.log('acceptance criteria:');
+      t.acceptanceCriteria.forEach((c: string, i: number) => console.log(`  ${i + 1}. ${c}`));
       if (waits(t)) console.log(`${waits(t)} (try now: factory task run ${t.id})\n  ${t.waiting.reason}`);
       console.log('\nexecutions:');
       table(
@@ -986,6 +1003,19 @@ task
   .action(async (id: string, planning: string) => {
     const t = await client().put<Json>(`/tasks/${id}/planning`, { planning });
     out(t, () => console.log(`${t.key}: planning ${t.planning}`));
+  });
+task
+  .command('criterion')
+  .description('Say who checks an acceptance criterion: a person by hand, or the gates and the reviewer')
+  .argument('<id>')
+  .argument('<number>', 'which one, from 1 (see `task inspect`)', Number)
+  .addArgument(new Argument('<by>').choices(['person', 'gates']))
+  .action(async (id: string, criterion: number, by: string) => {
+    const t = await client().put<Json>(`/tasks/${id}/criterion`, { criterion, person: by === 'person' });
+    out(t, () => {
+      t.acceptanceCriteria.forEach((c: string, i: number) => console.log(`${i + 1}. ${c}`));
+      console.log('It counts from the next run.');
+    });
   });
 task
   .command('accept-tests <id>')

@@ -3,7 +3,15 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runProcess } from '@factory/provider-sdk';
-import { DEFAULT_GATE_SANDBOX, addedLines, runGates, type GateCommand } from '../src/index.js';
+import type { GateService } from '@factory/contracts';
+import {
+  DEFAULT_GATE_SANDBOX,
+  addedLines,
+  containerExecutor,
+  renderGateEvidence,
+  runGates,
+  type GateCommand,
+} from '../src/index.js';
 import { gateUser } from '../src/sandbox.js';
 
 // Fake AWS keys, assembled at runtime so the literal never appears in source (keeps the repo scan strict).
@@ -168,6 +176,138 @@ describe('gate E: secret scan of the change', () => {
       docker: '/nonexistent/docker',
     });
     expect(gate(r, 'E')).toMatchObject({ status: 'WARNING', blocking: false });
+  });
+});
+
+/** A service in plain Node: what it is asked is in its log, and `/stop` ends it. */
+const SERVER = `
+  const http = require('http');
+  http.createServer((q, a) => { console.log('asked ' + q.url); if (q.url === '/stop') process.exit(3); a.end(process.env.ANSWER); })
+    .listen(8080, () => console.log('listening'));`;
+const service = (more: Partial<GateService> = {}): GateService => ({
+  name: 'db',
+  image: DEFAULT_GATE_SANDBOX.image,
+  env: { ANSWER: 'from the service' },
+  command: ['node', '-e', SERVER],
+  ready: [
+    'node',
+    '-e',
+    "require('http').get('http://127.0.0.1:8080/ready',()=>process.exit(0)).on('error',()=>process.exit(1))",
+  ],
+  readyTimeoutSeconds: 30,
+  memoryMb: 256,
+  gateEnv: { DB_URL: 'http://db:8080' },
+  ...more,
+});
+/** What a run left behind. Other runs may be going on, so only names that were not there before count. */
+const things = async () =>
+  (
+    await Promise.all(
+      [
+        ['ps', '-a', '--filter', 'label=software-factory=gate-service', '--format', '{{.Names}}'],
+        ['network', 'ls', '--filter', 'label=software-factory=gate-services', '--format', '{{.Name}}'],
+      ].map(async (a) => (await runProcess(['docker', ...a], {})).stdout.split('\n')),
+    )
+  )
+    .flat()
+    .filter(Boolean);
+
+describe.skipIf(!dockerOk)('services for the gates', { timeout: 120_000 }, () => {
+  const run = (services: GateService[], commands: GateCommand[], setup?: string[]) =>
+    runGates({
+      workspacePath: ws(),
+      artifactDir: art(),
+      sandbox: { ...DEFAULT_GATE_SANDBOX, services, ...(setup ? { setup } : {}) },
+      commands,
+    });
+
+  it('are reached by name, have no internet, and are gone afterwards', async () => {
+    const before = await things();
+    const results = await run(
+      [service()],
+      [
+        node(
+          "fetch(process.env.DB_URL+'/x').then(r=>r.text()).then(t=>process.exit(t==='from the service'?0:1))",
+          'asks',
+        ),
+        // Neither a name nor an address outside is reachable.
+        node(
+          "Promise.allSettled([fetch('http://1.1.1.1',{signal:AbortSignal.timeout(3000)}),fetch('https://example.com',{signal:AbortSignal.timeout(3000)})]).then(r=>process.exit(r.every(x=>x.status==='rejected')?0:1))",
+          'offline',
+        ),
+      ],
+      // The setup has internet and runs before there are services.
+      ['node', '-e', 'process.exit(process.env.DB_URL ? 1 : 0)'],
+    );
+    expect(gate(results, 'D')).toMatchObject({ status: 'PASSED' });
+    expect(gate(results, 'D').summary).toContain(
+      'no internet, services: db (node:20-bookworm), read-only source',
+    );
+    expect((await things()).filter((x) => !before.includes(x))).toEqual([]);
+  });
+
+  it('show their log when a command fails, and say when they stopped', async () => {
+    const results = await run(
+      [service()],
+      [node("fetch(process.env.DB_URL+'/stop').catch(()=>process.exit(1))")],
+    );
+    expect(gate(results, 'D')).toMatchObject({ status: 'FAILED' });
+    expect(gate(results, 'D').unavailable).toBeUndefined();
+    expect(gate(results, 'D').summary).toContain('service db stopped (exit 3)');
+    expect(gate(results, 'D').evidence.at(-1)).toMatchObject({
+      name: 'service db',
+      stdoutTail: expect.stringContaining('asked /stop'),
+    });
+    expect(renderGateEvidence(results)).toContain('asked /stop');
+  });
+
+  it.each([
+    [
+      'stops',
+      service({ command: ['node', '-e', "console.log('bad settings');process.exit(9)"] }),
+      /stopped with exit code 9[^]*bad settings/,
+    ],
+    ['never gets ready', service({ ready: ['false'], readyTimeoutSeconds: 1 }), /not ready after 1 s/],
+    ['has no image', service({ image: 'localhost:1/no/such:image' }), /could not be started/],
+  ])('one that %s makes the gate unavailable, which is nothing to repair', async (_what, s, why) => {
+    const before = await things();
+    // The second one starts well and has to go too.
+    const results = await run([s, service({ name: 'other', gateEnv: {} })], [node('process.exit(0)')]);
+    expect(gate(results, 'D')).toMatchObject({ status: 'FAILED', blocking: true, unavailable: true });
+    expect(gate(results, 'D').summary).toMatch(why);
+    expect((await things()).filter((x) => !before.includes(x))).toEqual([]);
+  });
+
+  it('a real PostgreSQL works without any capability, as the user of its image', async () => {
+    const box = await containerExecutor(ws(), {
+      ...DEFAULT_GATE_SANDBOX,
+      image: 'postgres:16-alpine', // for psql
+      services: [
+        service({
+          image: 'postgres:16-alpine',
+          user: '70:70',
+          command: undefined,
+          env: { POSTGRES_PASSWORD: 'throwaway' },
+          ready: ['pg_isready', '-h', '127.0.0.1'],
+          readyTimeoutSeconds: 60,
+          memoryMb: 512,
+          gateEnv: { DATABASE_URL: 'postgresql://postgres:throwaway@db:5432/postgres' },
+        }),
+      ],
+    });
+    try {
+      const r = await box.exec(
+        [
+          'sh',
+          '-c',
+          'psql "$DATABASE_URL" -tAc "create table t(n int); insert into t values (42); select n from t"',
+        ],
+        { timeoutMs: 30_000 },
+      );
+      expect(r).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('42') });
+    } finally {
+      await box.close();
+    }
   });
 });
 

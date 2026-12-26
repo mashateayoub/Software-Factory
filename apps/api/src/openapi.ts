@@ -30,6 +30,7 @@ import {
   SpecificationEditInputSchema,
   SpecificationStateSchema,
   TaskCreateSchema,
+  TaskCriterionSchema,
   TaskPlanningSchema,
   TaskStateSchema,
 } from '@factory/contracts';
@@ -303,6 +304,12 @@ export function openApiDocument() {
       OperationalPlanApprovalSchema,
     ],
     ['put', '/tasks/{id}/planning', 'Choose how a task is planned, before it runs', TaskPlanningSchema],
+    [
+      'put',
+      '/tasks/{id}/criterion',
+      'Say whether a person or the gates and the reviewer check a criterion',
+      TaskCriterionSchema,
+    ],
     ['post', '/tasks/{id}/accept-tests', 'Accept the named weakened tests, with a reason', Given],
     ['get', '/projects/{id}/accepted-findings', 'Scanner findings a person accepted, each until its date'],
     [

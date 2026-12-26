@@ -264,6 +264,10 @@ export class TasksController {
   planning(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.setPlanning(id, actorOf(h), body);
   }
+  @Put(':id/criterion')
+  criterion(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.setCriterion(id, actorOf(h), body);
+  }
   /** Accept tests this change removed, skipped or weakened. */
   @Post(':id/accept-tests')
   acceptTests(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {

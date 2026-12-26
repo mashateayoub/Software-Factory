@@ -394,7 +394,7 @@ export class DeliveryWorkflow {
       project.sandbox.mode === 'container'
         ? await containerExecutor(
             source,
-            project.sandbox,
+            { ...project.sandbox, services: undefined }, // for tests; a build that needs one is not repeatable
             this.deps.docker ? { docker: this.deps.docker } : {},
           )
         : null;

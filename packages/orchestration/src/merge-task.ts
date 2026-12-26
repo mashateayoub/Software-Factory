@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { FactoryError, actionableFindings, type TaskState } from '@factory/contracts';
-import { transition } from '@factory/domain';
+import { transition, checkedByPerson, criterionText } from '@factory/domain';
 import { gatesPassed, renderGateEvidence, runGates, unavailableGates } from '@factory/quality-gates';
 import { redactSecrets } from '@factory/provider-sdk';
 import {
@@ -414,7 +414,9 @@ export class TaskMerge {
       `**Objective:** ${this.task.objective}`,
       '',
       '**Acceptance criteria**',
-      ...this.task.acceptanceCriteria.map((c) => `- ${c}`),
+      ...this.task.acceptanceCriteria.map(
+        (c) => `- ${criterionText(c)}${checkedByPerson(c) ? ' (checked by a person, not by the gates)' : ''}`,
+      ),
       '',
       '**Factory evidence**',
       `- Risk: ${this.task.risk}${this.task.riskReasons.length ? ` (${this.task.riskReasons.join('; ')})` : ''}`,

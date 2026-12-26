@@ -124,10 +124,32 @@ describe.skipIf((!docker && !required) || uid === 0)('Docker through the guard',
       memoryMb: 512,
       cpus: 1,
       pidsLimit: 128,
+      services: [
+        {
+          name: 'db',
+          image: IMAGE,
+          user: '70:70', // not the factory's: it has files of its own and sees none of the factory
+          env: { ANSWER: 'yes' },
+          command: [
+            'node',
+            '-e',
+            "require('http').createServer((q,a)=>a.end(process.env.ANSWER)).listen(80)",
+          ],
+          ready: ['node', '-e', "fetch('http://127.0.0.1').then(()=>process.exit(0),()=>process.exit(1))"],
+          readyTimeoutSeconds: 30,
+          memoryMb: 128,
+          gateEnv: { DB: 'http://db' },
+        },
+      ],
     });
     try {
       expect(gates.setup).toMatchObject({ exitCode: 0 });
       expect(await gates.exec(['node', '--test'], { timeoutMs: 60_000 })).toMatchObject({ exitCode: 0 });
+      const asked = 'fetch(process.env.DB).then(r=>r.text()).then(t=>console.log(t))';
+      expect(await gates.exec(['node', '-e', asked], { timeoutMs: 60_000 })).toMatchObject({
+        stdout: 'yes\n',
+      });
+      expect(await gates.services()).toMatchObject([{ name: 'db', running: true }]);
       expect(await gates.exec(['sh', '-c', 'exit 7'], { timeoutMs: 60_000 })).toMatchObject({ exitCode: 7 });
       await gates.put('/tmp/work/given.txt', 'through standard input');
       expect(await gates.read('given.txt')).toBe('through standard input');
@@ -186,7 +208,13 @@ describe.skipIf((!docker && !required) || uid === 0)('Docker through the guard',
     ['another runtime', good({ Runtime: 'x' })],
     ['root', good({}, { User: '0' })],
     ['the user of the image', good({}, { User: '' })],
-    ['another user', good({}, { User: '1234:1234' })],
+    ['another user and files of the factory', good(bind(root), { User: '1234:1234' })],
+    ['a user by name', good({}, { User: 'postgres' })],
+    ['the group of root', good({}, { User: '70:0' })],
+    [
+      'an alias on a network it is not on',
+      good({}, { NetworkingConfig: { EndpointsConfig: { bridge: { Aliases: ['x'] } } } }),
+    ],
     ['a name in another case', { ...good(), hostconfig: { Privileged: true } }],
     ['a name in another case inside', good({ privileged: true })],
   ])('a container with %s is refused', async (_what, body) => {

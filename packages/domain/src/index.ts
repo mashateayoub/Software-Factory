@@ -12,3 +12,5 @@ export * from './maintenance.js';
 export * from './baseline.js';
 export * from './instructions.js';
 export * from './review.js';
+export * from './criteria.js';
+export * from './services.js';
