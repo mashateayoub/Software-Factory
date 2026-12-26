@@ -17,7 +17,7 @@ import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { api, session, type ApiError } from '@/api';
-import type { Project, ScannerSetting, Task } from '@/model';
+import { PLANNING_MODES, type Project, type ScannerSetting, type Task } from '@/model';
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 export const lines = (s: string) =>
@@ -173,12 +173,7 @@ export function NewTaskDialog(props: DialogProps & { projectId: string; onCreate
               label="Planning"
               value={f.planning}
               onChange={set('planning')}
-              options={[
-                ['auto', 'Auto'],
-                ['none', 'None'],
-                ['single', 'Single'],
-                ['dual', 'Dual'],
-              ]}
+              options={PLANNING_MODES}
             />
             <Choice
               id="nt-risk"

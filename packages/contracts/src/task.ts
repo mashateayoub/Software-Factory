@@ -203,6 +203,8 @@ export const TaskCreateSchema = z.object({
 });
 export type TaskCreate = z.infer<typeof TaskCreateSchema>;
 
+export const TaskPlanningSchema = z.object({ planning: PlanningModeSchema });
+
 /**
  * Several tasks created at once (e.g. an epic decomposition). `ref` names a task inside the graph;
  * `dependsOn` lists refs from the same graph or ids of existing tasks in the project.

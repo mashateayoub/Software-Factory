@@ -23,6 +23,7 @@ import {
   SpecificationStateSchema,
   TaskCreateSchema,
   TaskGraphCreateSchema,
+  TaskPlanningSchema,
   overlayModelSettings,
   type ModelSettingsView,
   type ProviderCapabilities,
@@ -42,6 +43,7 @@ import {
   generatePipeline,
   type GeneratedFile,
   openApi,
+  planningFor,
   proposeTestMatrix,
   humanDecisions,
   specificationChanges,
@@ -59,6 +61,7 @@ import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
 import { toMaterials } from './materials.js';
 import { currentSpecification } from './specification-view.js';
+import { isWaiting } from './waiting.js';
 import { traceDocument, traceSource, traceSpecification } from './trace.js';
 import { executionReport } from './report.js';
 import {
@@ -528,6 +531,18 @@ export class FactoryService {
     return job;
   }
 
+  /** Try again now instead of waiting for the time the provider gave. */
+  async continueSpecification(id: string, actor: string) {
+    const spec = await this.getSpecification(id);
+    if (!spec.waiting)
+      throw new FactoryError('INVALID_TRANSITION', `${spec.key} is not waiting for a usage limit`);
+    const next = await this.store.setSpecificationWaiting(spec, null);
+    if (!next) throw new FactoryError('INVALID_TRANSITION', `${spec.key} changed meanwhile: reload it`);
+    if (next.state === 'DRAFTING') await this.enqueueSpecification(next, actor);
+    await this.store.hurryJobs({ specificationId: id }); // also a check of an edited version
+    return next;
+  }
+
   async getSpecification(id: string) {
     const s = await this.store.getSpecification(id);
     if (!s) throw new FactoryError('NOT_FOUND', `specification ${id} not found`);
@@ -713,7 +728,7 @@ export class FactoryService {
    * (and scheduled like any other task), and its decisions become active project knowledge.
    */
   async approveSpecification(id: string, actor: string, input: unknown = {}) {
-    const { note, revision } = SpecificationApprovalSchema.parse(input);
+    const { note, revision, planning } = SpecificationApprovalSchema.parse(input);
     const spec = await this.getSpecification(id);
     if (spec.state !== 'REVIEW_PENDING')
       throw new FactoryError(
@@ -734,7 +749,8 @@ export class FactoryService {
     if (issues.length)
       throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} plan is invalid`, { issues });
     // Claim the approval first (compare-and-set): a concurrent approval fails here, before any task exists.
-    let current = await this.moveSpecification(spec, 'APPROVED', actor, 'approved by a human', {
+    const how = planning === 'auto' ? '' : `, planning of its tasks: ${planning}`;
+    let current = await this.moveSpecification(spec, 'APPROVED', actor, `approved by a human${how}`, {
       decidedBy: actor,
       decidedAt: new Date().toISOString(),
       decisionNote: note ?? null,
@@ -758,6 +774,7 @@ export class FactoryService {
         requiredTests: t.requiredTests.map((k) => `${k} tests`),
         role: t.role,
         dependsOn: t.dependsOn,
+        planning,
       })),
     };
     const traces = new Map(
@@ -995,6 +1012,32 @@ export class FactoryService {
     return updated;
   }
 
+  /** Change how a task is planned, until it starts. */
+  async setPlanning(taskId: string, actor: string, input: unknown) {
+    const { planning } = TaskPlanningSchema.parse(input);
+    const task = await this.getTask(taskId);
+    if (!['READY', 'BLOCKED', 'PLANNED', 'SPECIFIED'].includes(task.state))
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${task.key} is ${task.state}: its planning can change only before it runs`,
+      );
+    const { quality } = await this.getProject(task.projectId);
+    const least = planningFor({ risk: task.risk, planning: 'none' }, quality);
+    if (planning !== 'auto' && planningFor({ risk: task.risk, planning }, quality) !== planning)
+      throw new FactoryError('POLICY_VIOLATION', `${task.risk} risk needs at least ${least} planning`);
+    if (planning === task.planning) return task;
+    const updated = await this.store.updateTask(taskId, { planning });
+    await this.publishAudit(
+      makeEvent(
+        'task.planning.changed',
+        { projectId: task.projectId, taskId, correlationId: randomUUID() },
+        actor,
+        { key: task.key, from: task.planning, to: planning },
+      ),
+    );
+    return updated;
+  }
+
   async getTask(id: string) {
     const t = await this.store.getTask(id);
     if (!t) throw new FactoryError('NOT_FOUND', `task ${id} not found`);
@@ -1094,6 +1137,11 @@ export class FactoryService {
       taskId,
       idempotencyKey: `${taskId}:run${task.runNumber}`,
     });
+    // A person knows that the limit ended early: try now instead of at the time the provider gave.
+    if (task.waiting) {
+      await this.store.updateTask(taskId, { waiting: null });
+      await this.store.hurryJobs({ taskId });
+    }
     await this.publishAudit(
       makeEvent('job.enqueued', { projectId: task.projectId, taskId, correlationId: job.id }, actor, {
         jobId: job.id,
@@ -1104,7 +1152,15 @@ export class FactoryService {
 
   /** Run synchronously in this process (used by tests and `--wait`). */
   async runNow(taskId: string) {
-    return this.orchestrator.runTask(taskId);
+    try {
+      return await this.orchestrator.runTask(taskId);
+    } catch (e) {
+      const task = await this.getTask(taskId);
+      if (!isWaiting(task.waiting)) throw e;
+      // Nobody waits for a usage limit in a request: the job continues it.
+      await enqueueTaskRun(this.store, this.bus, task, 'factory', 'waiting for a usage limit');
+      return task;
+    }
   }
 
   cancelTask(taskId: string, actor: string) {
@@ -1176,6 +1232,7 @@ export class FactoryService {
       pullRequestUrl: null,
       pullRequestNumber: null,
       checks: [],
+      waiting: null,
       ...(archived ? { branch: null, baselineSha: null, worktreePath: null } : {}),
     });
     this.bus.publish(e);

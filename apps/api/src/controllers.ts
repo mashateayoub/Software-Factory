@@ -239,6 +239,10 @@ export class TasksController {
   approvePlan(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.approveOperationalPlan(id, actorOf(h), OperationalPlanApprovalSchema.parse(body).plan);
   }
+  @Put(':id/planning')
+  planning(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.setPlanning(id, actorOf(h), body);
+  }
   /** Accept tests this change removed, skipped or weakened. */
   @Post(':id/accept-tests')
   acceptTests(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
@@ -322,6 +326,11 @@ export class SpecificationsController {
   @Post(':id/rerun')
   rerun(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.rerunSpecification(id, actorOf(h), body ?? {});
+  }
+  /** Try again now instead of waiting until a usage limit ends. */
+  @Post(':id/continue')
+  continue(@Param('id') id: string, @Headers() h: H) {
+    return this.svc.continueSpecification(id, actorOf(h));
   }
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @Headers() h: H) {

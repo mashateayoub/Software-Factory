@@ -75,6 +75,29 @@ test('specify, run, review, approve and merge a task from the dashboard', async 
   await expect(page.getByRole('region', { name: 'Activity' })).toContainText(/merged .* via fast-forward/);
 });
 
+test('a task that waits for a usage limit says so, and a person can try it now', async ({ page }) => {
+  await page.request.post('/tasks', {
+    data: { projectId: await projectId(page), ...spec('Waits for a usage limit', 'limited') },
+  });
+  await card(page, 'Backlog', 'Waits for a usage limit').click();
+  const sheet = page.getByRole('dialog', { name: 'Waits for a usage limit' });
+
+  // Planning can be chosen until the task runs.
+  await sheet.getByRole('combobox', { name: 'Planning' }).click();
+  await page.getByRole('option', { name: 'None' }).click();
+  await expect(sheet.getByRole('combobox', { name: 'Planning' })).toHaveText('None');
+  await expect(sheet.getByText(/planning changed from auto to none/)).toBeVisible();
+
+  await sheet.getByRole('button', { name: 'Run' }).click();
+  await expect(sheet.getByText(/Waiting for .+ until \d.*It continues by itself/)).toBeVisible();
+  await expect(card(page, 'In progress', 'Waits for a usage limit')).toContainText('Waiting for');
+  await expect(sheet.getByRole('combobox', { name: 'Planning' })).toHaveCount(0);
+
+  await sheet.getByRole('button', { name: 'Try now' }).click();
+  await expect(card(page, 'Approval', 'Waits for a usage limit')).toBeVisible();
+  await expect(sheet.getByText(/It continues by itself/)).toHaveCount(0);
+});
+
 test('approve without merging, and reject with a reason', async ({ page }) => {
   const pid = await projectId(page);
   for (const [title, scope] of [
@@ -392,6 +415,8 @@ test('specification: idea to approved plan, traced tasks and active decisions', 
   await expect(panel.getByText('Awaiting approval')).toBeVisible();
 
   await panel.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('combobox', { name: 'Planning of its tasks' }).click();
+  await page.getByRole('option', { name: 'Single' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();
   await expect(panel.getByText('Approved', { exact: true })).toBeVisible();
   await panel.getByRole('tab', { name: /Plan/ }).click();
@@ -399,6 +424,7 @@ test('specification: idea to approved plan, traced tasks and active decisions', 
   await expect(created).toBeVisible();
   await created.click();
   await expect(page.getByRole('dialog', { name: 'MOCK task' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Planning' })).toHaveText('Single');
   await page.keyboard.press('Escape');
 
   await page.getByRole('tab', { name: 'Knowledge' }).click();

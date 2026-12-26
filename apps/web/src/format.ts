@@ -1,4 +1,4 @@
-import type { FactoryEvent, Task } from './model';
+import type { FactoryEvent, Task, Waiting } from './model';
 
 export const shortSha = (sha: string | null | undefined) => (sha ? sha.slice(0, 8) : '—');
 
@@ -14,6 +14,18 @@ export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hou
 export const usd = (n: number) => `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
 export const tokens = (n: number) =>
   n >= 1_000_000 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+
+/** "Waiting for codex until 14:24", while the wait lasts. */
+export function waitingText(w: Waiting | null, now = Date.now()): string | null {
+  const until = w ? Date.parse(w.until) : 0;
+  if (!w || until <= now) return null;
+  const at = new Date(until);
+  const day = at.toDateString() === new Date(now).toDateString();
+  const options = day
+    ? ({ hour: '2-digit', minute: '2-digit' } as const)
+    : ({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } as const);
+  return `Waiting for ${w.provider} until ${at.toLocaleString([], { ...options, hour12: false })}`;
+}
 
 /** One line per event for the signal log. */
 export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>): string {
@@ -95,7 +107,9 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
     case 'task.tests.accepted':
       return `${key} weakened tests accepted: ${String(p.reason)}`;
     case 'job.deferred':
-      return `${key} deferred: ${String(p.reason ?? '')}`;
+      return `${key || spec} deferred: ${String(p.reason ?? '')}`;
+    case 'task.planning.changed':
+      return `${key} planning changed from ${String(p.from)} to ${String(p.to)}`;
     case 'agent.event': {
       const ev = p.event as { type?: string; text?: string; command?: string; path?: string } | undefined;
       const detail = ev?.command ?? ev?.path ?? ev?.text ?? '';

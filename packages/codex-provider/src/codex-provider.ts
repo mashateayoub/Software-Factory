@@ -13,6 +13,7 @@ import {
   CancellationRegistry,
   buildPrompt,
   classifyCliFailure,
+  limitResetsAt,
   extractJson,
   interruptedBySignal,
   minimalEnv,
@@ -403,6 +404,8 @@ export class CodexProvider implements AgentProvider {
     if (o.exitCode !== 0 || state.errors.length) {
       const text = [...state.errors, o.stderr].join('\n');
       const code = classifyCliFailure(text);
+      const retryAt =
+        code === 'PROVIDER_RATE_LIMITED' ? limitResetsAt(text, { utc: !!this.opts.launcher }) : undefined;
       return {
         ...common,
         status: 'failed',
@@ -410,6 +413,7 @@ export class CodexProvider implements AgentProvider {
           code,
           message: tail(state.errors.at(-1) ?? o.stderr, 1000) || `codex exited ${o.exitCode}`,
           retryable: code !== 'PROVIDER_AUTH_FAILED',
+          ...(retryAt ? { retryAt } : {}),
         },
       };
     }

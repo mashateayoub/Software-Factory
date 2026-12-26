@@ -40,6 +40,7 @@ import { makeEvent, type EventBus } from './events.js';
 import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
+import { isWaiting, nextWait, waitingError } from './waiting.js';
 import { currentSpecification } from './specification-view.js';
 import { effectiveModelSettings, modelChoice, type OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
@@ -236,6 +237,7 @@ export class SpecificationWorkflow {
     const id = initial.id;
     const project = await this.deps.store.getProject(initial.projectId);
     if (!project) throw new FactoryError('NOT_FOUND', `project ${initial.projectId} not found`);
+    if (isWaiting(initial.waiting)) throw waitingError(initial.key, initial.waiting);
     // Check and claim with no await in between: two jobs for the same specification never both run.
     if (this.active.has(id))
       throw new FactoryError('WORKSPACE_LOCKED', `specification ${initial.key} is already running`, {
@@ -782,7 +784,8 @@ class SpecRun {
       provider,
       result.status === 'succeeded' ||
         result.status === 'cancelled' ||
-        result.error?.code === 'EXECUTION_INTERRUPTED',
+        result.error?.code === 'EXECUTION_INTERRUPTED' ||
+        result.error?.code === 'PROVIDER_RATE_LIMITED',
     );
     await this.emit(
       result.status === 'succeeded' ? 'agent.execution.completed' : 'agent.execution.failed',
@@ -808,6 +811,17 @@ class SpecRun {
           executionId,
         },
       );
+    const waiting = nextWait(provider, result, this.spec.waiting);
+    if (waiting) {
+      // Cancelled or started again meanwhile: nothing waits any more.
+      if (!(await this.deps.store.setSpecificationWaiting(this.spec, waiting)))
+        throw new StopSpec('superseded');
+      const error = waitingError(this.spec.key, waiting);
+      await this.emit('job.deferred', { reason: error.message, until: waiting.until, provider }, executionId);
+      throw error;
+    }
+    if (result.status === 'succeeded' && this.spec.waiting)
+      this.spec = (await this.deps.store.setSpecificationWaiting(this.spec, null)) ?? this.spec;
     if (result.status !== 'succeeded')
       await this.stop(
         `${role} execution ${result.status}${result.error ? `: ${result.error.message}` : ''}`,

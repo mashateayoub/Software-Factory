@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentRoleSchema, IdSchema, ProviderIdSchema, UsageSchema } from './common.js';
+import { AgentRoleSchema, IdSchema, ProviderIdSchema, UsageSchema, type ProviderId } from './common.js';
 
 export const ExecutionModeSchema = z.enum(['implement', 'review', 'plan', 'verify', 'specify']);
 export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
@@ -121,7 +121,20 @@ export const NormalizedErrorSchema = z.object({
   code: z.string(),
   message: z.string(),
   retryable: z.boolean(),
+  /** When a usage limit ends, if the provider said so (ISO time). */
+  retryAt: z.string().optional(),
 });
+
+/** Work that waits for a provider's usage limit. It continues by itself from its last checkpoint. */
+export interface Waiting {
+  provider: ProviderId;
+  /** ISO time of the next try. */
+  until: string;
+  /** What the provider said. */
+  reason: string;
+  /** Tries in a row for which the provider gave no usable time. */
+  blind: number;
+}
 
 export const AgentExecutionResultSchema = z.object({
   status: ExecutionStatusSchema,

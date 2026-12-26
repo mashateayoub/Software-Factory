@@ -7,7 +7,13 @@ import {
   type RiskLevel,
   type Scanners,
 } from '@factory/contracts';
-import { proposeTestMatrix, riskRequirement, uncoveredTestTypes, unmetRequirements } from '@factory/domain';
+import {
+  planningFor,
+  proposeTestMatrix,
+  riskRequirement,
+  uncoveredTestTypes,
+  unmetRequirements,
+} from '@factory/domain';
 
 const setting = (mode: 'off' | 'warn' | 'block') => ({ mode, minSeverity: 'high' as const });
 const scanners = (mode: 'off' | 'warn' | 'block'): Scanners => ({
@@ -124,5 +130,26 @@ describe('test matrix from the stack', () => {
       { type: 'security' as const, reason: 'r', required: false },
     ];
     expect(uncoveredTestTypes(matrix, [{ gate: 'D', type: 'unit' }])).toEqual(['integration']);
+  });
+});
+
+describe('how a task is planned', () => {
+  const enforce: Quality = { ...DEFAULT_QUALITY, risk: { mode: 'enforce', extra: NO_EXTRA } };
+  const advise: Quality = { ...DEFAULT_QUALITY, risk: { mode: 'advise', extra: NO_EXTRA } };
+
+  it.each<[RiskLevel, string]>([
+    ['low', 'none'],
+    ['medium', 'none'],
+    ['high', 'dual'],
+    ['critical', 'dual'],
+  ])('auto follows the risk: %s → %s', (risk, expected) =>
+    expect(planningFor({ risk, planning: 'auto' }, enforce)).toBe(expected),
+  );
+
+  it('a choice counts, except below what an enforced policy needs', () => {
+    expect(planningFor({ risk: 'high', planning: 'none' }, enforce)).toBe('none');
+    expect(planningFor({ risk: 'low', planning: 'dual' }, enforce)).toBe('dual');
+    expect(planningFor({ risk: 'critical', planning: 'single' }, enforce)).toBe('dual');
+    expect(planningFor({ risk: 'critical', planning: 'single' }, advise)).toBe('single');
   });
 });

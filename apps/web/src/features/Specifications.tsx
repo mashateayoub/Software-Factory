@@ -30,14 +30,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { api, type ApiError } from '@/api';
-import { ago, usd } from '@/format';
-import type { Specification, SpecificationDetail, SpecificationStage, SpecificationState } from '@/model';
+import { ago, usd, waitingText } from '@/format';
+import {
+  PLANNING_MODES,
+  type Specification,
+  type SpecificationDetail,
+  type SpecificationStage,
+  type SpecificationState,
+} from '@/model';
 import { SpecificationChanges, SpecificationEditor } from './SpecificationEditor';
 import { Choice } from './Quality';
 import { DocumentPicker, type PickedDocument } from './DocumentPicker';
 import { Field, lines } from './dialogs';
 import { Backlog, DesignDetails, DesignReviewFindings, TraceView } from './SpecificationDesign';
-import { StatusBadge } from './status';
+import { StatusBadge, WaitingNote } from './status';
 
 const STATE: Record<SpecificationState, { label: string; dot: string }> = {
   DRAFTING: { label: 'Drafting', dot: 'bg-status-live animate-pulse' },
@@ -112,6 +118,9 @@ export function Specifications(props: { projectId: string; onOpenTask: (id: stri
                 {STATE[s.state].label}
               </span>
               <span className="truncate text-sm">{s.title}</span>
+              {waitingText(s.waiting) && (
+                <span className="text-xs text-muted-foreground">{waitingText(s.waiting)}</span>
+              )}
             </button>
           ))}
         </div>
@@ -154,18 +163,25 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
     queryFn: () => api.get<SpecificationDetail>(`/specifications/${props.id}`),
   });
   const [confirm, setConfirm] = useState<number | null>(null); // the revision being approved
+  const [planning, setPlanning] = useState('auto');
   const [editing, setEditing] = useState(false);
   const [noteFor, setNoteFor] = useState<'reject' | 'rerun' | null>(null);
   const [note, setNote] = useState('');
   const act = useMutation<
     unknown,
     ApiError,
-    { verb: 'approve' | 'reject' | 'rerun' | 'cancel' | 'check'; note?: string; revision?: number }
+    {
+      verb: 'approve' | 'reject' | 'rerun' | 'cancel' | 'check' | 'continue';
+      note?: string;
+      revision?: number;
+      planning?: string;
+    }
   >({
-    mutationFn: ({ verb, note, revision }) =>
+    mutationFn: ({ verb, note, revision, planning }) =>
       api.post(`/specifications/${props.id}/${verb}`, {
         ...(note ? { note } : {}),
         ...(revision !== undefined ? { revision } : {}),
+        ...(planning ? { planning } : {}),
       }),
     onSuccess: (_, { verb }) => {
       toast.success(
@@ -177,7 +193,9 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
               ? 'Rejected'
               : verb === 'check'
                 ? 'The analyst is checking your version'
-                : 'Cancelled',
+                : verb === 'continue'
+                  ? 'Trying again'
+                  : 'Cancelled',
       );
       setNoteFor(null);
       setNote('');
@@ -260,6 +278,11 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           </div>
         </div>
         <Pipeline spec={s} />
+        <WaitingNote
+          waiting={s.waiting}
+          pending={act.isPending}
+          onContinue={() => act.mutate({ verb: 'continue' })}
+        />
         {s.outcome.reason && s.state !== 'REVIEW_PENDING' && s.state !== 'DRAFTING' && (
           <p
             className={cn(
@@ -609,11 +632,25 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div>
+              <p className="font-medium">Planning of its tasks</p>
+              <p className="text-xs text-muted-foreground">
+                Auto plans only high-risk tasks. The policy can require more.
+              </p>
+            </div>
+            <Choice
+              label="Planning of its tasks"
+              value={planning}
+              options={PLANNING_MODES}
+              onChange={setPlanning}
+            />
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               disabled={confirm !== s.revision}
-              onClick={() => confirm !== null && act.mutate({ verb: 'approve', revision: confirm })}
+              onClick={() => confirm !== null && act.mutate({ verb: 'approve', revision: confirm, planning })}
             >
               Approve and create tasks
             </AlertDialogAction>

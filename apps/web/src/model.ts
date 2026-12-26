@@ -107,6 +107,21 @@ export interface Project {
   };
 }
 
+/** Work that waits for a provider's usage limit and continues by itself. */
+export interface Waiting {
+  provider: string;
+  until: string;
+  reason: string;
+}
+
+export type PlanningMode = 'auto' | 'none' | 'single' | 'dual';
+export const PLANNING_MODES: Array<[PlanningMode, string]> = [
+  ['auto', 'Auto'],
+  ['none', 'None'],
+  ['single', 'Single'],
+  ['dual', 'Dual'],
+];
+
 export interface Task {
   id: string;
   projectId: string;
@@ -136,7 +151,8 @@ export interface Task {
   /** Tests the last change weakened and nobody accepted yet, as `kind:file:name`. */
   weakenedTests: string[];
   dependsOn: string[];
-  planning: string;
+  planning: PlanningMode;
+  waiting: Waiting | null;
   state: TaskState;
   runNumber: number;
   reviewCycles: number;
@@ -392,6 +408,7 @@ export interface Specification {
   title: string;
   idea: string;
   state: SpecificationState;
+  waiting: Waiting | null;
   runNumber: number;
   stages: Partial<Record<SpecificationStage, { executionId: string; provider: string; completedAt: string }>>;
   outcome: {

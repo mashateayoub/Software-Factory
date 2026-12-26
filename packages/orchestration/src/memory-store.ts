@@ -12,8 +12,10 @@ import {
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
+  type Waiting,
 } from '@factory/contracts';
 import type {
+  SpecificationVersion,
   ApprovalEffects,
   ApprovalRecord,
   ExecutionRecord,
@@ -128,6 +130,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       operationalPlan: null,
       weakenedTests: [],
       acceptedTests: [],
+      waiting: null,
       createdAt: iso(),
       updatedAt: iso(),
     };
@@ -301,6 +304,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       edit: null,
       revision: 0,
       check: null,
+      waiting: null,
       outcome: {},
       createdTaskIds: [],
       decidedBy: null,
@@ -351,7 +355,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       );
     if (guard?.revision !== undefined && x.revision !== guard.revision)
       throw new FactoryError('INVALID_TRANSITION', editedSince(x.key, x.revision, guard.revision));
-    Object.assign(x, clone(patch), { state: to, updatedAt: iso() });
+    Object.assign(x, clone(patch), { state: to, waiting: null, updatedAt: iso() });
     this.audit.push(clone(audit));
     return clone(x);
   }
@@ -377,6 +381,13 @@ export class InMemoryFactoryStore implements FactoryStore {
       return null;
     x.check = clone(check);
     x.updatedAt = iso();
+    return clone(x);
+  }
+  async setSpecificationWaiting(seen: SpecificationVersion, waiting: Waiting | null) {
+    const x = this.specifications.get(seen.id);
+    if (!x || x.state !== seen.state || x.runNumber !== seen.runNumber || x.revision !== seen.revision)
+      return null;
+    Object.assign(x, { waiting: clone(waiting), updatedAt: iso() });
     return clone(x);
   }
   async saveSpecificationStage(
@@ -703,6 +714,14 @@ export class InMemoryFactoryStore implements FactoryStore {
       updatedAt: iso(),
     });
     return clone(j);
+  }
+  async hurryJobs(subject: { taskId: string } | { specificationId: string }) {
+    for (const j of this.jobs.values())
+      if (
+        j.status === 'queued' &&
+        ('taskId' in subject ? j.taskId === subject.taskId : j.specificationId === subject.specificationId)
+      )
+        j.runAfter = iso();
   }
   async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
     const j = this.jobs.get(id);

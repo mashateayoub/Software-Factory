@@ -1,5 +1,6 @@
 import type {
   OperationalPlan,
+  PlanningMode,
   Quality,
   RiskLevel,
   RiskRequirement,
@@ -19,6 +20,28 @@ export const FACTORY_RISK_REQUIREMENTS: Readonly<Record<RiskLevel, RiskRequireme
   high: { tests: ['integration'], scans: ['dependencies', 'staticAnalysis'], operationalPlan: false },
   critical: { tests: ['integration'], scans: ['dependencies', 'staticAnalysis'], operationalPlan: true },
 };
+
+const DEPTH = { none: 0, single: 1, dual: 2 } as const;
+type Planning = keyof typeof DEPTH;
+/** The least planning a risk level needs while a project enforces the policy. */
+const LEAST_PLANNING: Readonly<Record<RiskLevel, Planning>> = {
+  low: 'none',
+  medium: 'none',
+  high: 'none',
+  critical: 'dual',
+};
+
+/** How a task is planned: `auto` follows its risk, and no choice goes below what an enforced policy needs. */
+export function planningFor(task: { risk: RiskLevel; planning: PlanningMode }, quality: Quality): Planning {
+  const chosen =
+    task.planning === 'auto'
+      ? task.risk === 'high' || task.risk === 'critical'
+        ? 'dual'
+        : 'none'
+      : task.planning;
+  const least = quality.risk.mode === 'enforce' ? LEAST_PLANNING[task.risk] : 'none';
+  return DEPTH[chosen] >= DEPTH[least] ? chosen : least;
+}
 
 const union = <T>(a: readonly T[], b: readonly T[]) => [...new Set([...a, ...b])];
 

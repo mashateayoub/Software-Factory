@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_QUALITY } from '@factory/contracts';
 import { mockPlan } from '@factory/mock-provider';
 import {
   CORRECT_MATH,
@@ -110,5 +111,46 @@ describe('planning mode', () => {
     const failed = await bad.service.runNow(t2.id);
     expect(failed.state).toBe('FAILED');
     expect(bad.implementer.requests.map((r) => r.mode)).toEqual(['plan']); // never implemented
+  });
+});
+
+describe('choosing the planning mode (#166)', () => {
+  it('when a specification is approved, for all its tasks', async () => {
+    const h = await createHarness(base);
+    const spec = await h.service.createSpecification({ projectId: h.projectId, title: 'x', idea: 'y' }, 'pm');
+    await h.specifications.run(spec.id);
+    const { tasks } = await h.service.approveSpecification(spec.id, 'lead', { planning: 'none' });
+    expect(tasks.length).toBeGreaterThan(0);
+    for (const t of tasks) expect(t.task.planning).toBe('none');
+    const audit = await h.store.listAudit({ projectId: h.projectId, limit: 1000 });
+    expect(
+      audit.find((e) => e.type === 'specification.transitioned' && e.payload.to === 'APPROVED'),
+    ).toMatchObject({
+      actor: 'lead',
+      payload: { reason: 'approved by a human, planning of its tasks: none' },
+    });
+  });
+
+  it('on a task that has not started, with its author in the audit trail', async () => {
+    const h = await createHarness(base);
+    const { id } = await h.service.createTask(multiplyTask(h.projectId, { risk: 'high' }), 'test');
+    expect((await h.service.setPlanning(id, 'lead', { planning: 'none' })).planning).toBe('none');
+    const { audit } = await h.service.taskDetail(id);
+    expect(audit.find((e) => e.type === 'task.planning.changed')).toMatchObject({
+      actor: 'lead',
+      payload: { from: 'auto', to: 'none' },
+    });
+    await h.service.runNow(id);
+    expect(modes(h).filter(([, m]) => m === 'plan')).toEqual([]);
+    await expect(h.service.setPlanning(id, 'lead', { planning: 'dual' })).rejects.toThrow(/before it runs/);
+    await expect(h.service.setPlanning(id, 'lead', { planning: 'often' })).rejects.toThrow();
+  });
+
+  it('never below what the policy needs for the risk', async () => {
+    const h = await createHarness({ ...base, quality: { risk: DEFAULT_QUALITY.risk } });
+    const { id } = await h.service.createTask(multiplyTask(h.projectId, { risk: 'critical' }), 'test');
+    for (const planning of ['none', 'single'])
+      await expect(h.service.setPlanning(id, 'lead', { planning })).rejects.toThrow(/at least dual/);
+    expect((await h.service.setPlanning(id, 'lead', { planning: 'dual' })).planning).toBe('dual');
   });
 });

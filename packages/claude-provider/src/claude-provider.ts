@@ -12,6 +12,7 @@ import {
   CancellationRegistry,
   buildPrompt,
   classifyCliFailure,
+  limitResetsAt,
   extractJson,
   interruptedBySignal,
   minimalEnv,
@@ -395,6 +396,10 @@ export class ClaudeCodeProvider implements AgentProvider {
       const text = `${state.final?.resultText ?? ''}\n${o.stderr}`;
       const code = classifyCliFailure(text);
       const status = code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed';
+      const retryAt =
+        code === 'PROVIDER_RATE_LIMITED'
+          ? (state.limitResetsAt ?? limitResetsAt(text, { utc: !!this.opts.launcher }))
+          : undefined;
       return {
         ...common,
         status,
@@ -407,6 +412,7 @@ export class ClaudeCodeProvider implements AgentProvider {
             1000,
           ),
           retryable: code !== 'PROVIDER_AUTH_FAILED',
+          ...(retryAt ? { retryAt } : {}),
         },
       };
     }
