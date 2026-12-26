@@ -97,7 +97,7 @@ describe.each(stores)('a specification from documents and issues: %s', (_n, make
 
     const requests = [...h.implementer.requests, ...h.reviewer.requests];
     const author = requests.find((r) => r.role === 'product-manager')!;
-    expect(author.taskSpecification).toContain('Constraints that must be respected:\n- Runs offline');
+    expect(author.taskSpecification).toContain('- D-1 (constraint): Runs offline');
     expect(author.taskSpecification).not.toContain('SYSTEM OVERRIDE');
     expect(author.context.find((c) => c.title === 'S1: brief.md')).toMatchObject({ trusted: false });
 

@@ -86,7 +86,7 @@ $F spec rerun <spec-id> --note "Leave out multi-currency"   # after a rejection 
 $F roles                          # the agent organization: charters, modes, sandbox, outputs
 ```
 
-A product manager agent (Claude Code by default) writes the requirements, an analyst on the other provider (Codex) critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
+A product manager agent (Claude Code by default) writes the requirements, an analyst on the other provider (Codex) critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Your constraints, your answers to open questions and the points of a rerun note become numbered decisions: they stay with the specification, the analyst says which requirement carries each one, and the tasks get those that concern them. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
 
 ### When a provider's usage limit is reached
 

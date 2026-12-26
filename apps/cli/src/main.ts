@@ -598,7 +598,9 @@ task
           provider: r.provider,
           cycle: r.cycle,
           verdict: r.review.verdict,
-          findings: r.review.findings.map((f: Json) => `${f.severity}:${f.file}`).join(', '),
+          findings: r.review.findings
+            .map((f: Json) => `${f.severity}${f.late ? ' (late)' : ''}:${f.file}`)
+            .join(', '),
         })),
       );
       console.log('approvals:');
@@ -1088,6 +1090,13 @@ function printSpecification(d: Json) {
       console.log(`  ${r.id.padEnd(7)} ${r.priority.padEnd(6)} ${r.statement}`);
     if (d.product.openQuestions.length)
       console.log(`\nOpen questions:\n${d.product.openQuestions.map((q: string) => `  - ${q}`).join('\n')}`);
+  }
+  if (d.decisions?.length) {
+    console.log('\nDecisions:');
+    for (const x of d.decisions)
+      console.log(
+        `  ${x.id.padEnd(5)} ${(x.status === 'covered' ? x.requirementIds.join(', ') : x.status === 'uncovered' ? 'IN NO REQUIREMENT' : 'not checked').padEnd(18)} ${x.question ? `${x.question} → ` : ''}${x.text.replaceAll('\n', ' ')}`,
+      );
   }
   if (d.analysis?.findings.length) {
     console.log(`\nAnalysis (${d.analysis.verdict}):`);

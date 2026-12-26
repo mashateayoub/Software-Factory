@@ -21,3 +21,13 @@ Which severities block is unchanged (critical, high, medium), and so are verific
 - Reviews are deliberately less strict about unusual inputs. Those findings are still recorded and shown to the approver. A task that needs such inputs handled must say so in its acceptance criteria.
 - The rule is an instruction to a model, not an enforced check. A reviewer can still over-rate a finding; the repair limit and escalation remain the backstop.
 - Seeing earlier reviews can anchor a reviewer. The prompt says they may be wrong or incomplete, and the implementer's self-assessment is still never shared.
+
+## Amendment (2026-12-26): later reviews converge (#161)
+
+In the reference application three tasks used all their repair cycles. Each review found one more thing in code that had not changed, two reviews asked for opposite things, or a reviewer asked for the work of another task.
+
+- **A new medium finding on code that did not change since the last review of the same run does not block.** The factory decides this from the git diff, not the reviewer: `markLateFindings` in `packages/domain`. Such a finding is stored, marked as late and shown to the approver. Critical and high findings always block, and so does an earlier finding that was not fixed. A finding within three lines of a change counts as changed code. The first review of every run is a full one.
+- **A finding that contradicts an earlier blocking finding of the same run stops the task at once** (`BLOCKED`), with both texts. The person retries with a note that says which one to follow. The reviewer names the earlier finding by its reference; the factory checks that it exists and that it blocked.
+- **The reviewer also gets** the diff since the last review, and the other tasks of the same specification with their requirements and files, so it does not ask for their work. The verifier gets the list of tasks too.
+
+A medium problem that the first review missed can now reach the approver as an open finding instead of a repair. That is intended: the approver sees it, and rejecting with a note repairs it.

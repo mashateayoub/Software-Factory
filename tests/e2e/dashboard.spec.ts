@@ -489,8 +489,13 @@ test('specification: edit it before approval, and approve exactly what was edite
   await expect(changes).toContainText('it is fast');
   await expect(changes).toContainText('Yes, under a second');
 
+  await panel.getByRole('tab', { name: /Requirements/ }).click();
+  const decisions = panel.getByRole('list', { name: 'Decisions' });
+  await expect(decisions).toContainText('Yes, under a second');
+  await expect(decisions).toContainText('Not checked yet');
   await panel.getByRole('button', { name: 'Check with the analyst' }).click();
   await expect(panel.getByText(/Checked by the analyst \(codex\)/)).toBeVisible();
+  await expect(decisions).toContainText('In FR-1');
 
   await panel.getByRole('button', { name: 'Approve' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve and create tasks' }).click();

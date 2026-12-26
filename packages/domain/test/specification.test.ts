@@ -4,10 +4,16 @@ import {
   AgentRoleSchema,
   type ArchitectureDesign,
   type ProductSpec,
+  type OwnerDecision,
 } from '@factory/contracts';
 import {
   ROLES,
+  addDecisions,
+  answerDecisions,
   canTransitionSpecification,
+  decisionCoverage,
+  decisionsForTask,
+  noteDecisions,
   roleInstructions,
   specificationChanges,
   unsafePathReason,
@@ -148,5 +154,77 @@ describe('differences between two versions', () => {
     expect(specificationChanges(content(a), content(b))).toMatchObject([
       { area: 'task', field: 'complexity' },
     ]);
+  });
+});
+
+describe('decisions of the owner', () => {
+  const made = { by: 'lead', at: '2026-01-01T00:00:00.000Z', run: 1 };
+  it('reads a note as one decision, or as one per list item', () => {
+    expect(noteDecisions('  Make it smaller\nand faster ').map((d) => d.text)).toEqual([
+      'Make it smaller\nand faster',
+    ]);
+    expect(noteDecisions('Keep it local.\n1. a\n2) b\n* c').map((d) => d.text)).toEqual([
+      'Keep it local.',
+      'a',
+      'b',
+      'c',
+    ]);
+    // What introduces the list may say something itself: it stays with the first item.
+    expect(noteDecisions('Use SQLite like this:\n- WAL\n- keys').map((d) => d.text)).toEqual([
+      'Use SQLite like this:\nWAL',
+      'keys',
+    ]);
+    expect(noteDecisions(' ')).toEqual([]);
+  });
+  it('never repeats a decision and never reuses a number', () => {
+    const one = addDecisions(
+      [],
+      [
+        { kind: 'note', text: 'a' },
+        { kind: 'note', text: ' a ' },
+      ],
+      made,
+    );
+    expect(one.map((d) => d.id)).toEqual(['D-1']);
+    expect(addDecisions([{ ...one[0]!, id: 'D-7' }], [{ kind: 'note', text: 'b' }], made)[1]!.id).toBe('D-8');
+  });
+  it('a decision made again after another one counts as the latest', () => {
+    const say = (all: OwnerDecision[], text: string, run: number) =>
+      addDecisions(all, [{ kind: 'note', text }], { ...made, run });
+    const all = say(say(say([], 'Use SQLite', 1), 'Use PostgreSQL', 2), 'Use SQLite', 3);
+    expect(all.map((d) => [d.id, d.text, d.run])).toEqual([
+      ['D-2', 'Use PostgreSQL', 2],
+      ['D-3', 'Use SQLite', 3],
+    ]);
+    // The same for an answer that is changed after a note.
+    const answer = (text: string, before: OwnerDecision[]) =>
+      answerDecisions(before, [{ question: 'Which?', answer: text }], made);
+    const changed = answer('MySQL', say(answer('SQLite', []), 'Use PostgreSQL', 1));
+    expect(changed.map((d) => [d.id, d.text])).toEqual([
+      ['D-2', 'Use PostgreSQL'],
+      ['D-3', 'MySQL'],
+    ]);
+    expect(answer('MySQL', changed)).toEqual(changed);
+  });
+  it('an analysis says nothing about a decision made after it', () => {
+    const all = addDecisions([], [{ kind: 'note', text: 'a' }], made);
+    const decisions = [{ id: 'D-1', requirementIds: ['out-of-scope'], note: 'n' }];
+    const product = { requirements: [], outOfScope: ['a'] } as unknown as ProductSpec;
+    const status = (at: string, p = product) => decisionCoverage(all, p, { decisions, at })[0]!.status;
+    expect(status('2025-01-01T00:00:00.000Z')).toBe('unchecked');
+    expect(status('2026-02-01T00:00:00.000Z')).toBe('covered');
+    expect(status('2026-02-01T00:00:00.000Z', { ...product, outOfScope: [] })).toBe('uncovered');
+    expect(decisionCoverage(all, product, null)[0]!.status).toBe('unchecked');
+    // Nor about a requirement a person changed since.
+    expect(
+      decisionCoverage(all, product, { decisions, at: null, changed: ['out-of-scope'] })[0],
+    ).toMatchObject({
+      status: 'unchecked',
+      requirementIds: [],
+    });
+    // Left out for the whole product, so every task has to know.
+    expect(decisionsForTask(['FR-1'], decisionCoverage(all, product, { decisions, at: null }))).toHaveLength(
+      1,
+    );
   });
 });

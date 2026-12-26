@@ -5,7 +5,7 @@ import type { AgentExecutionRequest, ArchitectureDesign, ProductSpec } from '@fa
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { InMemoryFactoryStore, JobWorker, type FactoryStore } from '@factory/orchestration';
 import { detailed } from '../support/design.js';
-import { createHarness, type Harness } from '../support/harness.js';
+import { approve, createHarness, type Harness } from '../support/harness.js';
 
 const requirement = (id: string, statement: string, criterion: string) => ({
   id,
@@ -91,13 +91,13 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
     }).process(job);
     return h.store.getJob(job.id);
   };
-  const pending = async () => {
+  const pending = async (constraints: string[] = [], first: typeof analyst = () => sound) => {
     let calls = 0;
-    analyst = () => sound;
+    analyst = first;
     const h = await createHarness({
       store: make(),
-      implement: () => ({}),
-      review: () => ({}),
+      implement: () => ({ edits: [{ path: 'src/notes.js', content: 'export const notes = [];\n' }] }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
       specify: (req) => ({
         structuredOutput:
           req.role === 'product-manager'
@@ -108,7 +108,12 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
       }),
     });
     const spec = await h.service.createSpecification(
-      { projectId: h.projectId, title: 'Notes', idea: 'Search and remove notes' },
+      {
+        projectId: h.projectId,
+        title: 'Notes',
+        idea: 'Search and remove notes',
+        ...(constraints.length ? { intake: { constraints } } : {}),
+      },
       'owner',
     );
     await work(h);
@@ -330,5 +335,105 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
     await h.service.checkSpecification(id, 'lead');
     await work(h);
     expect((await h.service.getSpecification(id)).check).toMatchObject({ status: 'done', revision: 2 });
+  });
+
+  // #165: what people settle is numbered, stays with the specification and reaches every agent.
+  const mapped = (...entries: Array<[string, string[]]>) => ({
+    ...sound,
+    decisions: entries.map(([id, requirementIds]) => ({ id, requirementIds, note: `about ${id}` })),
+  });
+  const writers = (h: Harness) =>
+    [...h.implementer.requests, ...h.reviewer.requests].filter((r) => r.mode === 'specify');
+
+  it('a decision no requirement carries causes the one revision, and the approver sees what is left', async () => {
+    const { h, id } = await pending(['No new packages', 'Search ignores case'], (call) =>
+      call === 0 ? mapped(['D-1', ['FR-1']]) : mapped(['D-1', ['FR-1']], ['D-2', ['FR-99']]),
+    );
+    const { specification, decisions } = await h.service.specificationDetail(id);
+    expect(Object.keys(specification.stages)).toEqual(expect.arrayContaining(['revision', 're-analysis']));
+    expect(specification.decisions).toMatchObject([
+      { id: 'D-1', kind: 'constraint', text: 'No new packages', by: 'owner', run: 1 },
+      { id: 'D-2', kind: 'constraint', text: 'Search ignores case' },
+    ]);
+    // A requirement that does not exist carries nothing.
+    expect(decisions.map((d) => [d.id, d.status, d.requirementIds])).toEqual([
+      ['D-1', 'covered', ['FR-1']],
+      ['D-2', 'uncovered', []],
+    ]);
+    const revision = writers(h).filter((r) => r.role === 'product-manager')[1]!;
+    const missing = revision.context.find((c) => c.title.startsWith('Decisions of the person responsible'))!;
+    expect(missing).toMatchObject({ trusted: true, content: '- D-2 (constraint): Search ignores case' });
+    // Every role is given the decisions, the critic too.
+    for (const r of writers(h)) expect(r.taskSpecification).toContain('- D-1 (constraint): No new packages');
+  });
+
+  it('answers become decisions; tasks and reviewers get those that concern them', async () => {
+    const { h, id } = await pending(['Search ignores case'], () => mapped(['D-1', ['FR-1']]));
+    const question = 'Is removal permanent?';
+    const save = (revision: number, ...answers: string[]) =>
+      h.service.editSpecification(id, 'lead', {
+        revision,
+        ...edited(),
+        answers: answers.map((answer) => ({ question, answer })),
+      });
+    expect((await save(0, 'Yes')).decisions).toMatchObject([
+      { id: 'D-1', status: 'covered' },
+      { id: 'D-2', kind: 'answer', question, text: 'Yes', by: 'lead', status: 'unchecked' },
+    ]);
+    // Once the requirement that carries it is edited, nobody knows until the analyst looks again.
+    const other = edited();
+    other.product.requirements[0]!.acceptanceCriteria = ['Something else'];
+    const moved = await h.service.editSpecification(id, 'lead', { revision: 1, ...other, answers: [] });
+    expect(moved.decisions).toMatchObject([{ id: 'D-1', status: 'unchecked', requirementIds: [] }]);
+    await save(2, 'Yes');
+    expect((await save(3, 'No, for a month')).decisions[1]).toMatchObject({
+      id: 'D-2',
+      text: 'No, for a month',
+    });
+
+    const { tasks } = await h.service.approveSpecification(id, 'lead', { revision: 4 });
+    const [search, remove] = tasks.map((t) => t.task);
+    expect(search!.description).toContain('- D-1 (constraint): Search ignores case');
+    expect(search!.description).toContain(`- D-2 (answer). Question: ${question}\n  Answer: No, for a month`);
+    expect(search!.acceptanceCriteria.at(-1)).toMatch(/decisions in the description are followed: D-1, D-2$/);
+    // D-1 belongs to FR-1, which the other task has nothing to do with.
+    expect(remove!.description).not.toContain('D-1');
+    expect(remove!.acceptanceCriteria.at(-1)).toMatch(/followed: D-2$/);
+  });
+
+  it('decisions survive a new run; each item of the note is one', async () => {
+    const { h, id } = await pending(['No new packages'], () => mapped(['D-1', ['FR-1']]));
+    await h.service.editSpecification(id, 'lead', {
+      revision: 0,
+      ...edited(),
+      answers: [{ question: 'Is removal permanent?', answer: 'Yes' }],
+    });
+    await h.service.rejectSpecification(id, 'lead', { note: 'not yet' });
+    analyst = () => mapped(['D-1', ['FR-1']], ['D-2', ['FR-2']], ['D-3', ['FR-1']], ['D-4', ['FR-2']]);
+    await h.service.rerunSpecification(id, 'lead', {
+      note: 'Please change:\n- Search by tag too\n- Removal asks first,\n  every time',
+    });
+    await work(h);
+    const { decisions } = await h.service.specificationDetail(id);
+    expect(decisions.map((d) => [d.id, d.kind, d.text, d.run, d.status])).toEqual([
+      ['D-1', 'constraint', 'No new packages', 1, 'covered'],
+      ['D-2', 'answer', 'Yes', 1, 'covered'],
+      ['D-3', 'note', 'Search by tag too', 2, 'covered'],
+      ['D-4', 'note', 'Removal asks first,\n  every time', 2, 'covered'],
+    ]);
+    const last = writers(h).at(-1)!;
+    for (const d of ['No new packages', 'Answer: Yes', 'Search by tag too', 'Removal asks first'])
+      expect(last.taskSpecification).toContain(d);
+  });
+
+  it('the reviewer of a task is told what the other tasks of the specification deliver', async () => {
+    const { h, id } = await pending();
+    const { tasks } = await h.service.approveSpecification(id, 'lead');
+    await h.service.runNow(tasks[0]!.task.id);
+    const { context } = [...h.implementer.requests, ...h.reviewer.requests].find((r) => r.mode === 'review')!;
+    const others = context.find((c) => c.title.startsWith('Other tasks of the same specification'))!;
+    expect(others.content).toContain(`${tasks[1]!.task.key} (BLOCKED): Task remove`);
+    expect(others.content).toContain('Requirements: FR-2');
+    expect(others.content).not.toContain('Task search');
   });
 });

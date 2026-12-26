@@ -348,6 +348,17 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
                   </p>
                   <p>{f.description}</p>
                   {f.recommendation && <p className="text-muted-foreground">{f.recommendation}</p>}
+                  {f.late && (
+                    <p className="text-xs text-muted-foreground">
+                      Raised late, on code that did not change since the last review: it does not block.
+                    </p>
+                  )}
+                  {f.earlier && (
+                    <p className="text-xs text-muted-foreground">
+                      {f.earlier.relation === 'contradicts' ? 'Contradicts' : 'Repeats'} the earlier finding{' '}
+                      <span className="font-mono">{f.earlier.ref}</span>.
+                    </p>
+                  )}
                   <Verification v={r.verification?.find((v) => v.findingId === f.id)} />
                 </div>
               ))}

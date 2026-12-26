@@ -55,11 +55,28 @@ export const AnalysisFindingSchema = z.object({
 export type AnalysisFinding = z.infer<typeof AnalysisFindingSchema>;
 
 /** Business analyst output: an independent critique of the product specification. */
+/** Stands for the product's `outOfScope` list where requirement ids are listed. */
+export const OUT_OF_SCOPE = 'out-of-scope';
+
 export const RequirementsAnalysisSchema = z.object({
   verdict: z.enum(['sound', 'needs_revision']),
   summary: z.string(),
   findings: z.array(AnalysisFindingSchema),
   edgeCases: z.array(z.string()),
+  decisions: z
+    .array(
+      z.object({
+        id: z.string().describe('The number of the decision as given: D-1, D-2, …'),
+        requirementIds: z
+          .array(z.string())
+          .describe(
+            `Requirements whose statement or acceptance criteria carry it, or ${OUT_OF_SCOPE} when it leaves something out and the product's outOfScope says so; empty when nothing does`,
+          ),
+        note: z.string().describe('How they carry it, or what is missing'),
+      }),
+    )
+    .default([])
+    .describe('One entry for every numbered decision in the assignment; empty when there are none'),
 });
 export type RequirementsAnalysis = z.infer<typeof RequirementsAnalysisSchema>;
 
@@ -339,6 +356,27 @@ export const OpenQuestionAnswerSchema = z.object({
   answer: z.string().trim().min(1).max(4000),
 });
 export type OpenQuestionAnswer = z.infer<typeof OpenQuestionAnswerSchema>;
+
+/** Something a person settled about a specification. It outlives the run it was made in. */
+export interface OwnerDecision {
+  id: string;
+  /** constraint: given with the idea. answer: to an open question. note: given with a rerun. */
+  kind: 'constraint' | 'answer' | 'note';
+  text: string;
+  /** The question an answer belongs to. */
+  question?: string;
+  by: string;
+  at: string;
+  run: number;
+}
+
+/** Whether the requirements carry a decision, as the analyst found it. */
+export interface DecisionCoverage extends OwnerDecision {
+  /** unchecked: no analysis has seen it yet, or it changed since. */
+  status: 'covered' | 'uncovered' | 'unchecked';
+  requirementIds: string[];
+  analystNote: string;
+}
 
 /** Changes a person makes while the specification waits for review. Both documents are sent whole. */
 export const SpecificationEditInputSchema = z.object({

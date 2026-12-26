@@ -8,6 +8,7 @@ import {
   type ReleaseState,
   type PromptVersion,
   type SpecificationCheck,
+  type OwnerDecision,
   type SpecificationEdit,
   type SpecificationStage,
   type SpecificationState,
@@ -298,6 +299,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       designReview: s.designReview ?? 'auto',
       sources: clone(s.sources ?? []),
       intake: clone(s.intake ?? null),
+      decisions: clone(s.decisions ?? []),
       state: 'DRAFTING',
       runNumber: 1,
       stages: {},
@@ -364,6 +366,7 @@ export class InMemoryFactoryStore implements FactoryStore {
     runNumber: number,
     expected: number,
     edit: SpecificationEdit,
+    decisions: OwnerDecision[],
     audit: FactoryEvent,
   ) {
     return this.transitionSpecification(
@@ -371,7 +374,7 @@ export class InMemoryFactoryStore implements FactoryStore {
       'REVIEW_PENDING',
       'REVIEW_PENDING',
       audit,
-      { edit, revision: expected + 1, check: null },
+      { edit, decisions, revision: expected + 1, check: null },
       { runNumber, revision: expected },
     );
   }

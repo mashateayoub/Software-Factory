@@ -26,6 +26,8 @@ import {
 } from '@factory/contracts';
 import {
   assertSpecificationTransition,
+  decisionCoverage,
+  describeDecisions,
   isDetailedDesign,
   unsafePathReason,
   validateDesign,
@@ -41,7 +43,7 @@ import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { reviewerOrder, routeTask } from './router.js';
 import { isWaiting, nextWait, waitingError } from './waiting.js';
-import { currentSpecification } from './specification-view.js';
+import { currentSpecification, decisionsOf } from './specification-view.js';
 import { effectiveModelSettings, modelChoice, type OrchestratorConfig } from './run-task.js';
 import type { FactoryStore, ProjectRecord, SpecificationRecord, TaskRecord } from './store.js';
 
@@ -157,12 +159,15 @@ export function specificationCheckJob(key: string): { runNumber: number; revisio
 }
 
 /** The idea with what the requester already knows about it. */
-export function describeIdea(spec: Pick<SpecificationRecord, 'idea' | 'intake' | 'sources'>): string {
+export function describeIdea(spec: SpecificationRecord): string {
   const list = (title: string, items: readonly string[] = []) =>
     items.length ? `\n\n${title}:\n${items.map((i) => `- ${i}`).join('\n')}` : '';
+  const decisions = decisionsOf(spec);
   return [
     spec.idea.trim() || 'See the supplied documents in the context.',
-    list('Constraints that must be respected', spec.intake?.constraints),
+    decisions.length
+      ? `\n\nDecisions of the person responsible, which must be respected (where two disagree, the one with the higher number is right):\n${describeDecisions(decisions)}`
+      : '',
     list('Assumptions made by the requester', spec.intake?.assumptions),
     list('Questions the requester already has', spec.intake?.openQuestions),
     spec.sources.length
@@ -358,7 +363,11 @@ class SpecRun {
         RequirementsAnalysisSchema,
         [this.item('Product specification under review', product, 'product-manager')],
       );
-      if (needsRevision(analysis)) {
+      const uncovered = decisionCoverage(decisionsOf(this.spec), product, {
+        decisions: analysis.decisions,
+        at: null,
+      }).filter((d) => d.status === 'uncovered');
+      if (needsRevision(analysis) || uncovered.length) {
         product = await this.stage('revision', 'product-manager', route.author, ProductSpecSchema, [
           this.item('Your previous product specification', product, 'product-manager'),
           this.item(
@@ -366,6 +375,18 @@ class SpecRun {
             analysis,
             'business-analyst',
           ),
+          ...(uncovered.length
+            ? [
+                {
+                  kind: 'requirement' as const,
+                  title:
+                    'Decisions of the person responsible that no requirement carries: add what is missing',
+                  content: describeDecisions(uncovered),
+                  trusted: true, // written by the person responsible
+                  provenance: `decisions recorded in ${this.spec.key}`,
+                },
+              ]
+            : []),
         ]);
         analysis = await this.stage(
           're-analysis',
@@ -513,7 +534,7 @@ class SpecRun {
         });
     };
     try {
-      const { product, answers } = currentSpecification(this.spec);
+      const { product } = currentSpecification(this.spec);
       const route = await this.route();
       this.prompts = await RunPrompts.forRun(this.deps.store, this.spec.id, this.runNumber);
       this.snapshot = await this.deps.workspaces.snapshot({
@@ -530,10 +551,8 @@ class SpecRun {
         provider,
         RequirementsAnalysisSchema,
         [
+          // The answers are among the numbered decisions of the assignment.
           this.item('Product specification under review, edited by a person', product, 'product-manager'),
-          ...(answers.length
-            ? [this.item('Open questions a person answered', answers, 'product-manager')]
-            : []),
         ],
       );
       await save({ status: 'done', provider, executionId, output });
@@ -620,7 +639,7 @@ class SpecRun {
         title: this.spec.title,
         project: this.project.name,
         idea: describeIdea(this.spec),
-        // The critics judge the document alone.
+        // The critics judge the document alone, against the decisions that are part of the idea.
         ...(role === 'business-analyst' || role === 'architecture-reviewer' ? {} : { feedback }),
       }),
       criteria: prompt.render(`specify.${role}.criteria`).split('\n'),
