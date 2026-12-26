@@ -209,6 +209,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
   const d = detail.data;
   if (!d) return null;
   const s = d.specification;
+  const uncovered = d.decisions.filter((x) => x.status === 'uncovered');
   const blocking = (d.analysis?.findings ?? []).filter((f) => f.severity === 'blocking');
 
   return (
@@ -297,6 +298,12 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
           <p className="rounded-md border border-status-attention/50 px-3 py-2 text-sm">
             {blocking.length} blocking analysis finding{blocking.length === 1 ? '' : 's'} remain after the
             revision. Review them before approving.
+          </p>
+        )}
+        {s.state === 'REVIEW_PENDING' && uncovered.length > 0 && (
+          <p className="rounded-md border border-status-attention/50 px-3 py-2 text-sm">
+            No requirement carries {uncovered.map((x) => x.id).join(', ')}. Read your decisions under
+            Requirements before approving.
           </p>
         )}
         {s.edit && (
@@ -395,19 +402,7 @@ function SpecificationPanel(props: { id: string; onOpenTask: (id: string) => voi
                   ))}
                 </TableBody>
               </Table>
-              {d.answers.length > 0 && (
-                <div>
-                  <h3 className="text-xs font-medium text-muted-foreground">Answered questions</h3>
-                  <dl className="mt-1 grid gap-2 text-sm">
-                    {d.answers.map((a) => (
-                      <div key={a.question}>
-                        <dt className="text-muted-foreground">{a.question}</dt>
-                        <dd>{a.answer}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              )}
+              {d.decisions.length > 0 && <Decisions decisions={d.decisions} />}
               <Lists
                 items={[
                   [
@@ -728,6 +723,38 @@ function Pipeline({ spec }: { spec: Specification }) {
         Your approval
       </li>
     </ol>
+  );
+}
+
+const COVERAGE = { covered: 'In', uncovered: 'In no requirement', unchecked: 'Not checked yet' } as const;
+
+/** What people settled about the specification, and where the requirements say so. */
+function Decisions({ decisions }: { decisions: SpecificationDetail['decisions'] }) {
+  return (
+    <div>
+      <h3 className="text-xs font-medium text-muted-foreground">Decisions</h3>
+      <ul aria-label="Decisions" className="mt-1 grid gap-2 text-sm">
+        {decisions.map((x) => (
+          <li key={x.id} className="flex gap-3">
+            <span className="w-10 shrink-0 font-mono text-xs leading-5">{x.id}</span>
+            <div className="min-w-0">
+              {x.question && <p className="text-muted-foreground">{x.question}</p>}
+              <p className="whitespace-pre-line">{x.text}</p>
+              <p
+                className={cn(
+                  'text-xs text-muted-foreground',
+                  x.status === 'uncovered' && 'text-status-attention',
+                )}
+                title={x.analystNote || undefined}
+              >
+                {COVERAGE[x.status]}
+                {x.status === 'covered' && ` ${x.requirementIds.join(', ')}`} · {x.by}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

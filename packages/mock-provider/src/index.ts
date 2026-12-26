@@ -58,7 +58,17 @@ export const mockConfirmAll = (req: AgentExecutionRequest) => {
 /** Schema-valid specification outputs, clearly labelled as mock work, keyed by the specifying role. */
 export function mockSpecification(req: AgentExecutionRequest): unknown {
   if (req.role === 'business-analyst')
-    return { verdict: 'sound', summary: 'mock analysis: not checked', findings: [], edgeCases: [] };
+    return {
+      verdict: 'sound',
+      summary: 'mock analysis: not checked',
+      findings: [],
+      edgeCases: [],
+      decisions: [...new Set(req.taskSpecification.match(/^- D-\d+(?= \()/gm))].map((d) => ({
+        id: d.slice(2),
+        requirementIds: ['FR-1'],
+        note: 'mock mapping: not checked',
+      })),
+    };
   if (req.role === 'solution-architect')
     return {
       summary: 'MOCK design: not real architecture work',

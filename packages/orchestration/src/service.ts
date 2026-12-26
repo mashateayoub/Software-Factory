@@ -45,7 +45,11 @@ import {
   openApi,
   planningFor,
   proposeTestMatrix,
+  addDecisions,
+  answerDecisions,
+  decisionsForTask,
   humanDecisions,
+  noteDecisions,
   specificationChanges,
   topologicalOrder,
   transition,
@@ -60,7 +64,7 @@ import { MODEL_SETTINGS_KEY, type Orchestrator } from './run-task.js';
 import { enqueueTaskRun } from './scheduling.js';
 import { assembleContext } from './context.js';
 import { toMaterials } from './materials.js';
-import { currentSpecification } from './specification-view.js';
+import { currentSpecification, decisionsOf } from './specification-view.js';
 import { isWaiting } from './waiting.js';
 import { traceDocument, traceSource, traceSpecification } from './trace.js';
 import { executionReport } from './report.js';
@@ -502,6 +506,11 @@ export class FactoryService {
           ...issues,
         ]),
         intake: s.intake ?? null,
+        decisions: addDecisions(
+          [],
+          (s.intake?.constraints ?? []).map((text) => ({ kind: 'constraint', text })),
+          { by: actor, at: new Date().toISOString(), run: 1 },
+        ),
         authorProvider: s.authorProvider ?? null,
         criticProvider: s.criticProvider ?? null,
         designReview: s.designReview,
@@ -606,11 +615,13 @@ export class FactoryService {
       actor,
       { specification: spec.key, revision: revision + 1, changes, issues },
     );
+    const at = new Date().toISOString();
     await this.store.saveSpecificationEdit(
       id,
       spec.runNumber,
       revision,
-      { product, design, answers, editedBy: actor, editedAt: new Date().toISOString() },
+      { product, design, answers, editedBy: actor, editedAt: at },
+      answerDecisions(decisionsOf(spec), answers, { by: actor, at, run: spec.runNumber }),
       e,
     );
     this.bus.publish(e);
@@ -742,7 +753,7 @@ export class FactoryService {
       );
     if (revision !== undefined && revision !== spec.revision)
       throw new FactoryError('INVALID_TRANSITION', editedSince(spec.key, spec.revision, revision));
-    const { product, design, answers, agents } = currentSpecification(spec);
+    const { product, design, decisions, agents } = currentSpecification(spec);
     if (!product || !design)
       throw new FactoryError('VALIDATION_FAILED', `specification ${spec.key} has no complete plan`);
     const issues = validateSpecificationPlan(product, design);
@@ -757,25 +768,35 @@ export class FactoryService {
     });
     const requirements = new Map(product.requirements.map((r) => [r.id, r]));
     const graph = {
-      tasks: design.tasks.map((t) => ({
-        ref: t.ref,
-        kind: t.kind,
-        title: t.title,
-        objective: t.objective,
-        description: [
-          `From ${spec.key} (${spec.title}). Implements:`,
-          ...t.requirementIds.map((r) => `- ${r}: ${requirements.get(r)?.statement ?? ''}`),
-          humanDecisions(t.requirementIds, agents.product ?? product, product, answers),
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        acceptanceCriteria: t.acceptanceCriteria,
-        allowedPaths: t.allowedPaths,
-        requiredTests: t.requiredTests.map((k) => `${k} tests`),
-        role: t.role,
-        dependsOn: t.dependsOn,
-        planning,
-      })),
+      tasks: design.tasks.map((t) => {
+        const decided = decisionsForTask(t.requirementIds, decisions);
+        return {
+          ref: t.ref,
+          kind: t.kind,
+          title: t.title,
+          objective: t.objective,
+          description: [
+            `From ${spec.key} (${spec.title}). Implements:`,
+            ...t.requirementIds.map((r) => `- ${r}: ${requirements.get(r)?.statement ?? ''}`),
+            humanDecisions(t.requirementIds, agents.product ?? product, product, decided),
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          acceptanceCriteria: [
+            ...t.acceptanceCriteria,
+            ...(decided.length
+              ? [
+                  `As far as they concern this task, these decisions in the description are followed: ${decided.map((d) => d.id).join(', ')}`,
+                ]
+              : []),
+          ],
+          allowedPaths: t.allowedPaths,
+          requiredTests: t.requiredTests.map((k) => `${k} tests`),
+          role: t.role,
+          dependsOn: t.dependsOn,
+          planning,
+        };
+      }),
     };
     const traces = new Map(
       design.tasks.map((t) => [
@@ -893,6 +914,11 @@ export class FactoryService {
       // Never reset: a version seen in this run must not pass for one of the next run.
       revision: spec.revision + 1,
       check: null,
+      decisions: addDecisions(decisionsOf(spec), noteDecisions(note ?? ''), {
+        by: actor,
+        at: new Date().toISOString(),
+        run: spec.runNumber + 1,
+      }),
       outcome: note ? { feedback: note } : {},
       decidedBy: null,
       decidedAt: null,

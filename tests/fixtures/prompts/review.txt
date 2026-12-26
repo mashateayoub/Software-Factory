@@ -21,8 +21,14 @@ You are performing an INDEPENDENT REVIEW. Do not modify any files. Inspect the d
 - low and info are recorded for the human approver and do not block. Still report them.
 - Security findings are never downgraded for being unlikely: an attacker chooses the input.
 - The verdict is changes_required only when at least one finding is critical, high or medium; otherwise it is approved.
+### One complete review
+Report every defect you can find now, not only the first or the worst. A problem you leave for a later review costs a whole repair cycle.
 ### Earlier reviews
-If earlier reviews of this task are provided, check whether each earlier blocking finding is really fixed and report it again if it is not. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above. Earlier reviews may be wrong or incomplete: still review the whole diff and report any new real defect.
+If earlier reviews of this task are provided, first check whether each earlier blocking finding is really fixed. If it is not, report it again with earlier = {relation: "repeats", ref: <its ref>}. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above.
+Then review what changed since the last review, if that diff is provided. Earlier reviews may be wrong or incomplete, so still report any new real defect in the rest of the code: there, only critical and high block.
+If following your recommendation would undo what an earlier blocking finding asked for, set earlier = {relation: "contradicts", ref: <its ref>}: a person then decides between the two. Do not use it for a finding that only adds to an earlier one.
+### Work of other tasks
+If the other tasks of the same specification are provided, what they deliver is not missing here. Do not ask for it, and do not lower the verdict for its absence.
 
 ## Task specification
 
@@ -108,8 +114,14 @@ You are performing an INDEPENDENT REVIEW. Do not modify any files. Inspect the d
 - low and info are recorded for the human approver and do not block. Still report them.
 - Security findings are never downgraded for being unlikely: an attacker chooses the input.
 - The verdict is changes_required only when at least one finding is critical, high or medium; otherwise it is approved.
+### One complete review
+Report every defect you can find now, not only the first or the worst. A problem you leave for a later review costs a whole repair cycle.
 ### Earlier reviews
-If earlier reviews of this task are provided, check whether each earlier blocking finding is really fixed and report it again if it is not. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above. Earlier reviews may be wrong or incomplete: still review the whole diff and report any new real defect.
+If earlier reviews of this task are provided, first check whether each earlier blocking finding is really fixed. If it is not, report it again with earlier = {relation: "repeats", ref: <its ref>}. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above.
+Then review what changed since the last review, if that diff is provided. Earlier reviews may be wrong or incomplete, so still report any new real defect in the rest of the code: there, only critical and high block.
+If following your recommendation would undo what an earlier blocking finding asked for, set earlier = {relation: "contradicts", ref: <its ref>}: a person then decides between the two. Do not use it for a finding that only adds to an earlier one.
+### Work of other tasks
+If the other tasks of the same specification are provided, what they deliver is not missing here. Do not ask for it, and do not lower the verdict for its absence.
 
 ## Task specification
 
@@ -174,6 +186,7 @@ index 0000000..91503f4
     "cycle": 0,
     "findings": [
       {
+        "ref": "1.0/FINDING-001",
         "severity": "high",
         "blocked": true,
         "verification": "confirmed",
@@ -185,6 +198,11 @@ index 0000000..91503f4
     ]
   }
 ]
+```
+
+### What changed since the last review (already part of the diff above) (diff, source: git diff (agent-authored code))
+```text
+nothing
 ```
 
 ## Output

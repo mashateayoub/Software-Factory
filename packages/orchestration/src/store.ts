@@ -3,6 +3,7 @@ import type {
   Budget,
   Integration,
   IntakeNotes,
+  OwnerDecision,
   ImportedSkill,
   Sandbox,
   Scheduling,
@@ -184,6 +185,8 @@ export interface SpecificationRecord {
   sources: SourceMaterial[];
   /** Assumptions, constraints and questions the requester gave. */
   intake: IntakeNotes | null;
+  /** What people settled, numbered, across every run (read it with `decisionsOf`). */
+  decisions: OwnerDecision[];
   stages: Partial<Record<SpecificationStage, SpecificationStageRecord>>;
   /**
    * A person's edited version of this run's output, if any. `revision` grows with every edit and every new
@@ -460,7 +463,7 @@ export type NewSpecification = Pick<
   SpecificationRecord,
   'id' | 'projectId' | 'key' | 'title' | 'idea' | 'authorProvider' | 'criticProvider' | 'createdBy'
 > &
-  Partial<Pick<SpecificationRecord, 'designReview' | 'sources' | 'intake'>>;
+  Partial<Pick<SpecificationRecord, 'designReview' | 'sources' | 'intake' | 'decisions'>>;
 
 /**
  * Persistence port for the control plane. Implementations must make `transitionTask`
@@ -531,6 +534,7 @@ export interface FactoryStore {
         | 'runNumber'
         | 'stages'
         | 'edit'
+        | 'decisions'
         | 'revision'
         | 'check'
         | 'waiting'
@@ -552,6 +556,7 @@ export interface FactoryStore {
     runNumber: number,
     expected: number,
     edit: SpecificationEdit,
+    decisions: OwnerDecision[],
     audit: FactoryEvent,
   ): Promise<SpecificationRecord>;
   /** Record the analyst's check, only if the specification still waits for review at that revision. */

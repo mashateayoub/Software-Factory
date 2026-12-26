@@ -7,7 +7,11 @@ import {
 } from '@factory/contracts';
 import {
   ROLES,
+  addDecisions,
   canTransitionSpecification,
+  decisionCoverage,
+  decisionsForTask,
+  noteDecisions,
   roleInstructions,
   specificationChanges,
   unsafePathReason,
@@ -148,5 +152,48 @@ describe('differences between two versions', () => {
     expect(specificationChanges(content(a), content(b))).toMatchObject([
       { area: 'task', field: 'complexity' },
     ]);
+  });
+});
+
+describe('decisions of the owner', () => {
+  const made = { by: 'lead', at: '2026-01-01T00:00:00.000Z', run: 1 };
+  it('reads a note as one decision, or as one per list item', () => {
+    expect(noteDecisions('  Make it smaller\nand faster ').map((d) => d.text)).toEqual([
+      'Make it smaller\nand faster',
+    ]);
+    expect(noteDecisions('Keep it local.\n1. a\n2) b\n* c').map((d) => d.text)).toEqual([
+      'Keep it local.',
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(noteDecisions('Change:\n- a').map((d) => d.text)).toEqual(['a']);
+    expect(noteDecisions(' ')).toEqual([]);
+  });
+  it('never repeats a decision and never reuses a number', () => {
+    const one = addDecisions(
+      [],
+      [
+        { kind: 'note', text: 'a' },
+        { kind: 'note', text: ' a ' },
+      ],
+      made,
+    );
+    expect(one.map((d) => d.id)).toEqual(['D-1']);
+    expect(addDecisions([{ ...one[0]!, id: 'D-7' }], [{ kind: 'note', text: 'b' }], made)[1]!.id).toBe('D-8');
+  });
+  it('an analysis says nothing about a decision made after it', () => {
+    const all = addDecisions([], [{ kind: 'note', text: 'a' }], made);
+    const decisions = [{ id: 'D-1', requirementIds: ['out-of-scope'], note: 'n' }];
+    const product = { requirements: [], outOfScope: ['a'] } as unknown as ProductSpec;
+    const status = (at: string, p = product) => decisionCoverage(all, p, { decisions, at })[0]!.status;
+    expect(status('2025-01-01T00:00:00.000Z')).toBe('unchecked');
+    expect(status('2026-02-01T00:00:00.000Z')).toBe('covered');
+    expect(status('2026-02-01T00:00:00.000Z', { ...product, outOfScope: [] })).toBe('uncovered');
+    expect(decisionCoverage(all, product, null)[0]!.status).toBe('unchecked');
+    // Left out for the whole product, so every task has to know.
+    expect(decisionsForTask(['FR-1'], decisionCoverage(all, product, { decisions, at: null }))).toHaveLength(
+      1,
+    );
   });
 });

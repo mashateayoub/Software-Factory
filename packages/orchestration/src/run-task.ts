@@ -25,6 +25,7 @@ import {
   type ModelChoice,
   type ModelSettings,
   type ProviderId,
+  type ReviewFinding,
   type ReviewOutcome,
   type ReviewResult,
   type TaskState,
@@ -32,10 +33,16 @@ import {
 import {
   ACTIVE_STATES,
   WORKFLOWS,
+  changedLines,
+  contradictions,
+  findingRef,
+  markLateFindings,
   planningFor,
   transition,
   uncoveredTestTypes,
   unmetRequirements,
+  type Contradiction,
+  type EarlierFinding,
   type GeneratedFile,
 } from '@factory/domain';
 import { changedPaths, readTree } from '@factory/code-index';
@@ -157,6 +164,8 @@ export const FACTORY_SYSTEM_INSTRUCTIONS = [
 
 /** Earlier reviews given to a reviewer; a long repair history must not crowd out the diff. */
 const EARLIER_REVIEWS_BUDGET_CHARS = 20_000;
+const CHANGES_SINCE_REVIEW_CHARS = 60_000;
+const OTHER_TASKS_CHARS = 20_000;
 const HUMAN_DIRECTION_CHARS = 8_000;
 const AUDIT_LIMIT = 5_000;
 
@@ -447,6 +456,9 @@ class TaskRun {
           continue;
         }
         const review = await this.review(cycle, impl.headSha);
+        // Another repair would only swap one reviewer's wish for the other's.
+        if (review.contradictions.length)
+          await this.askAPerson(cycle, review.reviewId, review.contradictions);
         if (review.blocking > 0) {
           await this.reworkOrEscalate(
             cycle,
@@ -492,6 +504,22 @@ class TaskRun {
       throw new StopRun();
     }
     this.task = await this.deps.store.updateTask(this.task.id, { reviewCycles: cycle + 1 });
+  }
+
+  /** Two reviews of this run want opposite things: a person decides, and sees both texts. */
+  private async askAPerson(cycle: number, reviewId: string, found: Contradiction[]): Promise<never> {
+    const text = (f: ReviewFinding) =>
+      `[${f.severity}] ${f.file}: ${f.description} Recommendation: ${f.recommendation}`.slice(0, 1_500);
+    const reason = `reviews contradict each other: ${found
+      .map((c) => `earlier (${c.earlier.ref}) — ${text(c.earlier.finding)} | now — ${text(c.finding)}`)
+      .join(' || ')}`;
+    await this.to(
+      'BLOCKED',
+      `${reason}. Human decision required: retry the task with a note that says which one to follow`,
+      { cycle, reviewId, contradictions: found },
+    );
+    await this.emit('task.escalated', { cycle, reason });
+    throw new StopRun();
   }
 
   /**
@@ -1466,6 +1494,7 @@ class TaskRun {
         run: r.runNumber,
         cycle: r.cycle,
         findings: r.review.findings.map((f) => ({
+          ref: findingRef(r, f.id),
           severity: f.severity,
           blocked: blocking.has(f),
           verification: r.verification?.find((v) => v.findingId === f.id)?.verdict ?? null,
@@ -1493,10 +1522,79 @@ class TaskRun {
     ];
   }
 
+  /**
+   * What the last review of this run asked for and what changed since. A retry starts with a full review
+   * again: people may have asked for something new, and the branch may have started over.
+   */
+  private async sinceLastReview(cycle: number, headSha: string) {
+    const reviews = (await this.deps.store.listReviews(this.task.id))
+      .filter((r) => r.runNumber === this.task.runNumber && r.cycle < cycle)
+      .sort((a, b) => b.cycle - a.cycle);
+    const findings: EarlierFinding[] = reviews.flatMap((r) => {
+      const blocking = new Set(actionableFindings(r.review, r.verification));
+      return r.review.findings.map((f) => ({
+        ref: findingRef(r, f.id),
+        blocked: blocking.has(f),
+        finding: f,
+      }));
+    });
+    const last = reviews[0];
+    const reviewed =
+      last &&
+      (await this.deps.store.getStep(this.task.id, this.task.runNumber, 'implement', last.cycle))?.output
+        .headSha;
+    const changes = reviewed
+      ? await this.deps.workspaces.changesBetween(this.ws!.path, String(reviewed), headSha)
+      : null;
+    return { findings, changes };
+  }
+
+  /** What the other tasks of the same specification deliver, so nobody asks for it here. */
+  private async otherTasks(): Promise<ContextItem[]> {
+    const spec = this.task.specificationId;
+    if (!spec) return [];
+    const others = (await this.deps.store.listTasks({ projectId: this.project.id })).filter(
+      (t) => t.specificationId === spec && t.id !== this.task.id && t.state !== 'CANCELLED',
+    );
+    if (!others.length) return [];
+    const lines = others.map((t) =>
+      [
+        `- ${t.key} (${t.state}): ${t.title}`,
+        `  Objective: ${t.objective}`,
+        t.requirementIds.length ? `  Requirements: ${t.requirementIds.join(', ')}` : '',
+        `  Files: ${t.allowedPaths.join(', ')}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+    return [
+      {
+        kind: 'requirement',
+        title: 'Other tasks of the same specification: their work is not part of this change',
+        content: [
+          this.task.requirementIds.length
+            ? `This task contributes to ${this.task.requirementIds.join(', ')}. A requirement may be shared: judge this change by this task's own acceptance criteria.\n`
+            : '',
+          ...lines,
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, OTHER_TASKS_CHARS),
+        trusted: true, // from the approved specification, like this task itself
+        provenance: 'tasks of the approved specification',
+      },
+    ];
+  }
+
   private async review(
     cycle: number,
     headSha: string,
-  ): Promise<{ blocking: number; reviewId: string; outcome: ReviewOutcome }> {
+  ): Promise<{
+    blocking: number;
+    reviewId: string;
+    outcome: ReviewOutcome;
+    contradictions: Contradiction[];
+  }> {
     const out = await this.step('review', cycle, async () => {
       await this.to('REVIEWING', 'independent review started', { cycle, headSha });
       const diff = await this.deps.workspaces.diff(this.ws!);
@@ -1508,6 +1606,7 @@ class TaskRun {
       // Human direction is part of what it reviews against.
       const context: ContextItem[] = [
         ...(await this.humanDirection()),
+        ...(await this.otherTasks()),
         {
           kind: 'diff',
           title: `Diff ${this.ws!.baselineSha.slice(0, 10)}..${headSha.slice(0, 10)}`,
@@ -1524,9 +1623,21 @@ class TaskRun {
         },
       ];
       const reviewer = this.task.reviewerProvider!;
+      const since = await this.sinceLastReview(cycle, headSha);
       const { executionId, result } = await this.runExecution('review', reviewer, cycle, [
         ...context,
         ...(await this.earlierReviews(cycle)),
+        ...(since.changes
+          ? [
+              {
+                kind: 'diff' as const,
+                title: 'What changed since the last review (already part of the diff above)',
+                content: since.changes.patch.slice(0, CHANGES_SINCE_REVIEW_CHARS) || 'nothing',
+                trusted: false,
+                provenance: 'git diff (agent-authored code)',
+              },
+            ]
+          : []),
       ]);
       await this.stopOnFailure(result, 'review', executionId, reviewer);
       const parsed = ReviewResultSchema.safeParse(result.structuredOutput);
@@ -1537,13 +1648,17 @@ class TaskRun {
         });
         throw new StopRun();
       }
-      const review = parsed.data;
+      const review = markLateFindings(
+        parsed.data,
+        since.findings,
+        since.changes && changedLines(since.changes.exact),
+      );
       // A reviewer cannot approve while reporting blocking findings: blocking findings win, unless an
       // independent verifier refutes them with evidence (critical findings are never dropped).
       let verification: FindingVerification[] | null = null;
       if (blockingFindings(review).length && this.deps.config.verifyFindings !== false)
         verification = await this.verifyFindings(cycle, review, context);
-      const blocking = actionableFindings(review, verification).length;
+      const blocking = actionableFindings(review, verification);
       const saved = await this.deps.store.saveReview({
         taskId: this.task.id,
         executionId,
@@ -1556,18 +1671,26 @@ class TaskRun {
       await this.emit('review.completed', {
         reviewId: saved.id,
         verdict: review.verdict,
-        blocking,
+        blocking: blocking.length,
         findings: review.findings.length,
         provider: reviewer,
         cycle,
       });
-      return { reviewId: saved.id, blocking, review, verification, diffSha256: sha256(diff.patch) };
+      return {
+        reviewId: saved.id,
+        blocking: blocking.length,
+        contradictions: contradictions(blocking, since.findings),
+        review,
+        verification,
+        diffSha256: sha256(diff.patch),
+      };
     });
     return {
       blocking: Number(out.blocking),
       reviewId: String(out.reviewId),
       // Derived, not checkpointed, so a run resumed from an older checkpoint has it too.
       outcome: reviewOutcome(out.review, out.verification),
+      contradictions: (out.contradictions as Contradiction[] | undefined) ?? [],
     };
   }
 

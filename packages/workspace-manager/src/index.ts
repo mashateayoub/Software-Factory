@@ -46,6 +46,13 @@ export interface ChangedFile {
   status: 'added' | 'modified' | 'deleted' | 'renamed';
 }
 
+export interface ChangesBetween {
+  /** For reading. */
+  patch: string;
+  /** Without context lines, so every line in it changed. */
+  exact: string;
+}
+
 export interface WorkspaceDiff {
   files: ChangedFile[];
   patch: string;
@@ -416,6 +423,22 @@ export class WorkspaceManager {
       [a, b].map(async (c) => (await git(repoPath, ['rev-parse', '--verify', `${c}^{tree}`])).stdout.trim()),
     );
     return x === y;
+  }
+
+  /**
+   * What changed between two commits, or null when `from` is not part of the history of `to` (a branch
+   * that started over). The format does not depend on the user's git configuration.
+   */
+  async changesBetween(repoPath: string, from: string, to: string): Promise<ChangesBetween | null> {
+    if (!(await this.isAncestor(repoPath, from, to).catch(() => false))) return null;
+    const diff = async (context: number) =>
+      (
+        await git(repoPath, [
+          ...['-c', 'core.quotepath=off', 'diff', '--no-color', '--no-ext-diff', '--no-renames'],
+          ...['--src-prefix=a/', '--dst-prefix=b/', `--unified=${context}`, from, to],
+        ])
+      ).stdout;
+    return { patch: await diff(3), exact: await diff(0) };
   }
 
   /** A throwaway checkout of a commit to run gates in; remove it with `removeWorktree`. */

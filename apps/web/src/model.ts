@@ -209,6 +209,9 @@ export interface Finding {
   description: string;
   evidence?: string;
   recommendation?: string;
+  earlier?: { relation: 'repeats' | 'contradicts'; ref: string } | null;
+  /** New on code that did not change since the last review: shown, but it does not block. */
+  late?: true;
 }
 
 export interface Approval {
@@ -604,6 +607,19 @@ export interface SpecificationDetail {
     }>;
   } | null;
   answers: Array<{ question: string; answer: string }>;
+  /** What people settled, across every run, and whether the requirements carry it. */
+  decisions: Array<{
+    id: string;
+    kind: 'constraint' | 'answer' | 'note';
+    text: string;
+    question?: string;
+    by: string;
+    at: string;
+    run: number;
+    status: 'covered' | 'uncovered' | 'unchecked';
+    requirementIds: string[];
+    analystNote: string;
+  }>;
   /** What people changed in the agents' version. */
   changes: SpecificationChange[];
   issues: PlanIssue[];

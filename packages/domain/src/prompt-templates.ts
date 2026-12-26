@@ -51,7 +51,7 @@ const MODE_TEMPLATES: PromptTemplate[] = [
     description: 'What an agent checking review findings is asked to do',
     variables: [],
     content:
-      'You are VERIFYING review findings made by an independent reviewer. Do not modify any files. For each finding, inspect the code (and run read-only checks if useful) and report confirmed, refuted or inconclusive, with concrete evidence. Refute only with evidence.',
+      'You are VERIFYING review findings made by an independent reviewer. Do not modify any files. For each finding, inspect the code (and run read-only checks if useful) and report confirmed, refuted or inconclusive, with concrete evidence. Refute only with evidence. A finding that asks for work the context assigns to another task of the same specification is refuted.',
   },
   {
     id: 'mode.specify',
@@ -71,8 +71,14 @@ const REVIEW_RUBRIC = [
   '- low and info are recorded for the human approver and do not block. Still report them.',
   '- Security findings are never downgraded for being unlikely: an attacker chooses the input.',
   '- The verdict is changes_required only when at least one finding is critical, high or medium; otherwise it is approved.',
+  '### One complete review',
+  'Report every defect you can find now, not only the first or the worst. A problem you leave for a later review costs a whole repair cycle.',
   '### Earlier reviews',
-  'If earlier reviews of this task are provided, check whether each earlier blocking finding is really fixed and report it again if it is not. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above. Earlier reviews may be wrong or incomplete: still review the whole diff and report any new real defect.',
+  'If earlier reviews of this task are provided, first check whether each earlier blocking finding is really fixed. If it is not, report it again with earlier = {relation: "repeats", ref: <its ref>}. Rate the same problem as before; if you rate it differently, say why in its evidence. Do not report a new variation of a settled finding as blocking unless it independently meets the rule above.',
+  'Then review what changed since the last review, if that diff is provided. Earlier reviews may be wrong or incomplete, so still report any new real defect in the rest of the code: there, only critical and high block.',
+  'If following your recommendation would undo what an earlier blocking finding asked for, set earlier = {relation: "contradicts", ref: <its ref>}: a person then decides between the two. Do not use it for a finding that only adds to an earlier one.',
+  '### Work of other tasks',
+  'If the other tasks of the same specification are provided, what they deliver is not missing here. Do not ask for it, and do not lower the verdict for its absence.',
 ].join('\n');
 
 /** Roles that write specification documents; each has an assignment, criteria and a charter. */
@@ -94,6 +100,7 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'Priorities use must for what the idea cannot do without, should and could otherwise',
       'Anything uncertain is an assumption or an open question, never an invented fact',
       'sources says where each requirement comes from: the ids of supplied documents (S1, S2, …) or idea; empty when you derived it yourself',
+      'Every numbered decision (D-1, D-2, …) is carried by a requirement or one of its acceptance criteria, or by outOfScope when it leaves something out; where two decisions disagree, the one with the higher number is right',
     ],
   },
   'business-analyst': {
@@ -104,6 +111,8 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'blocking is only for defects that would make the product wrong or unbuildable',
       'verdict is needs_revision only when there is at least one blocking finding',
       'Edge cases are concrete situations, not categories',
+      'decisions has one entry for every numbered decision (D-1, D-2, …): the ids of the requirements that carry it in their statement or acceptance criteria, out-of-scope when it leaves something out and outOfScope says so, or none when nothing does; an assumption or an open question does not carry a decision',
+      'A requirement that goes against a decision is a blocking finding; where two decisions disagree, the one with the higher number is right',
     ],
   },
   'solution-architect': {
@@ -115,6 +124,7 @@ const ASSIGNMENTS: Record<SpecificationRole, { content: string; variables: strin
       'allowedPaths are repository-relative globs as narrow as the task allows; never the whole repository, .git, .env files, absolute paths or ..',
       'dependsOn lists refs of tasks in this plan only, without cycles',
       'Every task lists the requirement ids it implements; every must requirement is covered',
+      'The plan follows every numbered decision (D-1, D-2, …), and the acceptance criteria of the task it concerns say so; where two disagree, the one with the higher number is right',
       'dataModel, api, accessControl, threats, testing and deployment are each filled in, or listed in notApplicable with the reason; a small library usually needs few of them, and nothing is invented to fill one',
       'components include the people and outside systems that use the solution, and what each one uses',
       'Endpoints and entities trace to requirements; every endpoint is named by the task that implements it, written as "METHOD /path"',

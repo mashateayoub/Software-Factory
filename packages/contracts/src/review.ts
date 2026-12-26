@@ -20,8 +20,26 @@ export const ReviewFindingSchema = z.object({
   description: z.string(),
   evidence: z.string(),
   recommendation: z.string(),
+  earlier: z
+    .object({
+      relation: z.enum(['repeats', 'contradicts']),
+      ref: z.string().describe('The ref of the earlier finding, exactly as given'),
+    })
+    .nullable()
+    .default(null)
+    .describe(
+      'repeats: the same problem as an earlier finding, still not fixed. contradicts: following this recommendation would undo what an earlier finding asked for. null: neither, or there are no earlier reviews',
+    ),
 });
-export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
+/** `earlier` is absent on findings stored before it existed. */
+export type ReviewFinding = Omit<z.infer<typeof ReviewFindingSchema>, 'earlier'> & {
+  earlier?: z.infer<typeof ReviewFindingSchema>['earlier'];
+  /**
+   * Set by the factory, never by a reviewer: a new medium finding about code that did not change since
+   * an earlier review of the same run. It is shown to the approver and does not block.
+   */
+  late?: true;
+};
 
 export const ReviewResultSchema = z.object({
   verdict: z.enum(['approved', 'changes_required']),
@@ -29,12 +47,14 @@ export const ReviewResultSchema = z.object({
   requirementsValidated: z.array(z.string()),
   remainingRisks: z.array(z.string()),
 });
-export type ReviewResult = z.infer<typeof ReviewResultSchema>;
+export type ReviewResult = Omit<z.infer<typeof ReviewResultSchema>, 'findings'> & {
+  findings: ReviewFinding[];
+};
 
 export const BLOCKING_SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium'];
 
 export function blockingFindings(review: ReviewResult): ReviewFinding[] {
-  return review.findings.filter((f) => BLOCKING_SEVERITIES.includes(f.severity));
+  return review.findings.filter((f) => BLOCKING_SEVERITIES.includes(f.severity) && !f.late);
 }
 
 /** Independent verification of blocking findings (a read-only 'verify' execution). */
@@ -93,7 +113,10 @@ export function reviewOutcome(
   verification: readonly Pick<FindingVerification, 'findingId' | 'verdict'>[] | null | undefined,
 ): ReviewOutcome {
   const actionable = new Set(actionableFindings(review, verification));
-  const left = review.findings.filter((f) => !BLOCKING_SEVERITIES.includes(f.severity) || actionable.has(f));
+  const left = review.findings.filter(
+    (f) => !BLOCKING_SEVERITIES.includes(f.severity) || f.late || actionable.has(f),
+  );
+  const late = left.filter((f) => f.late).length;
   const open = SeveritySchema.options
     .map((severity) => ({ severity, count: left.filter((f) => f.severity === severity).length }))
     .filter((o) => o.count > 0);
@@ -101,6 +124,7 @@ export function reviewOutcome(
   const parts = [
     actionable.size ? `${actionable.size} blocking` : 'no blocking findings',
     ...(open.length ? [`${open.map((o) => `${o.count} ${o.severity}`).join(', ')} open`] : []),
+    ...(late ? [`${late} raised late, on code that did not change since the last review`] : []),
     ...(refuted ? [`${refuted} refuted by verification`] : []),
     ...(review.verdict === 'changes_required' && !review.findings.length
       ? ['reviewer asked for changes without naming a finding']

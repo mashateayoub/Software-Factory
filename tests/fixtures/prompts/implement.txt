@@ -189,7 +189,8 @@ File-set comparison: {"shared":["src/math.js"],"only":{"codex":[],"claude-code":
     "lineStart": 2,
     "description": "multiply adds instead of multiplying",
     "evidence": "multiply(2,3) returns 5",
-    "recommendation": "use *"
+    "recommendation": "use *",
+    "earlier": null
   }
 ]
 ```

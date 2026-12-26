@@ -1,9 +1,13 @@
 import {
   FactoryError,
+  OUT_OF_SCOPE,
   type ArchitectureDesign,
+  type DecisionCoverage,
   type OpenQuestionAnswer,
+  type OwnerDecision,
   type PlanIssue,
   type ProductSpec,
+  type RequirementsAnalysis,
   type SpecificationChange,
   type SpecificationState,
 } from '@factory/contracts';
@@ -161,16 +165,131 @@ export function specificationChanges(
   return out;
 }
 
+type Made = Pick<OwnerDecision, 'by' | 'at' | 'run'>;
+
+/** Append decisions with the next numbers; one that is already there word for word is not repeated. */
+export function addDecisions(
+  existing: readonly OwnerDecision[],
+  added: ReadonlyArray<Pick<OwnerDecision, 'kind' | 'text' | 'question'>>,
+  made: Made,
+): OwnerDecision[] {
+  const out = [...existing];
+  let n = Math.max(0, ...existing.map((d) => Number(d.id.slice(2))));
+  for (const a of added) {
+    const text = a.text.trim();
+    if (!text || out.some((d) => d.text === text && d.question === a.question)) continue;
+    out.push({
+      id: `D-${++n}`,
+      kind: a.kind,
+      text,
+      ...(a.question ? { question: a.question } : {}),
+      ...made,
+    });
+  }
+  return out;
+}
+
+const BULLET = /^\s{0,3}(?:[-*•]|\d{1,2}[.)])\s+/;
+
+/** The decisions in a rerun note: each item of a list is one, else the whole note is. */
+export function noteDecisions(note: string): Array<Pick<OwnerDecision, 'kind' | 'text'>> {
+  const lines = note.trim().split('\n');
+  if (!lines.some((l) => BULLET.test(l))) return note.trim() ? [{ kind: 'note', text: note.trim() }] : [];
+  const items: string[] = [];
+  let intro = '';
+  for (const line of lines) {
+    if (BULLET.test(line)) items.push(line.replace(BULLET, ''));
+    else if (items.length) items[items.length - 1] += `\n${line}`;
+    else intro += `${line}\n`;
+  }
+  // "Please change:" introduces the list; anything else says something of its own.
+  const own = intro.trim();
+  return [...(own && !own.endsWith(':') ? [own] : []), ...items]
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((text) => ({ kind: 'note', text }));
+}
+
+/**
+ * The decisions after a person saved these answers. A changed answer keeps its number; one taken back in
+ * the run it was given in is gone. Answers of earlier runs stay: their questions are not asked again.
+ */
+export function answerDecisions(
+  existing: readonly OwnerDecision[],
+  answers: readonly OpenQuestionAnswer[],
+  made: Made,
+): OwnerDecision[] {
+  const kept = existing.filter(
+    (d) => d.kind !== 'answer' || d.run !== made.run || answers.some((a) => a.question === d.question),
+  );
+  const updated = kept.map((d) => {
+    const now = d.kind === 'answer' ? answers.find((a) => a.question === d.question)?.answer : undefined;
+    return now === undefined || now === d.text ? d : { ...d, text: now, ...made };
+  });
+  const fresh = answers.filter((a) => !updated.some((d) => d.kind === 'answer' && d.question === a.question));
+  return addDecisions(
+    updated,
+    fresh.map((a) => ({ kind: 'answer', text: a.answer, question: a.question })),
+    made,
+  );
+}
+
+const KIND = { constraint: 'constraint', answer: 'answer', note: 'note with a rerun' } as const;
+
+/** The numbered decisions as agents read them. */
+export function describeDecisions(decisions: readonly OwnerDecision[]): string {
+  return decisions
+    .map((d) => {
+      const text = d.text.replaceAll('\n', '\n  ');
+      return d.question
+        ? `- ${d.id} (${KIND[d.kind]}). Question: ${d.question}\n  Answer: ${text}`
+        : `- ${d.id} (${KIND[d.kind]}): ${text}`;
+    })
+    .join('\n');
+}
+
+/**
+ * Which decisions the requirements carry, by the analyst's mapping. Only requirements that exist count,
+ * and an analysis says nothing about a decision made after it. `analysis` is null when none has looked.
+ */
+export function decisionCoverage(
+  decisions: readonly OwnerDecision[],
+  product: ProductSpec | null,
+  analysis: { decisions: RequirementsAnalysis['decisions']; at: string | null } | null,
+): DecisionCoverage[] {
+  const known = new Set(product?.requirements.map((r) => r.id));
+  if (product?.outOfScope.length) known.add(OUT_OF_SCOPE);
+  return decisions.map((d) => {
+    if (!analysis || (analysis.at && d.at > analysis.at))
+      return { ...d, status: 'unchecked', requirementIds: [], analystNote: '' };
+    const found = analysis.decisions.filter((m) => m.id === d.id);
+    const requirementIds = [...new Set(found.flatMap((m) => m.requirementIds))].filter((r) => known.has(r));
+    return {
+      ...d,
+      status: requirementIds.length ? 'covered' : 'uncovered',
+      requirementIds,
+      analystNote: found.map((m) => m.note).join(' ') || 'the analyst did not mention it',
+    };
+  });
+}
+
+/** The decisions a task has to follow: those its requirements carry, and those that belong to no requirement. */
+export const decisionsForTask = (requirementIds: readonly string[], all: readonly DecisionCoverage[]) =>
+  all.filter((d) => {
+    const carried = d.requirementIds.filter((r) => r !== OUT_OF_SCOPE);
+    return !carried.length || carried.some((r) => requirementIds.includes(r));
+  });
+
 /**
  * What a person settled before approving, for the tasks created from a specification. A task repeats
- * only the statement of its requirements, so without this a corrected acceptance criterion, or the
- * answer to an open question, would never reach the agents.
+ * only the statement of its requirements, so without this a corrected acceptance criterion, or a
+ * decision, would never reach the agents.
  */
 export function humanDecisions(
   requirementIds: readonly string[],
   agents: ProductSpec,
   approved: ProductSpec,
-  answers: readonly OpenQuestionAnswer[],
+  decisions: readonly DecisionCoverage[],
 ): string {
   const corrected = approved.requirements.filter((r) => {
     const original = agents.requirements.find((o) => o.id === r.id);
@@ -186,10 +305,10 @@ export function humanDecisions(
           ]),
         ]
       : []),
-    ...(answers.length
+    ...(decisions.length
       ? [
-          'Open questions answered by a person:',
-          ...answers.flatMap((a) => [`- Question: ${a.question}`, `  Answer: ${a.answer}`]),
+          'Decided by the person responsible (where other text differs, this is right; the latest wins):',
+          describeDecisions(decisions),
         ]
       : []),
   ].join('\n');

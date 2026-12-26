@@ -18,6 +18,7 @@ import {
   type GateResult,
   type PromptVersion,
   type SpecificationCheck,
+  type OwnerDecision,
   type SpecificationEdit,
   type SpecificationStage,
   type SpecificationState,
@@ -123,6 +124,7 @@ const toSpecification = (r: SpecRow): SpecificationRecord => ({
   designReview: r.designReview as SpecificationRecord['designReview'],
   sources: r.sources as unknown as SpecificationRecord['sources'],
   intake: (r.intake as SpecificationRecord['intake']) ?? null,
+  decisions: r.decisions as unknown as SpecificationRecord['decisions'],
   stages: r.stages as SpecificationRecord['stages'],
   edit: (r.edit as SpecificationRecord['edit']) ?? null,
   revision: r.revision,
@@ -757,9 +759,14 @@ export class PrismaFactoryStore implements FactoryStore {
 
   async createSpecification(s: NewSpecification, audit: FactoryEvent) {
     const row = await this.prisma.$transaction(async (tx) => {
-      const { sources, intake, ...fields } = s;
+      const { sources, intake, decisions, ...fields } = s;
       const created = await tx.specification.create({
-        data: { ...fields, sources: json(sources ?? []), ...(intake ? { intake: json(intake) } : {}) },
+        data: {
+          ...fields,
+          sources: json(sources ?? []),
+          decisions: json(decisions ?? []),
+          ...(intake ? { intake: json(intake) } : {}),
+        },
       });
       await tx.auditEvent.create({ data: auditData(audit) });
       return created;
@@ -797,6 +804,7 @@ export class PrismaFactoryStore implements FactoryStore {
     if (patch.runNumber !== undefined) data.runNumber = patch.runNumber;
     if (patch.stages !== undefined) data.stages = json(patch.stages);
     if (patch.edit !== undefined) data.edit = patch.edit ? json(patch.edit) : Prisma.DbNull;
+    if (patch.decisions !== undefined) data.decisions = json(patch.decisions);
     if (patch.revision !== undefined) data.revision = patch.revision;
     if (patch.check !== undefined) data.editCheck = patch.check ? json(patch.check) : Prisma.DbNull;
     if (patch.outcome !== undefined) data.outcome = json(patch.outcome);
@@ -839,6 +847,7 @@ export class PrismaFactoryStore implements FactoryStore {
     runNumber: number,
     expected: number,
     edit: SpecificationEdit,
+    decisions: OwnerDecision[],
     audit: FactoryEvent,
   ) {
     return this.transitionSpecification(
@@ -846,7 +855,7 @@ export class PrismaFactoryStore implements FactoryStore {
       'REVIEW_PENDING',
       'REVIEW_PENDING',
       audit,
-      { edit, revision: expected + 1, check: null },
+      { edit, decisions, revision: expected + 1, check: null },
       { runNumber, revision: expected },
     );
   }

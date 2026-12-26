@@ -106,6 +106,8 @@ model Specification {
   sources        Json      @default("[]")
   /// IntakeNotes: assumptions, constraints and questions the requester gave
   intake         Json?
+  /// OwnerDecision[]: constraints, answers and rerun notes, numbered and kept across runs
+  decisions      Json      @default("[]")
   /// { [stage]: { executionId, provider, output } } for the current run
   stages         Json      @default("{}")
   /// SpecificationEdit: a person's edited version of this run (the agents' version stays in stages)

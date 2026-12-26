@@ -17,5 +17,5 @@
 15. **Docker image size and socket.** The image is ~3 GB (full dependency tree for the tsx/Prisma runtime plus agent CLIs). The API container mounts the Docker socket (root-equivalent on the host) to start gate sandboxes. Real agents inside the container need `compose.agent-sandbox.yml` or a host API.
 16. **Policy for new projects is strict.** High risk needs an integration test command and two scanners set to block. A project without them cannot run such work; the message says what is missing.
 17. **Prompts changed on 2026-12-13.** Agents now also get code context, and product managers name sources. Quality and cost of this have not been measured with live providers.
-18. **Found while building the reference application (#82), open:** reviews may not converge (#161); gates cannot start a service such as PostgreSQL (#162); findings in base images block a project that cannot fix them (#163); owner decisions given for a specification do not reach its tasks (#165).
+18. **Found while building the reference application (#82), open:** gates cannot start a service such as PostgreSQL (#162); findings in base images block a project that cannot fix them (#163).
 19. **Symbols, architecture rules and code context** know TypeScript and JavaScript only.
