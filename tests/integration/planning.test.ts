@@ -153,4 +153,26 @@ describe('choosing the planning mode (#166)', () => {
       await expect(h.service.setPlanning(id, 'lead', { planning })).rejects.toThrow(/at least dual/);
     expect((await h.service.setPlanning(id, 'lead', { planning: 'dual' })).planning).toBe('dual');
   });
+
+  it('a change that loses the race against the start of the task is refused, not recorded', async () => {
+    const h = await createHarness(base);
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    // The run finishes between the check of the state and the change.
+    const getProject = h.store.getProject.bind(h.store);
+    let started = false;
+    h.store.getProject = async (id) => {
+      if (!started) {
+        started = true;
+        await h.service.runNow(task.id);
+      }
+      return getProject(id);
+    };
+    await expect(h.service.setPlanning(task.id, 'owner', { planning: 'dual' })).rejects.toMatchObject({
+      code: 'INVALID_TRANSITION',
+    });
+    expect((await h.store.getTask(task.id))!.planning).toBe('auto');
+    expect((await h.store.listAudit({ taskId: task.id })).map((e) => e.type)).not.toContain(
+      'task.planning.changed',
+    );
+  });
 });
