@@ -169,7 +169,11 @@ describe('decisions of the owner', () => {
       'b',
       'c',
     ]);
-    expect(noteDecisions('Change:\n- a').map((d) => d.text)).toEqual(['a']);
+    // What introduces the list may say something itself: it stays with the first item.
+    expect(noteDecisions('Use SQLite like this:\n- WAL\n- keys').map((d) => d.text)).toEqual([
+      'Use SQLite like this:\nWAL',
+      'keys',
+    ]);
     expect(noteDecisions(' ')).toEqual([]);
   });
   it('never repeats a decision and never reuses a number', () => {
@@ -211,6 +215,13 @@ describe('decisions of the owner', () => {
     expect(status('2026-02-01T00:00:00.000Z')).toBe('covered');
     expect(status('2026-02-01T00:00:00.000Z', { ...product, outOfScope: [] })).toBe('uncovered');
     expect(decisionCoverage(all, product, null)[0]!.status).toBe('unchecked');
+    // Nor about a requirement a person changed since.
+    expect(
+      decisionCoverage(all, product, { decisions, at: null, changed: ['out-of-scope'] })[0],
+    ).toMatchObject({
+      status: 'unchecked',
+      requirementIds: [],
+    });
     // Left out for the whole product, so every task has to know.
     expect(decisionsForTask(['FR-1'], decisionCoverage(all, product, { decisions, at: null }))).toHaveLength(
       1,

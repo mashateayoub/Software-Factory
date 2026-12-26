@@ -10,7 +10,13 @@ import {
   type RequirementsAnalysis,
   type SpecificationStage,
 } from '@factory/contracts';
-import { addDecisions, answerDecisions, decisionCoverage, noteDecisions } from '@factory/domain';
+import {
+  addDecisions,
+  answerDecisions,
+  changedRequirements,
+  decisionCoverage,
+  noteDecisions,
+} from '@factory/domain';
 import type { SpecificationRecord } from './store.js';
 
 /**
@@ -73,7 +79,13 @@ export function currentSpecification(spec: SpecificationRecord) {
     decisions: decisionCoverage(
       decisionsOf(spec),
       product,
-      mapped ? { decisions: mapped, at: checked ? null : (stage?.completedAt ?? null) } : null,
+      mapped
+        ? {
+            decisions: mapped,
+            at: checked ? null : (stage?.completedAt ?? null),
+            changed: checked ? [] : changedRequirements(agents.product, product),
+          }
+        : null,
     ),
     agents,
     designReview: DesignReviewSchema.safeParse(spec.stages['design-review']?.output).data ?? null,

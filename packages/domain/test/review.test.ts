@@ -42,6 +42,12 @@ const changed = changedLines(
     '+++ /dev/null',
     '@@ -1 +0,0 @@',
     '-x',
+    'diff --git a/run b.sh b/run b.sh',
+    'old mode 100755',
+    'new mode 100644',
+    'diff --git a/logo.png b/logo.png',
+    'index 1..2 100644',
+    'Binary files a/logo.png and b/logo.png differ',
   ].join('\n'),
 );
 const late = (f: ReviewFinding, earlier: EarlierFinding[] = [old()]) =>
@@ -58,6 +64,8 @@ describe('changedLines', () => {
         ],
       ],
       ['old.ts', [[0, Infinity]]],
+      ['run b.sh', [[0, Infinity]]],
+      ['logo.png', [[0, Infinity]]],
     ]);
   });
 });

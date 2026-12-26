@@ -25,24 +25,23 @@ const path = (file: string) =>
     .replace(/^\.\//, '')
     .replace(/:\d+(-\d+)?$/, '');
 
-/** Read a `git diff --unified=0` patch. A deleted file changed as a whole. */
+/** Read a `git diff --unified=0 --no-renames` patch. */
 export function changedLines(patch: string): ChangedLines {
   const files = new Map<string, Array<readonly [number, number]>>();
   let current: Array<readonly [number, number]> | undefined;
   let left = 0; // content lines of the hunk still to come: they may look like headers
-  let old = '';
   for (const line of patch.split('\n')) {
     if (left > 0 && /^[+-]/.test(line)) {
       left--;
       continue;
     }
-    old = /^--- "?a\/(.*?)"?\t?$/.exec(line)?.[1] ?? old;
+    // Without lines to number (deleted, binary, only the mode) every finding about it is about the change.
+    const named = /^diff --git "?a\/(.*?)"? "?b\/\1"?$/.exec(line);
+    if (named) files.set(named[1]!, [[0, Infinity]]);
     const file = /^\+\+\+ (?:"?b\/(.*?)"?|\/dev\/null)\t?$/.exec(line);
     if (file) {
       current = [];
       if (file[1]) files.set(file[1], current);
-      // Nothing is left to number, and every finding about it is about the change.
-      else files.set(old, [[0, Infinity]]);
       continue;
     }
     const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);

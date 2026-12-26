@@ -380,7 +380,11 @@ describe.each(stores)('editing a specification before approval: %s', (_name, mak
       { id: 'D-1', status: 'covered' },
       { id: 'D-2', kind: 'answer', question, text: 'Yes', by: 'lead', status: 'unchecked' },
     ]);
-    expect((await save(1)).decisions.map((d) => d.id)).toEqual(['D-1']); // taken back
+    // Once the requirement that carries it is edited, nobody knows until the analyst looks again.
+    const other = edited();
+    other.product.requirements[0]!.acceptanceCriteria = ['Something else'];
+    const moved = await h.service.editSpecification(id, 'lead', { revision: 1, ...other, answers: [] });
+    expect(moved.decisions).toMatchObject([{ id: 'D-1', status: 'unchecked', requirementIds: [] }]);
     await save(2, 'Yes');
     expect((await save(3, 'No, for a month')).decisions[1]).toMatchObject({
       id: 'D-2',

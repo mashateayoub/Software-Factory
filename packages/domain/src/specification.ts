@@ -198,6 +198,8 @@ export function addDecisions(
   return out;
 }
 
+/** Says nothing but that a list follows. */
+const ONLY_INTRODUCES = /^(?:please )?(?:change|fix|do|add|update)(?: (?:this|these|the following))?:$/i;
 const BULLET = /^\s{0,3}(?:[-*•]|\d{1,2}[.)])\s+/;
 
 /** The decisions in a rerun note: each item of a list is one, else the whole note is. */
@@ -211,8 +213,9 @@ export function noteDecisions(note: string): Array<Pick<OwnerDecision, 'kind' | 
     else if (items.length) items[items.length - 1] += `\n${line}`;
     else intro += `${line}\n`;
   }
-  // "Please change:" introduces the list; anything else says something of its own.
-  const own = intro.trim();
+  // "Use SQLite with these settings:" belongs to the list, but must not be lost.
+  const own = ONLY_INTRODUCES.test(intro.trim()) ? '' : intro.trim();
+  if (own.endsWith(':')) items[0] = `${own}\n${items[0]}`;
   return [...(own && !own.endsWith(':') ? [own] : []), ...items]
     .map((t) => t.trim())
     .filter(Boolean)
@@ -263,12 +266,17 @@ export function describeDecisions(decisions: readonly OwnerDecision[]): string {
 
 /**
  * Which decisions the requirements carry, by the analyst's mapping. Only requirements that exist count,
- * and an analysis says nothing about a decision made after it. `analysis` is null when none has looked.
+ * and an analysis says nothing about a decision made after it, nor about requirements a person `changed`
+ * since. `analysis` is null when none has looked.
  */
 export function decisionCoverage(
   decisions: readonly OwnerDecision[],
   product: ProductSpec | null,
-  analysis: { decisions: RequirementsAnalysis['decisions']; at: string | null } | null,
+  analysis: {
+    decisions: RequirementsAnalysis['decisions'];
+    at: string | null;
+    changed?: readonly string[];
+  } | null,
 ): DecisionCoverage[] {
   const known = new Set(product?.requirements.map((r) => r.id));
   if (product?.outOfScope.length) known.add(OUT_OF_SCOPE);
@@ -277,6 +285,9 @@ export function decisionCoverage(
       return { ...d, status: 'unchecked', requirementIds: [], analystNote: '' };
     const found = analysis.decisions.filter((m) => m.id === d.id);
     const requirementIds = [...new Set(found.flatMap((m) => m.requirementIds))].filter((r) => known.has(r));
+    // The sentence that carried it may be gone or somewhere else now.
+    if (requirementIds.some((r) => analysis.changed?.includes(r)))
+      return { ...d, status: 'unchecked', requirementIds: [], analystNote: '' };
     return {
       ...d,
       status: requirementIds.length ? 'covered' : 'uncovered',
@@ -284,6 +295,16 @@ export function decisionCoverage(
       analystNote: found.map((m) => m.note).join(' ') || 'the analyst did not mention it',
     };
   });
+}
+
+/** The requirements, and the list of what is out of scope, that a person changed after the agents. */
+export function changedRequirements(before: ProductSpec | null, now: ProductSpec | null): string[] {
+  if (!before || !now) return [];
+  const old = new Map(before.requirements.map((r) => [r.id, r]));
+  return [
+    ...now.requirements.filter((r) => !same(old.get(r.id), r)).map((r) => r.id),
+    ...(same(before.outOfScope, now.outOfScope) ? [] : [OUT_OF_SCOPE]),
+  ];
 }
 
 /** The decisions a task has to follow: those its requirements carry, and those that belong to no requirement. */
