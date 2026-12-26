@@ -106,6 +106,13 @@ program
         ok: disk.free === null || disk.free > 2e9,
         detail: `workspaces ${gb(disk.workspaces)}, logs ${gb(disk.artifacts)}${disk.free === null ? '' : `, ${gb(disk.free)} free`}`,
       });
+      for (const p of await client().get<Json[]>('/projects'))
+        if (!p.archivedAt)
+          checks.push({
+            check: `merges:${p.slug} (optional)`,
+            ok: p.mergedResults.tested,
+            detail: p.mergedResults.detail,
+          });
       const providers = await client().get<Json[]>('/providers/status?refresh=1');
       for (const p of providers)
         checks.push({
@@ -476,7 +483,7 @@ project.command('inspect <id>').action(async (id: string) => {
   out({ project: p, tasks }, () => {
     console.log(`${p.name} (${p.id})\nrepo: ${p.repositoryPath} @ ${p.defaultBranch}`);
     console.log(
-      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}\nscans: ${scansText(p)}`,
+      `integration: ${p.integration.mode}  autoRun: ${p.scheduling.autoRun}  budget: ${JSON.stringify(p.budget)}\nmerges: ${p.mergedResults.detail}\nscans: ${scansText(p)}`,
     );
     table(tasks.map((t) => ({ key: t.key, id: t.id, state: t.state, risk: t.risk, title: t.title })));
   });

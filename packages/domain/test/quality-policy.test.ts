@@ -8,6 +8,7 @@ import {
   type Scanners,
 } from '@factory/contracts';
 import {
+  mergedResults,
   planningFor,
   proposeTestMatrix,
   riskRequirement,
@@ -151,5 +152,27 @@ describe('how a task is planned', () => {
     expect(planningFor({ risk: 'low', planning: 'dual' }, enforce)).toBe('dual');
     expect(planningFor({ risk: 'critical', planning: 'single' }, enforce)).toBe('dual');
     expect(planningFor({ risk: 'critical', planning: 'single' }, advise)).toBe('single');
+  });
+});
+
+describe('what tests merged results', () => {
+  const project = (mode: 'local-merge' | 'pull-request', requiredChecks: string[], gates: string[]) =>
+    mergedResults({ integration: { mode, requiredChecks }, gates: gates.map((gate) => ({ gate })) });
+
+  it('says so, and says when nothing does', () => {
+    expect(project('pull-request', ['quality'], [])).toEqual({
+      tested: true,
+      detail: 'tested by the pull request checks quality',
+    });
+    expect(project('pull-request', [], ['C', 'D'])).toMatchObject({
+      tested: true,
+      detail: expect.stringContaining('after each merge'),
+    });
+    expect(project('local-merge', [], ['D']).tested).toBe(true);
+    expect(project('pull-request', [], ['C'])).toMatchObject({
+      tested: false,
+      detail: expect.stringContaining('nothing tests merged results'),
+    });
+    expect(project('local-merge', [], []).tested).toBe(false);
   });
 });

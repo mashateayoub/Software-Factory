@@ -1213,9 +1213,13 @@ export class FactoryService {
         { unmet },
       );
     transition(task.state, 'READY', reason);
-    // After a merge conflict the next run starts over from the current target on a fresh branch.
+    // After a merge conflict, or when the change is merged but broke the target, the next run starts from
+    // the current target on a fresh branch.
+    const merged = await this.store.getStep(taskId, task.runNumber, 'merge-revalidation', 0);
     const archived =
-      task.state === 'MERGE_CONFLICT' ? await this.orchestrator.archiveConflictingBranch(task) : null;
+      task.state === 'MERGE_CONFLICT' || merged?.output.published
+        ? await this.orchestrator.archiveConflictingBranch(task)
+        : null;
     const e = makeEvent(
       'task.transitioned',
       { projectId: task.projectId, taskId, correlationId: randomUUID() },
@@ -1368,6 +1372,8 @@ export class FactoryService {
         if (after.state !== t.state) changed.push(after);
         if (after.state === 'FAILED') await this.repairPipeline(after, actor);
       } catch (e) {
+        // Being merged or tested right now, by a job or an earlier sweep.
+        if (e instanceof FactoryError && e.details.deferred === true) continue;
         await this.publishAudit(
           makeEvent(
             'job.failed',

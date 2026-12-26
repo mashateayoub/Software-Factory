@@ -229,7 +229,7 @@ export class TaskMerge {
     if (this.task.pullRequestNumber) return this.syncPullRequest(host, approval, head);
     const { remote, draft } = this.project.integration;
     const repo = this.project.repositoryPath;
-    const branch = this.task.branch!;
+    const branch = await this.remoteBranch();
     if (this.task.state === 'APPROVED')
       await this.to('MERGING', `publishing a pull request authorised by approval ${approval.id}`, {
         approvalId: approval.id,
@@ -291,6 +291,17 @@ export class TaskMerge {
       if (!last) await this.emit('policy.violation', { violations: [{ reason, pullRequest: pr.url }] });
       return this.task;
     }
+    // No check on the host proves the merged result: the factory runs the gates on it.
+    const revalidation = required.length ? null : await this.testMerged(pr, approvedSha);
+    if (revalidation && !revalidation.passed) {
+      await this.refreshTarget(); // a new run starts from what is on the target now
+      await this.to(
+        'FAILED',
+        `pull request #${pr.number} is merged, but quality gates fail on the merged ${this.project.defaultBranch}; a retry fixes it from there`,
+        { url: pr.url, mergeSha: revalidation.mergeSha, gates: revalidation.summary },
+      );
+      return this.task;
+    }
     const matchesApproval = pr.headSha === null || pr.headSha === approvedSha;
     if (!matchesApproval)
       await this.emit('policy.violation', {
@@ -311,7 +322,7 @@ export class TaskMerge {
       pullRequest: pr.url,
       prHeadSha: pr.headSha,
       matchesApproval,
-      revalidation: null,
+      revalidation,
     };
     await this.deps.store.completeStep({
       taskId: this.task.id,
@@ -323,6 +334,45 @@ export class TaskMerge {
     await this.emit('merge.completed', evidence);
     await this.to('MERGED', `pull request #${pr.number} merged on the host`, evidence);
     return this.complete();
+  }
+
+  /** The gates on the commit a pull request became on the target; done once, also after a restart. */
+  private async testMerged(pr: PullRequest, approvedSha: string) {
+    const repo = this.project.repositoryPath;
+    const remoteHead = await fetchBranch({
+      repoPath: repo,
+      remote: this.project.integration.remote,
+      branch: this.project.defaultBranch,
+    });
+    const mergeSha = await this.deps.workspaces.resolveRef(repo, pr.mergeCommit ?? remoteHead);
+    const before = await this.deps.store.getStep(this.task.id, this.task.runNumber, 'merge-revalidation', 0);
+    if (before?.output.mergeSha === mergeSha)
+      return { mergeSha, passed: before.output.passed === true, summary: String(before.output.summary) };
+    if (await this.deps.workspaces.sameTree(repo, mergeSha, approvedSha))
+      return { mergeSha, passed: true, summary: 'the merged files are exactly the approved ones' };
+    const path = await this.deps.workspaces.checkoutForGates({
+      projectSlug: this.fsNamespace,
+      repoPath: repo,
+      sha: mergeSha,
+      taskKey: this.task.key,
+    });
+    try {
+      return { mergeSha, ...(await this.revalidate(path, mergeSha, true)) };
+    } finally {
+      await this.deps.workspaces.removeWorktree(repo, path);
+    }
+  }
+
+  /**
+   * The branch name on the remote. Work that repairs an already merged pull request gets a new name: the
+   * old branch may still exist there, with commits the new one does not contain, and is never overwritten.
+   */
+  private async remoteBranch(): Promise<string> {
+    for (let run = this.task.runNumber - 1; run > 0; run--) {
+      const step = await this.deps.store.getStep(this.task.id, run, 'merge-revalidation', 0);
+      if (step?.output.published) return `${this.task.branch}-${run + 1}`;
+    }
+    return this.task.branch!;
   }
 
   /**
@@ -387,7 +437,7 @@ export class TaskMerge {
   }
 
   /** Re-run the project's gates on the merged tree; results are persisted as the merge step's evidence. */
-  private async revalidate(path: string, mergeSha: string) {
+  private async revalidate(path: string, mergeSha: string, published = false) {
     const artifactDir = join(
       this.deps.artifactRoot,
       this.fsNamespace,
@@ -417,7 +467,7 @@ export class TaskMerge {
       runNumber: this.task.runNumber,
       name: 'merge-revalidation',
       cycle: 0,
-      output: { mergeSha, passed, summary, evidenceText: renderGateEvidence(results) },
+      output: { mergeSha, passed, summary, published, evidenceText: renderGateEvidence(results) },
     });
     await this.emit('merge.revalidated', { mergeSha, passed, summary });
     return { passed, summary };

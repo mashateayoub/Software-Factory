@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { GhCliPullRequestHost, git } from '@factory/workspace-manager';
 import {
@@ -46,6 +47,36 @@ const hostAction = (repo: string, number: number, patch: Partial<FakePr>) => {
 };
 const createCalls = (repo: string) => ghState(repo).calls.filter((c) => c[0] === 'pr' && c[1] === 'create');
 const sha = async (repo: string, ref: string) => (await git(repo, ['rev-parse', ref])).stdout.trim();
+
+const AS_HUMAN = ['-c', 'user.name=human', '-c', 'user.email=h@example.com', '-c', 'commit.gpgsign=false'];
+/**
+ * A person merges the pull request on the host, optionally after other work reached the target there.
+ * Returns the merge commit.
+ */
+async function mergeOnHost(
+  h: Harness,
+  number: number,
+  opts: { first?: Record<string, string>; squash?: boolean } = {},
+): Promise<string> {
+  const clone = mkdtempSync(join(tmpdir(), 'host-'));
+  await git(clone, ['clone', '-q', h.remote!, '.']);
+  const commit = async (message: string) => {
+    await git(clone, ['add', '-A']);
+    await git(clone, [...AS_HUMAN, 'commit', '-qm', message]);
+  };
+  for (const [file, content] of Object.entries(opts.first ?? {})) writeFileSync(join(clone, file), content);
+  if (opts.first) await commit('other work');
+  const pr = ghState(h.repo).prs.find((p) => p.number === number)!;
+  const head = `origin/${pr.headRefName}`;
+  if (opts.squash) {
+    await git(clone, [...AS_HUMAN, 'merge', '-q', '--squash', head]);
+    await commit(pr.title);
+  } else await git(clone, [...AS_HUMAN, 'merge', '-q', '--no-ff', '-m', pr.title, head]);
+  await git(clone, ['push', '-q', 'origin', 'main']);
+  const mergeCommit = await sha(clone, 'HEAD');
+  hostAction(h.repo, number, { state: 'MERGED', mergeCommit, headRefOid: await sha(clone, head) });
+  return mergeCommit;
+}
 
 const prHarness = (opts: { host?: boolean; draft?: boolean } = {}) =>
   createHarness({
@@ -104,14 +135,16 @@ describe('pull-request integration', () => {
     expect(await h.service.syncPullRequests()).toEqual([]);
     expect(createCalls(h.repo)).toHaveLength(1);
 
-    hostAction(h.repo, 1, { state: 'MERGED', mergeCommit: 'f'.repeat(40), headRefOid: approval.boundSha });
+    const mergedSha = await mergeOnHost(h, 1);
     const changed = await h.service.syncPullRequests();
     expect(changed.map((t) => [t.key, t.state])).toEqual([['TASK-001', 'COMPLETED']]);
     const step = await h.store.getStep(task.id, 1, 'merge', 0);
     expect(step?.output).toMatchObject({
       via: 'pull-request',
-      mergedSha: 'f'.repeat(40),
+      mergedSha,
       matchesApproval: true,
+      // The target had not moved: the gates already ran on exactly these files.
+      revalidation: { passed: true, summary: 'the merged files are exactly the approved ones' },
       pullRequest: 'https://github.example/acme/tiny/pull/1',
     });
     const audit = await h.store.listAudit({ taskId: task.id, limit: 500 });
@@ -155,7 +188,8 @@ describe('pull-request integration', () => {
     const h = await prHarness();
     const { task } = await approved(h);
     await h.service.mergeNow(task.id, 'alice');
-    hostAction(h.repo, 1, { state: 'MERGED', mergeCommit: 'e'.repeat(40), headRefOid: 'd'.repeat(40) });
+    await mergeOnHost(h, 1);
+    hostAction(h.repo, 1, { headRefOid: 'd'.repeat(40) });
     expect((await h.service.mergeNow(task.id, 'alice')).state).toBe('COMPLETED');
     expect((await h.store.getStep(task.id, 1, 'merge', 0))?.output.matchesApproval).toBe(false);
     const audit = await h.store.listAudit({ taskId: task.id, limit: 500 });
@@ -180,6 +214,100 @@ describe('pull-request integration', () => {
     const { task } = await approved(h);
     await expect(h.service.mergeNow(task.id, 'alice')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     expect((await h.service.getTask(task.id)).state).toBe('APPROVED');
+  });
+
+  describe('without required checks, the merged result is tested by the factory (#164)', () => {
+    const only = (name: string, body: string) => ({
+      [`test/${name}.test.js`]: `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport * as math from '../src/math.js';\ntest('${name}', async () => { ${body} });\n`,
+    });
+
+    it('runs the gates on the merge commit when the target had moved, once, before the task completes', async () => {
+      const h = await prHarness();
+      const { task } = await approved(h);
+      await h.service.mergeNow(task.id, 'alice');
+      const mergeSha = await mergeOnHost(h, 1, { first: only('other', 'assert.equal(math.add(1, 1), 2);') });
+      expect((await h.service.mergeNow(task.id, 'alice')).state).toBe('COMPLETED');
+      expect((await h.store.getStep(task.id, 1, 'merge', 0))?.output).toMatchObject({
+        mergedSha: mergeSha,
+        revalidation: { passed: true, mergeSha, summary: expect.stringContaining('D:PASSED') },
+      });
+      const audit = await h.store.listAudit({ taskId: task.id, limit: 500 });
+      expect(audit.filter((e) => e.type === 'merge.revalidated')).toHaveLength(1);
+    });
+
+    it('a broken merged result stops the task; a retry repairs it from the target, on a new pull request', async () => {
+      const h = await prHarness({ draft: false });
+      const { task } = await approved(h);
+      const next = await h.service.createTask(
+        multiplyTask(h.projectId, { title: 'Next', dependsOn: [task.id] }),
+        'test',
+      );
+      await h.service.mergeNow(task.id, 'alice');
+      const mergeSha = await mergeOnHost(h, 1, {
+        first: only('strict', "assert.deepEqual(Object.keys(math), ['add'], 'only add is exported');"),
+        squash: true,
+      });
+      await h.service.syncPullRequests();
+      expect((await h.service.getTask(task.id)).state).toBe('FAILED');
+      expect((await h.service.getTask(next.id)).state).toBe('BLOCKED');
+      const { audit } = await h.service.taskDetail(task.id);
+      expect(JSON.stringify(audit)).toContain('gates fail on the merged main');
+      expect(await sha(h.repo, 'refs/heads/main')).toBe(mergeSha); // local main has it too
+
+      await h.service.retryTask(task.id, 'alice');
+      const again = await h.service.runNow(task.id);
+      expect(again.baselineSha).toBe(mergeSha);
+      const repair = h.implementer.requests.filter((r) => r.mode === 'implement');
+      const first = repair.find((r) => JSON.stringify(r.context).includes('already merged'))!;
+      expect(JSON.stringify(first.context)).toContain('only add is exported');
+    });
+
+    it('the repair is pushed under a new name, never over the merged branch', async () => {
+      let run = 0;
+      const h = await createHarness({
+        implement: () =>
+          run++ === 0
+            ? {
+                edits: [
+                  { path: 'src/math.js', content: CORRECT_MATH },
+                  { path: 'test/multiply.test.js', content: MULTIPLY_TEST },
+                ],
+                structuredOutput: implReport(),
+              }
+            : {
+                edits: [{ path: 'src/api.txt', content: 'add multiply\n' }],
+                structuredOutput: implReport(),
+              },
+        review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+        withRemote: true,
+        integration: { mode: 'pull-request', remote: 'origin', draft: false },
+        pullRequests: new GhCliPullRequestHost({ ghPath: FAKE_GH }),
+      });
+      const { task } = await approved(h);
+      await h.service.mergeNow(task.id, 'alice');
+      // Other work asks for a list of every export, which this change does not know about.
+      const first = {
+        'src/api.txt': 'add\n',
+        ...only(
+          'listed',
+          "const { readFileSync } = await import('node:fs'); const listed = readFileSync('src/api.txt', 'utf8'); for (const name of Object.keys(math)) assert.ok(listed.includes(name), name);",
+        ),
+      };
+      await mergeOnHost(h, 1, { first, squash: true });
+      await h.service.syncPullRequests();
+      await h.service.retryTask(task.id, 'alice');
+      expect((await h.service.runNow(task.id)).state).toBe('APPROVAL_PENDING');
+      const [approval] = await h.service.listApprovals({ taskId: task.id, status: 'pending' });
+      await h.service.decideApproval(approval!.id, 'approve', 'alice', null);
+      expect((await h.service.mergeNow(task.id, 'alice')).pullRequestNumber).toBe(2);
+      expect(ghState(h.repo).prs.map((p) => p.headRefName)).toEqual([
+        'factory/feature/TASK-001',
+        'factory/feature/TASK-001-2',
+      ]);
+      await mergeOnHost(h, 2);
+      await h.service.syncPullRequests();
+      expect((await h.service.getTask(task.id)).state).toBe('COMPLETED');
+    });
   });
 
   const check = (name: string, conclusion: string) => ({
