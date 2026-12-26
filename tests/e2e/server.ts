@@ -31,6 +31,8 @@ await git(repo, [
 // The first try of a task about a "usage limit" is refused until an hour from now.
 let refused = false;
 const script: MockScript = (req, i) => {
+  // Slow enough that a page can ask for it before it is written, on a busy machine too.
+  if (/written slowly/.test(req.taskSpecification)) return { ...DEMO_MOCK_SCRIPT(req, i), delayMs: 700 };
   if (refused || !/usage limit/.test(req.taskSpecification)) return DEMO_MOCK_SCRIPT(req, i);
   refused = true;
   return {
