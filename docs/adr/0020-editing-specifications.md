@@ -27,7 +27,7 @@ A specification could be approved, rejected or run again. SPEC-002 of the notes 
 
 Answers and rerun notes lived only in the run they were given in, and nobody checked whether the requirements followed them.
 
-- **What a person settles is a numbered decision of the specification** (`D-1`, `D-2`, …): each constraint given with the idea, each answer to an open question, and each item of a rerun note. Decisions stay across runs. A changed answer keeps its number. Where two disagree, the one with the higher number is right.
+- **What a person settles is a numbered decision of the specification** (`D-1`, `D-2`, …): each constraint given with the idea, each answer to an open question, and each item of a rerun note. Decisions stay across runs. A decision said again, or an answer changed, after another one gets the next number. Where two disagree, the one with the higher number is right.
 - **Every role gets them**, the analyst and the reviewer of the design too.
 - **The analyst says which requirement carries each decision.** One that none carries causes the one revision, like a blocking finding, and is shown to the approver if it is still open. The factory checks that the named requirements exist. A decision made after the analysis is shown as not checked.
 - **Tasks get the decisions that concern them**: those their requirements carry, and those that belong to no requirement. An acceptance criterion names them, so the reviewer checks them.

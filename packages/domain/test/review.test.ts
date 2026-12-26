@@ -57,6 +57,7 @@ describe('changedLines', () => {
           [31, 31],
         ],
       ],
+      ['old.ts', [[0, Infinity]]],
     ]);
   });
 });

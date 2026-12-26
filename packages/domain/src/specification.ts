@@ -167,17 +167,26 @@ export function specificationChanges(
 
 type Made = Pick<OwnerDecision, 'by' | 'at' | 'run'>;
 
-/** Append decisions with the next numbers; one that is already there word for word is not repeated. */
+/**
+ * Append decisions with the next numbers. One that is already there word for word is not repeated, but
+ * said again after another one it is the latest: where two disagree, the higher number is right.
+ */
 export function addDecisions(
   existing: readonly OwnerDecision[],
   added: ReadonlyArray<Pick<OwnerDecision, 'kind' | 'text' | 'question'>>,
   made: Made,
 ): OwnerDecision[] {
-  const out = [...existing];
+  let out = [...existing];
   let n = Math.max(0, ...existing.map((d) => Number(d.id.slice(2))));
   for (const a of added) {
     const text = a.text.trim();
-    if (!text || out.some((d) => d.text === text && d.question === a.question)) continue;
+    if (!text) continue;
+    const again = out.find((d) => d.text === text && d.question === a.question);
+    if (again) {
+      if (again === out.at(-1)) continue;
+      out = [...out.filter((d) => d !== again), { ...again, id: `D-${++n}`, ...made }];
+      continue;
+    }
     out.push({
       id: `D-${++n}`,
       kind: a.kind,
@@ -211,7 +220,7 @@ export function noteDecisions(note: string): Array<Pick<OwnerDecision, 'kind' | 
 }
 
 /**
- * The decisions after a person saved these answers. A changed answer keeps its number; one taken back in
+ * The decisions after a person saved these answers. A changed answer is a new decision; one taken back in
  * the run it was given in is gone. Answers of earlier runs stay: their questions are not asked again.
  */
 export function answerDecisions(
@@ -222,10 +231,14 @@ export function answerDecisions(
   const kept = existing.filter(
     (d) => d.kind !== 'answer' || d.run !== made.run || answers.some((a) => a.question === d.question),
   );
-  const updated = kept.map((d) => {
-    const now = d.kind === 'answer' ? answers.find((a) => a.question === d.question)?.answer : undefined;
-    return now === undefined || now === d.text ? d : { ...d, text: now, ...made };
-  });
+  const answerTo = (d: OwnerDecision) =>
+    answers.find((a) => d.kind === 'answer' && a.question === d.question);
+  const unchanged = (d: OwnerDecision) => (answerTo(d)?.answer.trim() ?? d.text) === d.text;
+  // The latest decision can change in place; an older one gets the next number, after what was said since.
+  const last = kept.at(-1);
+  const updated = kept
+    .filter((d) => unchanged(d) || d === last)
+    .map((d) => (unchanged(d) ? d : { ...d, text: answerTo(d)!.answer.trim(), ...made }));
   const fresh = answers.filter((a) => !updated.some((d) => d.kind === 'answer' && d.question === a.question));
   return addDecisions(
     updated,

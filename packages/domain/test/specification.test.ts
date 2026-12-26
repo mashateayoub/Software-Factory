@@ -4,10 +4,12 @@ import {
   AgentRoleSchema,
   type ArchitectureDesign,
   type ProductSpec,
+  type OwnerDecision,
 } from '@factory/contracts';
 import {
   ROLES,
   addDecisions,
+  answerDecisions,
   canTransitionSpecification,
   decisionCoverage,
   decisionsForTask,
@@ -181,6 +183,24 @@ describe('decisions of the owner', () => {
     );
     expect(one.map((d) => d.id)).toEqual(['D-1']);
     expect(addDecisions([{ ...one[0]!, id: 'D-7' }], [{ kind: 'note', text: 'b' }], made)[1]!.id).toBe('D-8');
+  });
+  it('a decision made again after another one counts as the latest', () => {
+    const say = (all: OwnerDecision[], text: string, run: number) =>
+      addDecisions(all, [{ kind: 'note', text }], { ...made, run });
+    const all = say(say(say([], 'Use SQLite', 1), 'Use PostgreSQL', 2), 'Use SQLite', 3);
+    expect(all.map((d) => [d.id, d.text, d.run])).toEqual([
+      ['D-2', 'Use PostgreSQL', 2],
+      ['D-3', 'Use SQLite', 3],
+    ]);
+    // The same for an answer that is changed after a note.
+    const answer = (text: string, before: OwnerDecision[]) =>
+      answerDecisions(before, [{ question: 'Which?', answer: text }], made);
+    const changed = answer('MySQL', say(answer('SQLite', []), 'Use PostgreSQL', 1));
+    expect(changed.map((d) => [d.id, d.text])).toEqual([
+      ['D-2', 'Use PostgreSQL'],
+      ['D-3', 'MySQL'],
+    ]);
+    expect(answer('MySQL', changed)).toEqual(changed);
   });
   it('an analysis says nothing about a decision made after it', () => {
     const all = addDecisions([], [{ kind: 'note', text: 'a' }], made);
