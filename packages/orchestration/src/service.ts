@@ -1026,15 +1026,15 @@ export class FactoryService {
     if (planning !== 'auto' && planningFor({ risk: task.risk, planning }, quality) !== planning)
       throw new FactoryError('POLICY_VIOLATION', `${task.risk} risk needs at least ${least} planning`);
     if (planning === task.planning) return task;
-    const updated = await this.store.updateTask(taskId, { planning });
-    await this.publishAudit(
-      makeEvent(
-        'task.planning.changed',
-        { projectId: task.projectId, taskId, correlationId: randomUUID() },
-        actor,
-        { key: task.key, from: task.planning, to: planning },
-      ),
+    const e = makeEvent(
+      'task.planning.changed',
+      { projectId: task.projectId, taskId, correlationId: randomUUID() },
+      actor,
+      { key: task.key, from: task.planning, to: planning },
     );
+    // Same state: refused if the task started since it was read, so what is recorded also applies.
+    const updated = await this.store.transitionTask(taskId, task.state, task.state, e, { planning });
+    this.bus.publish(e);
     return updated;
   }
 
@@ -1161,6 +1161,8 @@ export class FactoryService {
       if (!isWaiting(task.waiting)) throw e;
       // Nobody waits for a usage limit in a request: the job continues it.
       await enqueueTaskRun(this.store, this.bus, task, 'factory', 'waiting for a usage limit');
+      // A job of an earlier wait keeps that time: let it look again and take the new one.
+      await this.store.hurryJobs({ taskId });
       return task;
     }
   }

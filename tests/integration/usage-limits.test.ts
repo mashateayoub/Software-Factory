@@ -224,6 +224,19 @@ describe('while a task waits for a usage limit', () => {
     expect(modes(h, 'implement')).toBe(2);
   });
 
+  it('running it at once and meeting an earlier limit moves the job forward too', async () => {
+    let n = 0;
+    const h = await createHarness({ implement: () => limited(inHours(n++ ? 1 : 24)), review });
+    const { id } = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(id); // waits a day
+    await processNext(h); // the job is put back for tomorrow
+    await h.service.runNow(id); // now only an hour
+    await processNext(h);
+    travel(2 * 3_600_000);
+    expect(await processNext(h)).toBeTruthy();
+    expect(modes(h, 'implement')).toBe(3);
+  });
+
   it('the plan of the first provider is kept while the second one waits', async () => {
     let second = 0;
     const h = await createHarness({
