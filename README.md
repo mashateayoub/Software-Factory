@@ -23,6 +23,7 @@ project → task (risk-classified, Gate A) → provider routing (explainable)
   → merge: fast-forward, or merge commit + gates re-run if the target moved
     → MERGED → COMPLETED (worktree cleaned, dependents released) | MERGE_CONFLICT | FAILED
   → or, in pull-request mode: push the approved commit + open a draft PR via gh → COMPLETED when merged on GitHub
+    (its required checks passed there, or the factory's gates passed on the merge commit)
 ```
 
 Every step is checkpointed in PostgreSQL (crash-safe resume), every state change is validated by the domain state machine and recorded in an append-only audit log, and agent events are streamed live (SSE) and stored as redacted artifacts.
