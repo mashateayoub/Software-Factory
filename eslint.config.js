@@ -1,7 +1,16 @@
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['node_modules/**', 'var/**', 'tests/fixtures/**', 'evaluations/datasets/**', '**/dist/**', 'prisma/migrations/**'] },
+  {
+    ignores: [
+      'node_modules/**',
+      'var/**',
+      'tests/fixtures/**',
+      'evaluations/datasets/**',
+      '**/dist/**',
+      'prisma/migrations/**',
+    ],
+  },
   ...tseslint.configs.recommended,
   {
     rules: {
