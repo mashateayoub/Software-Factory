@@ -6,6 +6,7 @@ import type { ProviderId } from '@factory/contracts';
 import { ClaudeCodeProvider } from '@factory/claude-provider';
 import { CodexProvider } from '@factory/codex-provider';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
+import { EvaluationService } from '@factory/evaluation';
 import { DEMO_MOCK_SCRIPT, MockAgentProvider } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
@@ -42,6 +43,7 @@ export interface Container {
   intake: IntakeWorkflow;
   memory: ProjectMemory;
   housekeeping: Housekeeping;
+  evaluations: EvaluationService;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -201,6 +203,12 @@ export function createContainer(
       artifactDays: num(env.FACTORY_KEEP_ARTIFACTS_DAYS, DEFAULT_CLEANUP.artifactDays),
     },
   });
+  const evaluations = new EvaluationService({
+    datasetsDir: resolve(
+      env.FACTORY_EVALUATIONS_DIR ?? fileURLToPath(new URL('../../../evaluations/datasets', import.meta.url)),
+    ),
+    scratchDir: join(workspaces.root, '.evaluations'),
+  });
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -221,6 +229,7 @@ export function createContainer(
     intake,
     memory,
     housekeeping,
+    evaluations,
     worker,
     async close() {
       await worker.stop();

@@ -123,6 +123,13 @@ $F knowledge history <id>                                  # every version; `kno
 $F project instructions $P --propose                       # AGENTS.md and CLAUDE.md, as a reviewed change
 ```
 
+### Measure how well the factory works
+
+```bash
+$F eval datasets                                           # benchmark cases (evaluations/)
+$F eval validate factory-core@v1                           # their hidden checks fail before the work and pass after it
+```
+
 ### Release, deploy to staging, clean up
 
 ```bash
@@ -197,6 +204,7 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 | `packages/quality-gates`                                      | Deterministic gates C/D with stored evidence                                            |
 | `packages/code-index`                                         | Symbols, imports and tests of a commit; architecture rules                              |
 | `skills/`                                                     | Starter skills                                                                          |
+| `packages/evaluation`, `evaluations/`                         | Benchmark cases and what checks and runs them (ADR 0029)                                |
 | `packages/orchestration`                                      | `runTask` and specification workflows, router, job worker, `FactoryService`, store port |
 | `packages/db`                                                 | Prisma client + `PrismaFactoryStore`                                                    |
 | `apps/api`                                                    | NestJS REST + SSE + OpenAPI (`/openapi.json`)                                           |
@@ -233,4 +241,5 @@ Without `--implementer`/`--reviewer`, routing has Claude Code implement and Code
 | `FACTORY_AGENT_ALLOWED_HOSTS`                                  | unset                    | Hosts agents in containers may reach besides their provider            |
 | `FACTORY_KEEP_WORKSPACES_DAYS` / `FACTORY_KEEP_ARTIFACTS_DAYS` | 14 / 90                  | From when `factory cleanup` may remove finished work                   |
 | `FACTORY_SKILLS_DIR`                                           | `./skills`               | Starter skills                                                         |
+| `FACTORY_EVALUATIONS_DIR`                                      | `./evaluations/datasets` | Benchmark datasets                                                     |
 | `FACTORY_WORKER`                                               | 1                        | Set to `0` to run the API without a worker                             |

@@ -12,4 +12,4 @@ What was added on 2026-12-13, with its decision record:
 - **M8:** detailed designs with diagrams and contracts, stories, design review, traceability (ADR 0022); pipelines, releases and staging (ADR 0023); maintenance workflows and intake (ADR 0024).
 - **M6:** skills, knowledge versions and expiry, code context by symbol, generated instruction files (ADR 0025).
 
-**Next:** the factory problems that #82 showed (#160 to #166), then M9 (#13) and M10 (#33).
+**In progress:** M9, evaluation and self-improvement (#13). #160 to #166 are fixed. Next: M10 (#33).

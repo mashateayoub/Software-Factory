@@ -13,6 +13,7 @@
     "@factory/contracts": "*",
     "@factory/db": "*",
     "@factory/domain": "*",
+    "@factory/evaluation": "*",
     "@factory/mock-provider": "*",
     "@factory/orchestration": "*",
     "@factory/provider-sdk": "*",
