@@ -1152,6 +1152,8 @@ export class FactoryService {
 
   /** Run synchronously in this process (used by tests and `--wait`). */
   async runNow(taskId: string) {
+    // As in enqueueRun: a person who runs a waiting task wants to try now.
+    if ((await this.getTask(taskId)).waiting) await this.store.updateTask(taskId, { waiting: null });
     try {
       return await this.orchestrator.runTask(taskId);
     } catch (e) {
