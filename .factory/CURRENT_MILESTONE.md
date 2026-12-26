@@ -2,7 +2,7 @@
 
 **Built and tested:** M0–M8. Every deliverable of M6, M7 and M8 in the roadmap has a test ([docs/acceptance/m6-m8.md](../docs/acceptance/m6-m8.md), 2026-12-13).
 
-**Proven in practice:** the factory built the reference application with live providers, up to a healthy staging release (#82, [report](../docs/acceptance/reference-app.md), 2026-12-25). Claude approved on the owner's instruction; the owner's own check of the application is still to be done.
+**Proven in practice:** the factory built the reference application with live providers, up to a healthy staging release (#82, [report](../docs/acceptance/reference-app.md), 2026-12-25). Claude approved on the owner's instruction; the owner checked the application and accepted it on 2026-12-26.
 
 **Accepted as it is:** agents in containers stay an option. Claude Code has not run signed in there (#45, closed 2026-12-14).
 

@@ -4,7 +4,7 @@ TaskHub is a task management application: sign-in, organizations, projects, role
 
 ![The board of a project in TaskHub](images/reference-app-board.png)
 
-**Who decided.** The owner asked Claude to act as the approver, in a separate factory instance. Of the 95 decisions below, Claude made 81 on the owner's instruction: 79 under the name `claude-for-owner` and 2 without a name (`local-user`). The owner made the other 14 in the dashboard, confirming lessons from earlier reviews as project knowledge. So the record shows that the factory stops and waits for a decision. It does not show that a person read the code. The owner's own check of the application is still to be done.
+**Who decided.** The owner asked Claude to act as the approver, in a separate factory instance. Of the 95 decisions below, Claude made 81 on the owner's instruction: 79 under the name `claude-for-owner` and 2 without a name (`local-user`). The owner made the other 14 in the dashboard, confirming lessons from earlier reviews as project knowledge. So the record shows that the factory stops and waits for a decision. It does not show that a person read the code. The owner checked the application and accepted it on 2026-12-26.
 
 **The record.** [`tests/acceptance/reference-app.json`](../../tests/acceptance/reference-app.json) is the unedited output of `factory project report <id> --json`. The #82 tests in `m6-m8.test.ts` check it. They start no agent and prove nothing beyond what the record shows.
 
