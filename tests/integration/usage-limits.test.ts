@@ -1,8 +1,9 @@
 // Found while building the reference application (#160): a provider's usage limit ended the task as FAILED.
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { JobWorker, nextWait, type FactoryStore } from '@factory/orchestration';
+import { minimalEnv, runProcess } from '@factory/provider-sdk';
 import { mockSpecification, type MockStep } from '@factory/mock-provider';
 import type { AgentExecutionRequest, AgentExecutionResult } from '@factory/contracts';
 import {
@@ -77,19 +78,36 @@ describe('how long to wait', () => {
   });
 });
 
+// Real job rows, but not in the table the other test files claim from (and empty) at the same time.
+const ownSchema = () => {
+  if (!process.env.DATABASE_URL) return null;
+  const url = new URL(process.env.DATABASE_URL);
+  url.searchParams.set('schema', `${url.searchParams.get('schema') ?? 'public'}_usage_limits`);
+  return url.toString();
+};
+const database = ownSchema();
+const prisma = database ? new PrismaClient({ datasourceUrl: database }) : null;
+beforeAll(async () => {
+  if (!database) return;
+  const r = await runProcess(['npx', 'prisma', 'migrate', 'deploy'], {
+    env: { ...minimalEnv([]), DATABASE_URL: database },
+    timeoutMs: 120_000,
+  });
+  if (r.exitCode !== 0) throw new Error(r.stderr || r.stdout);
+}, 130_000);
+afterAll(() => prisma?.$disconnect());
+
 const stores: Array<[string, () => FactoryStore | undefined]> = [
   ['in memory', () => undefined],
-  ...(process.env.DATABASE_URL
-    ? ([['on PostgreSQL', () => new PrismaFactoryStore(new PrismaClient())]] as Array<
-        [string, () => FactoryStore]
-      >)
+  ...(prisma
+    ? ([['on PostgreSQL', () => new PrismaFactoryStore(prisma)]] as Array<[string, () => FactoryStore]>)
     : []),
 ];
 
 describe.each(stores)('a usage limit pauses the work (%s)', (_name, store) => {
   const harness = async (opts: Parameters<typeof createHarness>[0]) => {
-    if (store()) await new PrismaClient().job.deleteMany({}); // jobs are claimed from one table
     const s = store();
+    if (s) await prisma!.job.deleteMany({}); // jobs are claimed from one table
     return createHarness({ ...opts, ...(s ? { store: s } : {}) });
   };
 
