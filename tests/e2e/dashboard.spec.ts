@@ -765,7 +765,7 @@ test('a change that happens while a page loads, or before the live connection is
   await page.getByRole('option', { name: 'E2E line' }).click();
   const create = async (title: string) => {
     const r = await page.request.post('/specifications', {
-      data: { projectId: pid, title, idea: 'Something small' },
+      data: { projectId: pid, title, idea: 'Something small, written slowly' },
     });
     return ((await r.json()) as { id: string }).id;
   };
