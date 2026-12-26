@@ -145,7 +145,12 @@ export class JobWorker {
       if (e instanceof FactoryError && e.details.deferred === true) {
         // Waiting for another task's file scope is not a failure: requeue without using an attempt.
         const base = this.opts.deferMs ?? 15_000;
-        await this.store.releaseJob(job.id, this.owner, base + Math.floor(Math.random() * base), message);
+        const until = Date.parse(String(e.details.until));
+        const delay = Number.isNaN(until)
+          ? base + Math.floor(Math.random() * base)
+          : Math.max(0, until - Date.now());
+        await this.store.releaseJob(job.id, this.owner, delay, message);
+        if (!Number.isNaN(until)) return; // the run has recorded what it waits for
         const task = job.taskId ? await this.store.getTask(job.taskId) : null;
         if (task) {
           const ev = makeEvent(

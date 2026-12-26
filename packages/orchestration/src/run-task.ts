@@ -32,6 +32,7 @@ import {
 import {
   ACTIVE_STATES,
   WORKFLOWS,
+  planningFor,
   transition,
   uncoveredTestTypes,
   unmetRequirements,
@@ -60,6 +61,7 @@ import { assembleContext, scoreKnowledge } from './context.js';
 import { RunPrompts, type PromptComposer } from './prompts.js';
 import type { ProviderRegistry } from './providers.js';
 import { routeTask } from './router.js';
+import { isWaiting, nextWait, waitingError } from './waiting.js';
 import type { FactoryStore, ProjectRecord, TaskRecord } from './store.js';
 
 export interface OrchestratorConfig {
@@ -211,6 +213,7 @@ export class Orchestrator {
             actor,
             { from: task.state, to: 'CANCELLED', reason },
           ),
+          { waiting: null },
         );
       } catch (e) {
         // The run moved on in this very moment: look again.
@@ -288,6 +291,7 @@ export class Orchestrator {
     const project = await this.deps.store.getProject(task.projectId);
     if (!project) throw new FactoryError('NOT_FOUND', `project ${task.projectId} not found`);
     if (task.state !== 'READY' && !ACTIVE_STATES.has(task.state)) return task; // nothing to do
+    if (isWaiting(task.waiting)) throw waitingError(task.key, task.waiting);
     if (!autonomyPermissions(this.deps.config.autonomyLevel).mayModifyCode)
       throw new FactoryError(
         'POLICY_VIOLATION',
@@ -855,18 +859,21 @@ class TaskRun {
     // string before the result is stored, returned by the API or used downstream.
     result = redactDeep(result);
     await this.deps.store.finishExecution(executionId, result);
-    // An interruption says nothing about the provider's health.
+    // An interruption or a usage limit says nothing about the provider's health.
     this.deps.providers.recordOutcome(
       provider,
       result.status === 'succeeded' ||
         result.status === 'cancelled' ||
-        result.error?.code === 'EXECUTION_INTERRUPTED',
+        result.error?.code === 'EXECUTION_INTERRUPTED' ||
+        result.error?.code === 'PROVIDER_RATE_LIMITED',
     );
     await this.emit(
       result.status === 'succeeded' ? 'agent.execution.completed' : 'agent.execution.failed',
       { provider, mode, cycle, status: result.status, usage: result.usage, error: result.error ?? null },
       executionId,
     );
+    if (result.status === 'succeeded' && this.task.waiting)
+      this.task = await this.deps.store.updateTask(this.task.id, { waiting: null });
     return { executionId, result };
   }
 
@@ -895,7 +902,12 @@ class TaskRun {
     return usd === undefined ? undefined : usd - used.costUsd;
   }
 
-  private async stopOnFailure(result: AgentExecutionResult, what: string, executionId: string) {
+  private async stopOnFailure(
+    result: AgentExecutionResult,
+    what: string,
+    executionId: string,
+    provider: ProviderId,
+  ) {
     if (result.status === 'succeeded') return;
     // Interrupted from outside (e.g. the host shut down mid-execution): the work did not fail. Leave
     // the task where it is and let the job retry; the next attempt resumes from the last checkpoint.
@@ -908,11 +920,20 @@ class TaskRun {
           executionId,
         },
       );
+    const waiting = nextWait(provider, result, this.task.waiting);
+    if (waiting) {
+      this.task = await this.deps.store.updateTask(this.task.id, { waiting });
+      const error = waitingError(this.task.key, waiting);
+      await this.emit('job.deferred', { reason: error.message, until: waiting.until, provider }, executionId);
+      throw error;
+    }
     const state = RESULT_STATE[result.status];
-    await this.to(state, `${what} execution ${result.status}: ${result.error?.message ?? 'no detail'}`, {
-      executionId,
-      error: result.error ?? null,
-    });
+    await this.to(
+      state,
+      `${what} execution ${result.status}: ${result.error?.message ?? 'no detail'}`,
+      { executionId, error: result.error ?? null },
+      { waiting: null },
+    );
     throw new StopRun();
   }
 
@@ -1047,11 +1068,8 @@ class TaskRun {
     return ctx;
   }
 
-  /** none | single | dual, resolving `auto` from the task's risk. */
   private planningMode(): 'none' | 'single' | 'dual' {
-    const p = this.task.planning;
-    if (p !== 'auto') return p;
-    return this.task.risk === 'high' || this.task.risk === 'critical' ? 'dual' : 'none';
+    return this.task.generated ? 'none' : planningFor(this.task, this.project.quality);
   }
 
   /**
@@ -1077,9 +1095,10 @@ class TaskRun {
         plan: ImplementationPlan;
         outOfScope: string[];
       }> = [];
-      for (const provider of providers) {
+      // Each plan is a checkpoint: when the second provider has to wait, the first plan is kept.
+      const planBy = async (provider: ProviderId) => {
         const { executionId, result } = await this.runExecution('plan', provider, 0, []);
-        await this.stopOnFailure(result, 'planning', executionId);
+        await this.stopOnFailure(result, 'planning', executionId, provider);
         const parsed = ImplementationPlanSchema.safeParse(result.structuredOutput);
         if (!parsed.success) {
           await this.to('FAILED', 'planner returned output that does not match the plan schema', {
@@ -1091,8 +1110,12 @@ class TaskRun {
         const outOfScope = checkFileScope(parsed.data.filesToChange, this.task.allowedPaths).map(
           (v) => v.path,
         );
-        plans.push({ provider, executionId, plan: parsed.data, outOfScope });
-      }
+        return { provider, executionId, plan: parsed.data, outOfScope };
+      };
+      for (const provider of providers)
+        plans.push(
+          (await this.step(`plan-${provider}`, 0, () => planBy(provider))) as (typeof plans)[number],
+        );
       let agreement: Record<string, unknown> | null = null;
       if (plans.length === 2) {
         const [a, b] = plans.map((p) => new Set(p.plan.filesToChange));
@@ -1163,7 +1186,7 @@ class TaskRun {
         ...(await this.repairContext(cycle)),
       ]);
       if (result.status !== 'succeeded') await this.deps.workspaces.resetToHead(this.ws!);
-      await this.stopOnFailure(result, 'implementation', executionId);
+      await this.stopOnFailure(result, 'implementation', executionId, provider);
 
       await this.restoreLockfile();
       const diff = await this.deps.workspaces.diff(this.ws!);
@@ -1493,7 +1516,7 @@ class TaskRun {
         ...context,
         ...(await this.earlierReviews(cycle)),
       ]);
-      await this.stopOnFailure(result, 'review', executionId);
+      await this.stopOnFailure(result, 'review', executionId, reviewer);
       const parsed = ReviewResultSchema.safeParse(result.structuredOutput);
       if (!parsed.success) {
         await this.to('FAILED', 'reviewer returned output that does not match the review schema', {

@@ -3,7 +3,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DEMO_MOCK_SCRIPT, MockAgentProvider } from '@factory/mock-provider';
+import { DEMO_MOCK_SCRIPT, MockAgentProvider, type MockScript } from '@factory/mock-provider';
 import { InMemoryFactoryStore } from '@factory/orchestration';
 import { git } from '@factory/workspace-manager';
 import { createApp } from '../../apps/api/src/app.js';
@@ -28,6 +28,24 @@ await git(repo, [
   'init',
 ]);
 
+// The first try of a task about a "usage limit" is refused until an hour from now.
+let refused = false;
+const script: MockScript = (req, i) => {
+  // Slow enough that a page can ask for it before it is written, on a busy machine too.
+  if (/written slowly/.test(req.taskSpecification)) return { ...DEMO_MOCK_SCRIPT(req, i), delayMs: 700 };
+  if (refused || !/usage limit/.test(req.taskSpecification)) return DEMO_MOCK_SCRIPT(req, i);
+  refused = true;
+  return {
+    status: 'failed',
+    error: {
+      code: 'PROVIDER_RATE_LIMITED',
+      message: "You've hit your usage limit.",
+      retryable: true,
+      retryAt: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  };
+};
+
 const container = createContainer(
   {
     FACTORY_WORKSPACE_ROOT: join(tmp, 'ws'),
@@ -37,8 +55,8 @@ const container = createContainer(
   {
     store: new InMemoryFactoryStore(),
     providers: [
-      new MockAgentProvider(DEMO_MOCK_SCRIPT, { id: 'codex' }),
-      new MockAgentProvider(DEMO_MOCK_SCRIPT, { id: 'claude-code' }),
+      new MockAgentProvider(script, { id: 'codex' }),
+      new MockAgentProvider(script, { id: 'claude-code' }),
     ],
   },
 );

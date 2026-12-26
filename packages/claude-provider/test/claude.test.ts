@@ -142,6 +142,17 @@ describe('ClaudeCodeProvider (fake binary)', () => {
     expect(r.error?.code).toBe('BUDGET_EXHAUSTED');
   });
 
+  it('says when the usage limit ends', async () => {
+    const r = await runToCompletion(
+      provider({ FAKE_FIXTURE: fixture('jsonl/claude-limit.jsonl'), FAKE_EXIT: '1' }),
+      makeRequest({ workspacePath: tmpdir() }),
+    );
+    expect(r.error).toMatchObject({
+      code: 'PROVIDER_RATE_LIMITED',
+      retryAt: new Date(4102448400_000).toISOString(),
+    });
+  });
+
   it('reports an interruption from outside (handled SIGTERM, or killed by it) as retryable, not a failure', async () => {
     for (const env of [{ FAKE_EXIT: '143' }, { FAKE_SELF_SIGNAL: 'SIGTERM' }] as Record<string, string>[]) {
       const r = await runToCompletion(provider(env), makeRequest({ workspacePath: tmpdir() }));

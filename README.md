@@ -79,12 +79,17 @@ $F spec show <spec-id>            # requirements, analysis findings, decisions, 
 # Optional: correct it before approving. The agents' version is kept next to your changes.
 $F spec export <spec-id> > spec.json && $EDITOR spec.json && $F spec edit <spec-id> --file spec.json
 $F spec check <spec-id>           # optional: the analyst checks your version
-$F spec approve <spec-id>         # creates the traced tasks and activates the decisions
+$F spec approve <spec-id>         # creates the traced tasks and activates the decisions (--planning none|single|dual)
+$F task planning <task-id> none   # or for one task, until it runs; critical risk keeps dual planning
 $F spec rerun <spec-id> --note "Leave out multi-currency"   # after a rejection or failure, with feedback
 $F roles                          # the agent organization: charters, modes, sandbox, outputs
 ```
 
 A product manager agent (Claude Code by default) writes the requirements, an analyst on the other provider (Codex) critiques them (one revision if it finds blocking defects), and an architect proposes decisions and a task graph from a read-only snapshot of the default branch. The plan is validated deterministically: no cycles, every must requirement covered, and safe file scopes. Nothing is scheduled until a human approves it in the dashboard's **Specifications** view or with `spec approve` (ADR 0015). Use `--author mock --critic mock` to try it without quota.
+
+### When a provider's usage limit is reached
+
+The task or specification stays where it is and continues by itself from its last checkpoint: at the time the provider names, otherwise after 1, 2, 4 … 60 minutes, for about nine hours. The dashboard, `factory task inspect` and `factory spec show` say what it waits for and until when. **Try now** (`factory task run <id>`, `factory spec continue <id>`) tries earlier. The factory only waits: it never moves the work to another account or provider.
 
 ### Start from what you have
 

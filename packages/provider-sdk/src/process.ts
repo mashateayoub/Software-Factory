@@ -195,7 +195,12 @@ export async function* streamProcess(
 export function classifyCliFailure(
   text: string,
 ): 'PROVIDER_RATE_LIMITED' | 'PROVIDER_AUTH_FAILED' | 'BUDGET_EXHAUSTED' | 'PROVIDER_PROCESS_FAILED' {
-  if (/rate.?limit|\b429\b|usage limit|quota|too many requests/i.test(text)) return 'PROVIDER_RATE_LIMITED';
+  if (
+    /rate.?limit|\b429\b|usage limit|quota|too many requests|\b(?:hit|reached) your [\w '’]{0,40}limit\b/i.test(
+      text,
+    )
+  )
+    return 'PROVIDER_RATE_LIMITED';
   if (/not logged in|unauthori[sz]ed|\b401\b|authentication|log ?in required|invalid api key/i.test(text))
     return 'PROVIDER_AUTH_FAILED';
   if (/budget/i.test(text)) return 'BUDGET_EXHAUSTED';

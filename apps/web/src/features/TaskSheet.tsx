@@ -23,10 +23,21 @@ import { Textarea } from '@/components/ui/textarea';
 import { api, type ApiError } from '@/api';
 import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
-import type { ContextPreview, FactoryEvent, Task, TaskDetail, TaskDiff } from '@/model';
+import {
+  PLANNING_MODES,
+  type ContextPreview,
+  type FactoryEvent,
+  type Task,
+  type TaskDetail,
+  type TaskDiff,
+} from '@/model';
 import { DiffView } from './DiffView';
 import { TaskPolicy } from './TaskPolicy';
-import { RiskBadge, StatusBadge } from './status';
+import { Choice } from './Quality';
+import { RiskBadge, StatusBadge, WaitingNote } from './status';
+
+/** Its planning can still change. */
+const NOT_STARTED = new Set(['SPECIFIED', 'PLANNED', 'READY', 'BLOCKED']);
 
 const RETRYABLE = new Set([
   'FAILED',
@@ -116,6 +127,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
             <p className="text-sm text-muted-foreground">Waiting for approval in the Approvals panel.</p>
           )}
         </div>
+        <WaitingNote waiting={t.waiting} pending={act.isPending} onContinue={() => act.mutate('run')} />
       </SheetHeader>
 
       <Tabs defaultValue="overview" className="p-6">
@@ -133,6 +145,9 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
           <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm">
             <Row label="Agents">
               {t.implementerProvider ?? '—'} implements, {t.reviewerProvider ?? '—'} reviews
+            </Row>
+            <Row label="Planning">
+              <Planning task={t} />
             </Row>
             <Row label="Run">
               #{t.runNumber}, {t.reviewCycles} repair cycle{t.reviewCycles === 1 ? '' : 's'}
@@ -407,6 +422,27 @@ function RetryDialog({ task }: { task: Task }) {
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function Planning({ task }: { task: Task }) {
+  const qc = useQueryClient();
+  const save = useMutation<unknown, ApiError, string>({
+    mutationFn: (planning) => api.put(`/tasks/${task.id}/planning`, { planning }),
+    onSuccess: () => {
+      toast.success('Planning changed');
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  if (!NOT_STARTED.has(task.state)) return <span className="capitalize">{task.planning}</span>;
+  return (
+    <Choice
+      label="Planning"
+      value={task.planning}
+      options={PLANNING_MODES}
+      onChange={(p) => save.mutate(p)}
+    />
   );
 }
 

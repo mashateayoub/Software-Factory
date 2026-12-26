@@ -14,6 +14,8 @@ export interface ClaudeParseState {
     numTurns?: number;
   };
   usage?: Usage;
+  /** ISO time at which the limit that refused a request ends. */
+  limitResetsAt?: string;
 }
 
 export const newClaudeState = (): ClaudeParseState => ({ commands: [], files: new Map() });
@@ -80,6 +82,13 @@ export function parseClaudeLine(
       }
     }
     return out;
+  }
+  if (type === 'rate_limit_event') {
+    const info = obj(ev.rate_limit_info);
+    const resetsAt = num(info?.resetsAt); // Unix seconds
+    if (info?.status === 'rejected' && resetsAt)
+      state.limitResetsAt = new Date(resetsAt * 1000).toISOString();
+    return [];
   }
   if (type === 'result') {
     const u = obj(ev.usage);

@@ -22,6 +22,7 @@ import {
   type SpecificationStage,
   type SpecificationState,
   type TaskState,
+  type Waiting,
 } from '@factory/contracts';
 import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
 import {
@@ -54,6 +55,7 @@ import type {
   ReviewRecord,
   SettingRecord,
   SpecificationRecord,
+  SpecificationVersion,
   SpecificationStageRecord,
   StepRecord,
   SubjectJob,
@@ -101,6 +103,7 @@ function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRec
     operationalPlan: (r.operationalPlan as TaskRecord['operationalPlan']) ?? null,
     weakenedTests: r.weakenedTests as string[],
     acceptedTests: r.acceptedTests as string[],
+    waiting: (r.waiting as unknown as TaskRecord['waiting']) ?? null,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -124,6 +127,7 @@ const toSpecification = (r: SpecRow): SpecificationRecord => ({
   edit: (r.edit as SpecificationRecord['edit']) ?? null,
   revision: r.revision,
   check: (r.editCheck as SpecificationRecord['check']) ?? null,
+  waiting: (r.waiting as unknown as SpecificationRecord['waiting']) ?? null,
   outcome: r.outcome as Record<string, unknown>,
   createdTaskIds: r.createdTaskIds as string[],
   decidedBy: r.decidedBy,
@@ -154,6 +158,8 @@ function taskPatch(patch: Partial<TaskRecord>): Prisma.TaskUpdateInput {
   if (patch.checks !== undefined) out.checks = json(patch.checks);
   if (patch.weakenedTests !== undefined) out.weakenedTests = json(patch.weakenedTests);
   if (patch.acceptedTests !== undefined) out.acceptedTests = json(patch.acceptedTests);
+  if (patch.waiting !== undefined) out.waiting = patch.waiting ? json(patch.waiting) : Prisma.DbNull;
+  if (patch.planning !== undefined) out.planning = patch.planning;
   return out;
 }
 
@@ -787,7 +793,7 @@ export class PrismaFactoryStore implements FactoryStore {
     patch: Partial<SpecificationRecord> = {},
     guard?: { runNumber: number; revision?: number },
   ) {
-    const data: Prisma.SpecificationUpdateManyMutationInput = { state: to };
+    const data: Prisma.SpecificationUpdateManyMutationInput = { state: to, waiting: Prisma.DbNull };
     if (patch.runNumber !== undefined) data.runNumber = patch.runNumber;
     if (patch.stages !== undefined) data.stages = json(patch.stages);
     if (patch.edit !== undefined) data.edit = patch.edit ? json(patch.edit) : Prisma.DbNull;
@@ -848,6 +854,14 @@ export class PrismaFactoryStore implements FactoryStore {
     const res = await this.prisma.specification.updateMany({
       where: { id, state: 'REVIEW_PENDING', runNumber, revision: check.revision },
       data: { editCheck: json(check) },
+    });
+    return res.count === 1 ? this.getSpecification(id) : null;
+  }
+  async setSpecificationWaiting(seen: SpecificationVersion, waiting: Waiting | null) {
+    const { id, state, runNumber, revision } = seen;
+    const res = await this.prisma.specification.updateMany({
+      where: { id, state, runNumber, revision },
+      data: { waiting: waiting ? json(waiting) : Prisma.DbNull },
     });
     return res.count === 1 ? this.getSpecification(id) : null;
   }
@@ -1296,6 +1310,12 @@ export class PrismaFactoryStore implements FactoryStore {
     const job = await this.prisma.job.findUnique({ where: { id } });
     if (!job) throw new FactoryError('NOT_FOUND', `job ${id}`);
     return toJob(job);
+  }
+  async hurryJobs(subject: { taskId: string } | { specificationId: string }) {
+    await this.prisma.job.updateMany({
+      where: { ...subject, status: 'queued' },
+      data: { runAfter: new Date() },
+    });
   }
   async failJob(id: string, owner: string, error: string, retryInMs: number | null) {
     const job = await this.prisma.job.findUnique({ where: { id } });

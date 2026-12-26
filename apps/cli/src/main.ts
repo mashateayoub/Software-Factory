@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Command, Option } from 'commander';
+import { Argument, Command, Option } from 'commander';
 import { lineDiff } from './line-diff.js';
 import { minimalEnv, runProcess } from '@factory/provider-sdk';
 import { ApiError, CLI_VERSION, EXIT, FactoryClient } from './client.js';
@@ -42,6 +42,12 @@ const out = (data: unknown, human: () => void) =>
   asJson() ? console.log(JSON.stringify(data, null, 2)) : human();
 const table = (rows: Array<Record<string, unknown>>) =>
   rows.length ? console.table(rows) : console.log('(none)');
+const PLANNING = ['auto', 'none', 'single', 'dual'];
+/** "waits for codex until …" while work waits for a usage limit, otherwise ''. */
+const waits = (x: Json) =>
+  x.waiting && Date.parse(x.waiting.until) > Date.now()
+    ? `waits for ${x.waiting.provider} until ${new Date(x.waiting.until).toLocaleString()}`
+    : '';
 const collect = (v: string, prev: string[]) => [...prev, v];
 function started(t: Json) {
   out(t, () => console.log(`${t.key} ${t.title} (${t.id})\nRun it with: factory task run ${t.id}`));
@@ -537,6 +543,7 @@ task
           key: t.key,
           id: t.id,
           state: t.state,
+          waits: waits(t),
           risk: t.risk,
           impl: t.implementerProvider,
           review: t.reviewerProvider,
@@ -553,8 +560,9 @@ task
     out(d, () => {
       const t = d.task;
       console.log(
-        `${t.key} ${t.title}\nstate: ${t.state}  risk: ${t.risk}  run: ${t.runNumber}  repair cycles: ${t.reviewCycles}\nbranch: ${t.branch ?? '-'}  baseline: ${t.baselineSha?.slice(0, 10) ?? '-'}\nworktree: ${t.worktreePath ?? '-'}`,
+        `${t.key} ${t.title}\nstate: ${t.state}  risk: ${t.risk}  run: ${t.runNumber}  repair cycles: ${t.reviewCycles}\nbranch: ${t.branch ?? '-'}  baseline: ${t.baselineSha?.slice(0, 10) ?? '-'}\nworktree: ${t.worktreePath ?? '-'}\nplanning: ${t.planning}`,
       );
+      if (waits(t)) console.log(`${waits(t)} (try now: factory task run ${t.id})\n  ${t.waiting.reason}`);
       console.log('\nexecutions:');
       table(
         d.executions.map((e: Json) => ({
@@ -606,7 +614,7 @@ task
     out(r, () =>
       console.log(
         o.wait
-          ? `${r.task.key}: ${r.task.state}`
+          ? `${r.task.key}: ${r.task.state}${waits(r.task) ? `, ${waits(r.task)}` : ''}`
           : `enqueued job ${r.job.id} for ${r.task.key} (follow with: factory logs ${id} --follow)`,
       ),
     );
@@ -876,6 +884,15 @@ task
     });
   });
 task
+  .command('planning')
+  .description('Choose how a task is planned, before it runs')
+  .argument('<id>')
+  .addArgument(new Argument('<mode>').choices(PLANNING))
+  .action(async (id: string, planning: string) => {
+    const t = await client().put<Json>(`/tasks/${id}/planning`, { planning });
+    out(t, () => console.log(`${t.key}: planning ${t.planning}`));
+  });
+task
   .command('accept-tests <id>')
   .description('Accept the tests this change removed, skipped or weakened')
   .requiredOption('--reason <text>')
@@ -1056,6 +1073,7 @@ function printSpecification(d: Json) {
   const s = d.specification;
   console.log(`${s.key} ${s.title}  [${s.state}]  run ${s.runNumber}  (${s.id})`);
   if (s.outcome?.reason) console.log(`  ${s.outcome.reason}`);
+  if (waits(s)) console.log(`  ${waits(s)} (try now: factory spec continue ${s.id})`);
   if (d.product) {
     console.log(`\nProblem: ${d.product.problem}\nVision: ${d.product.vision}`);
     console.log('\nRequirements:');
@@ -1094,9 +1112,13 @@ function printSpecification(d: Json) {
 
 const SPEC_DONE = new Set(['REVIEW_PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED']);
 async function waitForSpecification(id: string): Promise<Json> {
+  let said = '';
   for (;;) {
     const d = await client().get<Json>(`/specifications/${id}`);
     if (SPEC_DONE.has(d.specification.state)) return d;
+    const now = waits(d.specification);
+    if (now && now !== said) console.error(`${d.specification.key} ${now}`);
+    said = now;
     await new Promise((r) => setTimeout(r, 2_000));
   }
 }
@@ -1174,6 +1196,7 @@ spec
           id: s.id,
           key: s.key,
           state: s.state,
+          waits: waits(s),
           run: s.runNumber,
           title: s.title,
           tasks: s.createdTaskIds.length,
@@ -1194,10 +1217,16 @@ spec
   .description('Approve: creates the traced tasks (scheduled as usual) and activates the decisions')
   .option('--note <text>')
   .option('--revision <n>', 'the edit you approve; required once the specification was edited', version)
-  .action(async (id: string, o: { note?: string; revision?: number }) => {
+  .addOption(
+    new Option('--planning <mode>', 'how its tasks are planned; the policy can require more')
+      .choices(PLANNING)
+      .default('auto'),
+  )
+  .action(async (id: string, o: { note?: string; revision?: number; planning: string }) => {
     const r = await client().post<Json>(`/specifications/${id}/approve`, {
       ...(o.note ? { note: o.note } : {}),
       ...(o.revision ? { revision: o.revision } : {}),
+      planning: o.planning,
     });
     out(r, () =>
       console.log(
@@ -1268,6 +1297,13 @@ for (const verb of ['reject', 'rerun'] as const)
       const s = await client().post<Json>(`/specifications/${id}/${verb}`, o.note ? { note: o.note } : {});
       out(s, () => console.log(`${s.key}: ${s.state} (run ${s.runNumber})`));
     });
+spec
+  .command('continue <id>')
+  .description('Try again now instead of waiting until a usage limit ends')
+  .action(async (id: string) => {
+    const s = await client().post<Json>(`/specifications/${id}/continue`, {});
+    out(s, () => console.log(`${s.key}: trying again`));
+  });
 spec.command('cancel <id>').action(async (id: string) => {
   const s = await client().post<Json>(`/specifications/${id}/cancel`, {});
   out(s, () => console.log(`${s.key}: ${s.state}`));

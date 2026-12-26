@@ -189,6 +189,17 @@ describe('CodexProvider (fake binary)', () => {
     expect(r.error?.code).toBe('PROVIDER_RATE_LIMITED');
   });
 
+  it('says when the usage limit ends, in the time zone of the CLI', async () => {
+    const r = await runToCompletion(
+      provider({ FAKE_FIXTURE: fixture('jsonl/codex-limit.jsonl'), FAKE_EXIT: '1' }),
+      makeRequest({ workspacePath: tmpdir() }),
+    );
+    expect(r.error).toMatchObject({
+      code: 'PROVIDER_RATE_LIMITED',
+      retryAt: new Date(2099, 11, 28, 14, 24).toISOString(),
+    });
+  });
+
   it('enforces timeouts', async () => {
     const r = await runToCompletion(
       provider({ FAKE_SLEEP_MS: '10000' }),

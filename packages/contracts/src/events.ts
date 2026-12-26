@@ -66,6 +66,7 @@ export const FACTORY_EVENT_TYPES = [
   'task.operational_plan.attached',
   'task.operational_plan.approved',
   'task.tests.accepted',
+  'task.planning.changed',
   'specification.check.completed',
   'specification.tasks.created',
   'budget.exhausted',

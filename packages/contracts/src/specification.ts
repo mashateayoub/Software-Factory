@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { IdSchema, ProviderIdSchema } from './common.js';
 import { DocumentInputSchema, MAX_DOCUMENTS } from './maintenance.js';
 import { ArchitectureRuleSchema, TestTypeSchema } from './quality.js';
-import { TaskKindSchema } from './task.js';
+import { PlanningModeSchema, TaskKindSchema } from './task.js';
 
 /*
  * Specification-driven delivery (M8): an idea becomes a product specification (product manager),
@@ -329,6 +329,8 @@ export const SpecificationDecisionSchema = z.object({ note: z.string().max(2000)
 /** Approving names the edit being approved, so nobody approves text they have not seen. */
 export const SpecificationApprovalSchema = SpecificationDecisionSchema.extend({
   revision: z.number().int().nonnegative().optional(),
+  /** How its tasks are planned. The policy can require more for a task. */
+  planning: PlanningModeSchema.default('auto'),
 });
 
 /** A person's answer to one of the specification's open questions. */

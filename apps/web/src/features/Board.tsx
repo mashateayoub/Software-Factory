@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { groupByStation } from '@/line';
 import type { Task } from '@/model';
 import { RiskBadge, StatusBadge } from './status';
+import { waitingText } from '@/format';
 
 export function Board(props: { tasks: Task[]; selected: string | null; onSelect: (id: string) => void }) {
   const groups = groupByStation(props.tasks);
@@ -59,6 +60,7 @@ function TaskCard(props: { task: Task; selected: boolean; onSelect: (id: string)
           </Badge>
         )}
       </div>
+      {waitingText(t.waiting) && <p className="mt-2 text-xs">{waitingText(t.waiting)}</p>}
       {t.implementerProvider && (
         <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
           <Bot className="size-3.5" aria-hidden="true" />

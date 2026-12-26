@@ -36,6 +36,7 @@ import type {
   TaskKind,
   TaskState,
   TaskWorkflow,
+  Waiting,
 } from '@factory/contracts';
 import { FactoryError } from '@factory/contracts';
 import type { GeneratedFile } from '@factory/domain';
@@ -154,6 +155,8 @@ export interface TaskRecord {
   /** Weakened tests (see `weakenedTests`) the last gate run found open, and those a person accepted. */
   weakenedTests: string[];
   acceptedTests: string[];
+  /** Set while a run waits for a provider's usage limit. */
+  waiting: Waiting | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -190,6 +193,8 @@ export interface SpecificationRecord {
   revision: number;
   /** The analyst's check of an edited revision. */
   check: SpecificationCheck | null;
+  /** Set while a run waits for a provider's usage limit. */
+  waiting: Waiting | null;
   outcome: Record<string, unknown>;
   createdTaskIds: string[];
   decidedBy: string | null;
@@ -436,6 +441,7 @@ export type NewTask = Omit<
   | 'operationalPlan'
   | 'weakenedTests'
   | 'acceptedTests'
+  | 'waiting'
 > &
   Partial<
     Pick<
@@ -460,6 +466,9 @@ export type NewSpecification = Pick<
  * Persistence port for the control plane. Implementations must make `transitionTask`
  * atomic (compare-and-set on the current state + audit event in one transaction).
  */
+/** Exactly the version of a specification somebody looked at. */
+export type SpecificationVersion = Pick<SpecificationRecord, 'id' | 'state' | 'runNumber' | 'revision'>;
+
 export interface FactoryStore {
   /** The project and its audit event together, or neither. */
   createProject(
@@ -524,6 +533,7 @@ export interface FactoryStore {
         | 'edit'
         | 'revision'
         | 'check'
+        | 'waiting'
         | 'outcome'
         | 'createdTaskIds'
         | 'decidedBy'
@@ -559,6 +569,11 @@ export interface FactoryStore {
     runNumber: number,
     stage: SpecificationStage,
     record: SpecificationStageRecord,
+  ): Promise<SpecificationRecord | null>;
+  /** Null when it changed since. Every change of state and every edit ends a wait. */
+  setSpecificationWaiting(
+    seen: SpecificationVersion,
+    waiting: Waiting | null,
   ): Promise<SpecificationRecord | null>;
 
   saveGateResults(
@@ -679,6 +694,8 @@ export interface FactoryStore {
   failJob(id: string, owner: string, error: string, retryInMs: number | null): Promise<JobRecord>;
   /** Put a claimed job back in the queue after `delayMs` without counting the attempt (deferral). */
   releaseJob(id: string, owner: string, delayMs: number, note: string): Promise<JobRecord>;
+  /** Make the queued jobs of a task or a specification due now. */
+  hurryJobs(subject: { taskId: string } | { specificationId: string }): Promise<void>;
   getJob(id: string): Promise<JobRecord | null>;
 }
 

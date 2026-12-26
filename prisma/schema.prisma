@@ -114,6 +114,8 @@ model Specification {
   revision       Int       @default(0)
   /// SpecificationCheck: the analyst's optional check of an edited revision
   editCheck      Json?
+  /// Waiting: a provider's usage limit, and when it is tried again
+  waiting        Json?
   /// Validation issues, failure reason and other evidence of the current run
   outcome        Json      @default("{}")
   createdTaskIds Json      @default("[]")
@@ -179,6 +181,8 @@ model Task {
   /// Weakened tests the last gate run left open, and those a person accepted (ids)
   weakenedTests       Json      @default("[]")
   acceptedTests       Json      @default("[]")
+  /// Waiting: a provider's usage limit, and when it is tried again
+  waiting             Json?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 

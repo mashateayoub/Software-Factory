@@ -92,6 +92,7 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'task.operational_plan.attached': 'wrote an operational plan',
   'task.operational_plan.approved': 'approved an operational plan',
   'task.tests.accepted': 'accepted removed or weakened tests',
+  'task.planning.changed': 'changed how a task is planned',
   'knowledge.created': 'added project knowledge',
   'knowledge.updated': 'changed project knowledge',
   'knowledge.confirmed': 'confirmed project knowledge',

@@ -29,6 +29,7 @@ import {
   SpecificationEditInputSchema,
   SpecificationStateSchema,
   TaskCreateSchema,
+  TaskPlanningSchema,
   TaskStateSchema,
 } from '@factory/contracts';
 
@@ -274,6 +275,7 @@ export function openApiDocument() {
     ['rerun', 'Run again; the note is passed to the agents as feedback'],
     ['cancel', 'Cancel a drafting or pending specification'],
     ['check', 'Ask the analyst to check the edited version'],
+    ['continue', 'Try again now instead of waiting until a usage limit ends'],
   ] as const)
     r.registerPath({
       method: 'post',
@@ -299,6 +301,7 @@ export function openApiDocument() {
       'Approve the plan with this id',
       OperationalPlanApprovalSchema,
     ],
+    ['put', '/tasks/{id}/planning', 'Choose how a task is planned, before it runs', TaskPlanningSchema],
     ['post', '/tasks/{id}/accept-tests', 'Accept the named weakened tests, with a reason', Given],
     ['get', '/specifications/{id}/design', 'Diagrams, OpenAPI and the whole design as Markdown'],
     [
