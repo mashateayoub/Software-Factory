@@ -423,8 +423,8 @@ test('specification: idea to approved plan, traced tasks and active decisions', 
   const created = panel.getByRole('button', { name: /TASK-\d+ MOCK task/ });
   await expect(created).toBeVisible();
   await created.click();
-  await expect(page.getByRole('dialog', { name: 'MOCK task' })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Planning' })).toHaveText('Single');
+  // Started already when the project runs ready work by itself: then it is text, not a choice.
+  await expect(page.getByRole('dialog', { name: 'MOCK task' }).getByText(/^single$/i)).toBeVisible();
   await page.keyboard.press('Escape');
 
   await page.getByRole('tab', { name: 'Knowledge' }).click();

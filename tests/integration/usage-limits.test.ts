@@ -217,6 +217,11 @@ describe('while a task waits for a usage limit', () => {
     expect((await h.service.runNow(id)).waiting).toMatchObject({ provider: 'codex' });
     expect(await processNext(h)).toMatchObject({ status: 'queued', attempts: 0 });
     expect(await h.store.claimJob('w1', 60_000)).toBeNull();
+
+    // Codex review of PR #169: running it again at once tries the provider, whatever time it gave.
+    expect(modes(h, 'implement')).toBe(1);
+    expect((await h.service.runNow(id)).waiting).toMatchObject({ provider: 'codex' });
+    expect(modes(h, 'implement')).toBe(2);
   });
 
   it('the plan of the first provider is kept while the second one waits', async () => {
