@@ -126,6 +126,7 @@ export function releaseReadiness(
           rs.map((x) => x.summary).join('; '),
         );
   };
+  const buildError = e.build?.stderrTail.trim().split('\n').at(-1)?.slice(0, 300);
   return [
     check(
       'Changes',
@@ -151,7 +152,7 @@ export function releaseReadiness(
           'Build',
           e.build?.exitCode === 0 && !missingArtifacts.length ? 'ok' : 'failed',
           e.build?.exitCode !== 0
-            ? 'the build failed'
+            ? `the build failed${buildError ? `: ${buildError}` : ''}`
             : missingArtifacts.length
               ? `not produced: ${missingArtifacts.join(', ')}`
               : `${r.artifacts.length} artifact${r.artifacts.length === 1 ? '' : 's'} with checksums`,

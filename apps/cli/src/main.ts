@@ -428,6 +428,42 @@ project.command('usage <id>').action(async (id: string) => {
     ),
   );
 });
+project
+  .command('report <id>')
+  .description('What the project took: cost, tokens, time, repairs, findings and decisions of people')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`/projects/${id}/report`);
+    out(r, () => {
+      const t = r.totals;
+      console.log(`${r.project.name}${r.period ? `: ${r.period.from} to ${r.period.to}` : ''}`);
+      console.log(
+        `tasks ${t.completedTasks} of ${t.tasks} completed  repairs ${t.repairs}  decisions of people ${t.decisions}`,
+      );
+      console.log(
+        `executions ${t.executions} (${t.failedExecutions} failed)  cost $${t.costUsd}  tokens ${t.tokens}  time ${t.minutes} min${t.untimedExecutions ? ` (${t.untimedExecutions} without a usable time)` : ''}`,
+      );
+      console.log(`most tasks worked on at once: ${t.tasksAtOnce}`);
+      table(r.usage);
+      table(r.specifications);
+      table(
+        r.tasks.map((x: Json) => ({
+          key: x.key,
+          state: x.state,
+          risk: x.risk,
+          implementer: x.implementer,
+          reviewer: x.reviewer,
+          runs: x.runs,
+          repairs: x.repairs,
+          findings: Object.entries(x.findings)
+            .map(([severity, n]) => `${n} ${severity}`)
+            .join(', '),
+        })),
+      );
+      table(r.decisions.map((d: Json) => ({ at: d.at, who: d.actor, what: d.what, subject: d.subject })));
+      if (r.auditTruncated)
+        console.log('The audit trail is longer than what was read: old decisions are missing.');
+    });
+  });
 project.command('inspect <id>').action(async (id: string) => {
   const p = await client().get<Json>(`/projects/${id}`);
   const tasks = await client().get<Json[]>(`/tasks?projectId=${id}`);

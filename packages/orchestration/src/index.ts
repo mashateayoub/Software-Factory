@@ -22,3 +22,4 @@ export * from './skills.js';
 export * from './code-context.js';
 export * from './memory.js';
 export * from './housekeeping.js';
+export * from './report.js';

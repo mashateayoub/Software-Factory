@@ -103,6 +103,13 @@ export function openApiDocument() {
   r.registerPath({ method: 'get', path: '/projects/{id}/usage', request: { params: id }, responses: ok });
   r.registerPath({
     method: 'get',
+    path: '/projects/{id}/report',
+    description: 'Execution report: usage, tasks, repairs, findings, releases and every decision of a person',
+    request: { params: id },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
     path: '/projects/{id}/knowledge',
     request: { params: id, query: z.object({ status: z.string().optional(), kind: z.string().optional() }) },
     responses: ok,

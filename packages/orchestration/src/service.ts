@@ -49,6 +49,7 @@ import {
   transition,
 } from '@factory/domain';
 import { readBlobs, readTree } from '@factory/code-index';
+import { evaluateGateCommand } from '@factory/policy-engine';
 import { git } from '@factory/workspace-manager';
 import { ensurePrompts } from './prompts.js';
 import { makeEvent, type EventBus } from './events.js';
@@ -59,6 +60,7 @@ import { assembleContext } from './context.js';
 import { toMaterials } from './materials.js';
 import { currentSpecification } from './specification-view.js';
 import { traceDocument, traceSource, traceSpecification } from './trace.js';
+import { executionReport } from './report.js';
 import {
   specificationCheckJobKey,
   specificationJobKey,
@@ -176,6 +178,12 @@ export class FactoryService {
   async updateProject(id: string, input: unknown, actor: string): Promise<ProjectRecord> {
     const { quality, ...patch } = ProjectUpdateSchema.parse(input);
     const before = await this.getProject(id);
+    if (patch.delivery?.build.length) {
+      // Otherwise the next release is the first to say so, after all its tests.
+      const { decision, reason } = evaluateGateCommand(patch.delivery.build);
+      if (decision !== 'allow')
+        throw new FactoryError('VALIDATION_FAILED', `the build command would never run: ${reason}`);
+    }
     const project = await this.store.updateProject(id, {
       ...patch,
       // Section by section: rules edited in one place never reset the test or risk policy.
@@ -244,6 +252,11 @@ export class FactoryService {
   async projectUsage(id: string) {
     const project = await this.getProject(id);
     return { budget: project.budget, usage: await this.store.projectUsage(id) };
+  }
+
+  /** What the project took to build: usage, repairs, findings and every decision of a person. */
+  projectReport(id: string) {
+    return executionReport(this.store, id);
   }
 
   /**

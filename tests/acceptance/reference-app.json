@@ -1,0 +1,1298 @@
+{
+  "project": {
+    "id": "0077a08c-5607-4ef7-8cf3-8891f9ef153f",
+    "name": "TaskHub"
+  },
+  "period": {
+    "from": "2026-12-16T09:44:42.216Z",
+    "to": "2026-12-25T14:30:09.486Z"
+  },
+  "totals": {
+    "executions": 272,
+    "failedExecutions": 5,
+    "costUsd": 21.8574,
+    "tokens": 19293323,
+    "minutes": 268.6,
+    "untimedExecutions": 1,
+    "tasksAtOnce": 2,
+    "tasks": 24,
+    "completedTasks": 24,
+    "repairs": 34,
+    "decisions": 95
+  },
+  "usage": [
+    {
+      "provider": "claude-code",
+      "mode": "implement",
+      "executions": 44,
+      "failed": 1,
+      "costUsd": 9.6708,
+      "tokens": 325616,
+      "minutes": 40.7
+    },
+    {
+      "provider": "claude-code",
+      "mode": "plan",
+      "executions": 26,
+      "failed": 0,
+      "costUsd": 4.6166,
+      "tokens": 111268,
+      "minutes": 16.6
+    },
+    {
+      "provider": "claude-code",
+      "mode": "review",
+      "executions": 15,
+      "failed": 0,
+      "costUsd": 3.3114,
+      "tokens": 38732,
+      "minutes": 6.5
+    },
+    {
+      "provider": "claude-code",
+      "mode": "specify",
+      "executions": 31,
+      "failed": 0,
+      "costUsd": 4.2586,
+      "tokens": 116905,
+      "minutes": 16.8
+    },
+    {
+      "provider": "codex",
+      "mode": "implement",
+      "executions": 20,
+      "failed": 1,
+      "costUsd": null,
+      "tokens": 7784177,
+      "minutes": 79.8
+    },
+    {
+      "provider": "codex",
+      "mode": "plan",
+      "executions": 26,
+      "failed": 1,
+      "costUsd": null,
+      "tokens": 1606598,
+      "minutes": 12.9
+    },
+    {
+      "provider": "codex",
+      "mode": "review",
+      "executions": 42,
+      "failed": 1,
+      "costUsd": null,
+      "tokens": 4187899,
+      "minutes": 18.2
+    },
+    {
+      "provider": "codex",
+      "mode": "specify",
+      "executions": 38,
+      "failed": 1,
+      "costUsd": null,
+      "tokens": 3462057,
+      "minutes": 70
+    },
+    {
+      "provider": "codex",
+      "mode": "verify",
+      "executions": 30,
+      "failed": 0,
+      "costUsd": null,
+      "tokens": 1660071,
+      "minutes": 7.1
+    }
+  ],
+  "specifications": [
+    {
+      "key": "SPEC-001",
+      "title": "Sign-in and organizations",
+      "state": "APPROVED",
+      "runs": 2,
+      "requirements": 17,
+      "decisions": 5,
+      "endpoints": 8,
+      "tasks": 5
+    },
+    {
+      "key": "SPEC-002",
+      "title": "Projects, roles and tasks",
+      "state": "APPROVED",
+      "runs": 2,
+      "requirements": 18,
+      "decisions": 5,
+      "endpoints": 14,
+      "tasks": 6
+    },
+    {
+      "key": "SPEC-003",
+      "title": "Dockerized development environment",
+      "state": "APPROVED",
+      "runs": 5,
+      "requirements": 10,
+      "decisions": 4,
+      "endpoints": 1,
+      "tasks": 4
+    },
+    {
+      "key": "SPEC-004",
+      "title": "Comments, activity history and search",
+      "state": "APPROVED",
+      "runs": 1,
+      "requirements": 14,
+      "decisions": 5,
+      "endpoints": 10,
+      "tasks": 4
+    },
+    {
+      "key": "SPEC-005",
+      "title": "Responsive web dashboard",
+      "state": "APPROVED",
+      "runs": 1,
+      "requirements": 23,
+      "decisions": 6,
+      "endpoints": 35,
+      "tasks": 4
+    }
+  ],
+  "tasks": [
+    {
+      "key": "TASK-001",
+      "title": "Define the storage contract and memory adapter",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 2,
+      "repairs": 2,
+      "findings": {
+        "medium": 3,
+        "low": 4
+      },
+      "gates": {
+        "passed": 21,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/1"
+    },
+    {
+      "key": "TASK-002",
+      "title": "Build the HTTP contract and account and session routes",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 2,
+      "repairs": 5,
+      "findings": {
+        "medium": 7,
+        "low": 3
+      },
+      "gates": {
+        "passed": 42,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/2"
+    },
+    {
+      "key": "TASK-003",
+      "title": "Expose organization and membership operations",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 2,
+      "repairs": 5,
+      "findings": {
+        "medium": 8,
+        "low": 2
+      },
+      "gates": {
+        "passed": 42,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/3"
+    },
+    {
+      "key": "TASK-004",
+      "title": "Add PostgreSQL persistence and the standalone contract verifier",
+      "risk": "critical",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 5,
+      "repairs": 7,
+      "findings": {
+        "medium": 10
+      },
+      "gates": {
+        "passed": 56,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/4"
+    },
+    {
+      "key": "TASK-005",
+      "title": "Wire runtime storage selection and document operation",
+      "risk": "critical",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 1,
+      "repairs": 3,
+      "findings": {
+        "medium": 3,
+        "low": 3
+      },
+      "gates": {
+        "passed": 28,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/5"
+    },
+    {
+      "key": "TASK-006",
+      "title": "Add scoped project lifecycle and reads",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 1,
+      "repairs": 2,
+      "findings": {
+        "medium": 2,
+        "low": 3
+      },
+      "gates": {
+        "passed": 21,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/6"
+    },
+    {
+      "key": "TASK-007",
+      "title": "Add maintainer designation, revocation and roster",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 2
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/7"
+    },
+    {
+      "key": "TASK-008",
+      "title": "Add task creation, item reads and filtered lists",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 2,
+      "repairs": 1,
+      "findings": {
+        "medium": 1,
+        "low": 1
+      },
+      "gates": {
+        "passed": 21,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/8"
+    },
+    {
+      "key": "TASK-009",
+      "title": "Add authorized task editing and deletion",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/9"
+    },
+    {
+      "key": "TASK-010",
+      "title": "Clean up open assignments and designations on membership removal",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 1,
+      "repairs": 1,
+      "findings": {
+        "medium": 1,
+        "low": 3
+      },
+      "gates": {
+        "passed": 14,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/10"
+    },
+    {
+      "key": "TASK-011",
+      "title": "Verify PostgreSQL durability and document rollout",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "claude-code",
+      "reviewer": "codex",
+      "runs": 2,
+      "repairs": 4,
+      "findings": {
+        "high": 1,
+        "medium": 6,
+        "low": 3
+      },
+      "gates": {
+        "passed": 35,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/11"
+    },
+    {
+      "key": "TASK-012",
+      "title": "Add storage-aware API readiness",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/12"
+    },
+    {
+      "key": "TASK-013",
+      "title": "Implement the standalone migration runner",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 2,
+      "repairs": 0,
+      "findings": {
+        "low": 4
+      },
+      "gates": {
+        "passed": 14,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/13"
+    },
+    {
+      "key": "TASK-014",
+      "title": "Package the runtime targets and wire Compose",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 2,
+      "repairs": 4,
+      "findings": {
+        "info": 1,
+        "low": 1
+      },
+      "gates": {
+        "passed": 30,
+        "failed": 4
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/14"
+    },
+    {
+      "key": "TASK-015",
+      "title": "Document Compose operation and verify live acceptance",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/15"
+    },
+    {
+      "key": "TASK-016",
+      "title": "Deliver literal task search and finalize migration 003",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1,
+        "info": 2
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/16"
+    },
+    {
+      "key": "TASK-017",
+      "title": "Record task and assignment activity atomically",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1,
+        "info": 2
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/17"
+    },
+    {
+      "key": "TASK-018",
+      "title": "Expose project history with cursor pagination",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 2,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/18"
+    },
+    {
+      "key": "TASK-019",
+      "title": "Deliver task comment operations and comment activity",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 1,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/20"
+    },
+    {
+      "key": "TASK-020",
+      "title": "Serve the dashboard and deliver account and organization entry",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 2,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/19"
+    },
+    {
+      "key": "TASK-021",
+      "title": "Deliver organization projects and membership management",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 3
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/21"
+    },
+    {
+      "key": "TASK-022",
+      "title": "Deliver the project board, task editor and lifecycle controls",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 1,
+      "repairs": 0,
+      "findings": {
+        "low": 2,
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/22"
+    },
+    {
+      "key": "TASK-023",
+      "title": "Deliver comments, project activity and dashboard documentation",
+      "risk": "high",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 2,
+      "repairs": 0,
+      "findings": {
+        "low": 4,
+        "info": 2
+      },
+      "gates": {
+        "passed": 14,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/23"
+    },
+    {
+      "key": "TASK-024",
+      "title": "Install Alpine security fixes in the runtime image",
+      "risk": "medium",
+      "state": "COMPLETED",
+      "implementer": "codex",
+      "reviewer": "claude-code",
+      "runs": 2,
+      "repairs": 0,
+      "findings": {
+        "info": 1
+      },
+      "gates": {
+        "passed": 7,
+        "failed": 0
+      },
+      "pullRequest": "https://github.com/mashateayoub/factory-reference-taskapp/pull/24"
+    }
+  ],
+  "releases": [
+    {
+      "version": "0.1.0",
+      "state": "REJECTED",
+      "sha": "f39e197b2bc71ed27d370ba64ec45629ebb6a586"
+    },
+    {
+      "version": "0.1.0",
+      "state": "RELEASED",
+      "sha": "8d066a640d41e601e5c4709ce83858edd5d9800f"
+    }
+  ],
+  "deployments": [
+    {
+      "environment": "staging",
+      "version": "0.1.0",
+      "state": "HEALTHY"
+    }
+  ],
+  "decisions": [
+    {
+      "at": "2026-12-16T10:36:09.507Z",
+      "actor": "local-user",
+      "what": "changed the project settings",
+      "subject": "budget, scheduling, integration",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:36:24.226Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T09:49:00.054Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a specification",
+      "subject": "SPEC-001",
+      "note": "rejected: Analyst found a blocking conflict in the owner rules, and the plan could not add a PostgreSQL client. Rerun with the owner's answers. (Decided by Claude on the owner's instruction.)"
+    },
+    {
+      "at": "2026-12-16T09:49:01.557Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-001",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T09:56:27.914Z",
+      "actor": "claude-for-owner",
+      "what": "approved a specification",
+      "subject": "SPEC-001",
+      "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-16T09:56:28.058Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "quality",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T09:57:34.126Z",
+      "actor": "claude-for-owner",
+      "what": "added project knowledge",
+      "subject": "Integration tests are named 'integration: ...'",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T09:57:42.764Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "gates",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T09:57:43.492Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T09:57:44.275Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-001",
+      "note": "Project configured for high risk: integration gate and blocking scans (by Claude on the owner's instruction)."
+    },
+    {
+      "at": "2026-12-16T10:05:48.819Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-001",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff (storage contract, memory adapter, shared contract tests); gates passed; review cycle 1 found a real blocking problem that was repaired; 2 low findings left open."
+    },
+    {
+      "at": "2026-12-16T10:24:11.108Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "integration",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:25:10.443Z",
+      "actor": "claude-for-owner",
+      "what": "wrote an operational plan",
+      "subject": "TASK-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:25:15.776Z",
+      "actor": "claude-for-owner",
+      "what": "approved an operational plan",
+      "subject": "TASK-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:25:16.391Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-004",
+      "note": "Operational plan with rollback attached and approved (by Claude on the owner's instruction)."
+    },
+    {
+      "at": "2026-12-16T10:25:26.014Z",
+      "actor": "claude-for-owner",
+      "what": "wrote an operational plan",
+      "subject": "TASK-005",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:25:30.595Z",
+      "actor": "claude-for-owner",
+      "what": "approved an operational plan",
+      "subject": "TASK-005",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T10:27:30.940Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-004",
+      "note": "The previous run was stopped when the factory API was restarted; nothing was wrong with the task."
+    },
+    {
+      "at": "2026-12-16T10:35:41.882Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-002",
+      "note": "Owner decision after escalation: fix only the two open findings. (1) Reject an email that contains any control character (U+0000-U+001F, U+007F), including NUL, as invalid_input before storage is touched, for registration and sign-in, with tests. (2) Assert error.code === 'invalid_input' in the malformed sign-in tests. Do not change anything else. Reviewer: the earlier cycles' findings are fixed; block only on a defect that breaks an acceptance criterion."
+    },
+    {
+      "at": "2026-12-16T10:40:03.554Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-002",
+      "note": "Approved by Claude on the owner's instruction (#82). Read src/email.ts and the diff summary; gates passed; final review approved with no findings after the narrow retry."
+    },
+    {
+      "at": "2026-12-16T10:51:23.236Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-003",
+      "note": "Owner decision after escalation: the last two reviews contradict each other about U+0000 in organization names. Decision: reject an organization name containing any control character (U+0000-U+001F, U+007F) with 400 invalid_input, the same rule as emails; this is final. Fix only the remaining finding: the concurrent removal test must require the exact response for the caller whose membership was removed (no alternatives). Do not change anything else. Reviewer: earlier findings are fixed; block only on a defect that breaks an acceptance criterion."
+    },
+    {
+      "at": "2026-12-16T10:51:25.484Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-004",
+      "note": "The policy violation was a factory bug (lockfile written by the factory counted as the agent's change on repair), fixed in the factory. Continue from the review findings."
+    },
+    {
+      "at": "2026-12-16T10:56:16.843Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-003",
+      "note": "Approved by Claude on the owner's instruction (#82). Gates passed; final review approved with no findings after the narrow retry."
+    },
+    {
+      "at": "2026-12-16T10:59:55.784Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-004",
+      "note": "Owner decision after escalation: the open finding 'the restart test does not authenticate a persisted token through the application' is accepted and moved to TASK-005, which wires the application to PostgreSQL. This task's baseline has no HTTP application, so it cannot be done here; authenticating the original token through the reopened adapter (already done) is what this task must show. Implementer: make no change for that finding; fix nothing else unless a gate fails. Reviewer: do not block on that finding; block only on a defect in the PostgreSQL adapter, the migration or the verifier that breaks an acceptance criterion."
+    },
+    {
+      "at": "2026-12-16T11:05:55.649Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-004",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff summary; pg declared and the factory-written lockfile present; gates and dependency scan passed; final review approved with no findings. Deferred finding (restart through the application) belongs to TASK-005."
+    },
+    {
+      "at": "2026-12-16T11:09:29.871Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a specification",
+      "subject": "SPEC-002",
+      "note": "rejected: Drafted from a snapshot before the PostgreSQL adapter was merged; the plan has 15 tasks including a baseline confirmation. Rerun after SPEC-001 is complete, with the owner's answers. (Decided by Claude on the owner's instruction.)"
+    },
+    {
+      "at": "2026-12-16T11:13:46.917Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-005",
+      "note": "Approved by Claude on the owner's instruction (#82). Three real problems repaired (migration loop, PostgreSQL interruption crash, unset DATABASE_URL); gates passed; one low finding open."
+    },
+    {
+      "at": "2026-12-16T11:15:16.848Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-002",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T11:26:14.495Z",
+      "actor": "claude-for-owner",
+      "what": "approved a specification",
+      "subject": "SPEC-002",
+      "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-16T11:35:36.341Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-006",
+      "note": "Approved by Claude on the owner's instruction (#82). Two real problems repaired (precedence of org check, extra fields accepted); gates passed; two low findings open."
+    },
+    {
+      "at": "2026-12-16T11:36:18.704Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a specification",
+      "subject": "SPEC-003",
+      "note": "rejected: Too large (11 tasks), with a credential preflight and Docker test tasks agents cannot run. Rerun smaller with the owner's answers. (Decided by Claude on the owner's instruction.)"
+    },
+    {
+      "at": "2026-12-16T11:36:19.179Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-003",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T11:40:47.533Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-007",
+      "note": "Approved by Claude on the owner's instruction (#82). First-pass approval; gates passed; two low findings open."
+    },
+    {
+      "at": "2026-12-16T11:43:06.686Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a specification",
+      "subject": "SPEC-003",
+      "note": "rejected: Analysis needs revision (password encoding conflict; a criterion was garbled by the factory's redaction of the owner note). Rerun with decisions. (Decided by Claude on the owner's instruction.)"
+    },
+    {
+      "at": "2026-12-16T11:43:07.101Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-003",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T14:24:06.562Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-008",
+      "note": "Previous run stopped by the Codex usage limit; nothing was wrong with the task."
+    },
+    {
+      "at": "2026-12-16T14:24:08.155Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-003",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T14:29:57.249Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-008",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff: task create/list/get routes scoped by project membership, strict filter parsing, tasks table added to unreleased migration 002 as planned; gates and Codex review passed (1 low open)."
+    },
+    {
+      "at": "2026-12-16T14:37:28.721Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-009",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff: PATCH/DELETE task routes check edit access through storage before reading the body; patch fields parsed strictly. Gates and Codex review passed first pass (1 low: direct storage callers only)."
+    },
+    {
+      "at": "2026-12-16T14:46:25.832Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-010",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff: removal clears open assignments and designations, timestamp taken under the org lock after the authority check; contract tests added. Gates passed, Codex review approved after 1 repair (2 low open: test robustness)."
+    },
+    {
+      "at": "2026-12-16T15:37:29.427Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-011",
+      "note": "Owner ran the live checks outside the sandbox on head 284b966 with PostgreSQL 16 (2026-12-16 15:37 UTC): 001 on an empty database; baseline accounts, organization and memberships inserted; 002 applied as an upgrade; baseline rows identical (row hash compared); npm run verify:postgres passed 84 of 84; baseline rows identical after the verifier; the documented rollback left only the 001 tables. The live-evidence finding is therefore resolved: agents cannot run PostgreSQL here, so do not ask for it again. The remaining low finding (001-only database skipping the migration diagnostic) may be fixed if small; otherwise leave it open."
+    },
+    {
+      "at": "2026-12-16T15:38:11.130Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a specification",
+      "subject": "SPEC-003",
+      "note": "rejected: Text corrupted by a factory redaction bug (fixed in factory PR #158); design is otherwise sound."
+    },
+    {
+      "at": "2026-12-16T15:38:19.447Z",
+      "actor": "claude-for-owner",
+      "what": "asked for a specification again",
+      "subject": "SPEC-003",
+      "note": "rerun requested"
+    },
+    {
+      "at": "2026-12-16T15:40:41.151Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-011",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff (README rollout and rollback steps, verifier refuses pre-existing fixture ids and checks 001-only databases); owner live check on dda096c passed on PostgreSQL 16. Gates passed, Codex review approved (1 low open)."
+    },
+    {
+      "at": "2026-12-16T15:48:10.582Z",
+      "actor": "claude-for-owner",
+      "what": "approved a specification",
+      "subject": "SPEC-003",
+      "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-16T15:52:04.283Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-012",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff: public GET /api/v1/health with 2s deadline, coalesced SELECT 1 probe on the shared pool, memory mode always ready. Gates passed; Claude review (first time as reviewer) approved first pass, 1 low (hung checkout keeps reporting unavailable until it settles; acceptable)."
+    },
+    {
+      "at": "2026-12-16T15:54:07.961Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a change",
+      "subject": "TASK-013",
+      "note": "Owner live test on PostgreSQL 16 (head eb94f61): fresh run, re-run, two concurrent runs and missing DATABASE_URL all behave correctly. One change needed: when a file fails, the message must include PostgreSQL's own error (message and SQLSTATE code, e.g. 'relation \"projects\" already exists (42P07)'), as the owner decision required ('fails on that file with its error'). Never include DATABASE_URL or connection parameters. Add a test that a failing file's error text and code reach stderr."
+    },
+    {
+      "at": "2026-12-16T15:54:18.454Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-013",
+      "note": "Owner rejected one point after a live PostgreSQL test: a failing migration's message must include PostgreSQL's own error text and SQLSTATE code (never DATABASE_URL). Everything else in eb94f61 is correct and should stay as it is. Add a test that the error text and code reach stderr."
+    },
+    {
+      "at": "2026-12-16T15:59:10.311Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-013",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the diff and re-ran the live PostgreSQL test: failure now reports PostgreSQL's error and SQLSTATE, no URL leaks. Gates passed; Claude review approved (2 low: symlinked launch, test coverage)."
+    },
+    {
+      "at": "2026-12-16T16:14:11.148Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T16:14:11.590Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-014",
+      "note": "Owner decision: the infrastructure scan findings are accepted. They are in build-stage base images and in npm, which the runtime stage deletes, and in gosu inside the official postgres:16-alpine image. The owner built and scanned the api and migrate images: 0 high or critical findings. The scan is set to warn for this run. Keep the Dockerfile and Compose files as they are in 692b870 unless the review finds a real defect."
+    },
+    {
+      "at": "2026-12-16T16:18:30.585Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-014",
+      "note": "Approved by Claude on the owner's instruction (#82). Read Dockerfile and Compose: non-root runtime without npm, separate api/migrate targets, health check, required password, db published on loopback for development only. Owner ran the stack live (healthy, readiness follows the database) and scanned the built images (0 high/critical). Claude review approved."
+    },
+    {
+      "at": "2026-12-16T16:18:49.132Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T16:23:57.555Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-015",
+      "note": "Approved by Claude on the owner's instruction (#82). Read the README section and ran every command live (dev, persistence, host verifier, reset, staging): all as documented. Claude review approved (1 low: could not see live checks; owner ran them)."
+    },
+    {
+      "at": "2026-12-16T16:35:25.085Z",
+      "actor": "claude-for-owner",
+      "what": "edited a specification",
+      "subject": "SPEC-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T16:36:28.181Z",
+      "actor": "claude-for-owner",
+      "what": "edited a specification",
+      "subject": "SPEC-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-16T16:36:42.354Z",
+      "actor": "claude-for-owner",
+      "what": "edited a specification",
+      "subject": "SPEC-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:31:45.475Z",
+      "actor": "claude-for-owner",
+      "what": "edited a specification",
+      "subject": "SPEC-004",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:31:46.191Z",
+      "actor": "claude-for-owner",
+      "what": "approved a specification",
+      "subject": "SPEC-004",
+      "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-25T11:32:50.014Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Membership removal samples the injected clock before acquiring the organization lock and checking removal authority.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:50.794Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: The task list accepts an unknown filter when the query starts with an extra question mark.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:51.500Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: Project creation and rename accept request fields beyond the contract’s only accepted field, name.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:52.098Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: PATCH validates the body before checking whether the project belongs to the organization in the URL.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:52.704Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: The migration command can modify an unintended PostgreSQL database when DATABASE_URL is unset or empty.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:54.497Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: A PostgreSQL restart or network interruption can crash the API after it has begun serving requests.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:55.980Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: PostgreSQL can merge distinct email keys and change organization names when a JSON string contains an escaped lone surrogate.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:56.748Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "requirements: The documented migration loop continues after a failed migration, which can leave the database on an incomplete schema when the operator starts the API.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:57.395Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: PostgreSQL rejects normalized emails containing an embedded U+0000 that the in-memory adapter accepts.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:58.524Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Organization creation accepts names containing control characters that the final owner decision requires it to reject with 400 invalid_input.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:32:59.097Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "correctness: Email validation accepts leading and trailing control characters, contrary to the owner's requirement to reject any U+0000–U+001F or U+007F before storage access.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:00.606Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The concurrent registration test can pass when a losing request overwrites the winner’s password hash and salt.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:01.270Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The race tests lack a barrier that confirms the competing operation has reached the serialization boundary before the first operation is released.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:33:01.843Z",
+      "actor": "dashboard",
+      "what": "changed project knowledge",
+      "subject": "testing: The rollback test can pass if a failed creation leaves an orphan organization.",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:40:27.551Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-016",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Live PostgreSQL 16 check: 002 to 003 upgrade keeps 20000 task rows, both trigram indexes used in EXPLAIN, verify:postgres 87/87, runner applies 001-003 on an empty database. Low finding accepted: malformed percent-escapes in q."
+    },
+    {
+      "at": "2026-12-25T11:46:14.609Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-017",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Live PostgreSQL 16 check: verify:postgres 90/90, upgrade keeps rows. Low finding (comment added during a task deletion) is to be closed in TASK-019, where comment writes take the organization lock."
+    },
+    {
+      "at": "2026-12-25T11:46:30.864Z",
+      "actor": "claude-for-owner",
+      "what": "edited a specification",
+      "subject": "SPEC-005",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:46:36.447Z",
+      "actor": "claude-for-owner",
+      "what": "approved a specification",
+      "subject": "SPEC-005",
+      "note": "approved by a human"
+    },
+    {
+      "at": "2026-12-25T11:46:57.868Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "delivery",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:51:37.512Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-018",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Live PostgreSQL 16 check: verify:postgres 91/91. Accepted limitation: activity cursors are signed with a per-process key (not in the design), so a cursor stops working after a restart and the client gets 400; reloading the list recovers."
+    },
+    {
+      "at": "2026-12-25T11:56:35.522Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "budget",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T11:59:19.546Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-020",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Live check in Chromium against the Compose stack: register, sign in, sign out, create organizations, back button, reload, offline message, markup shown as text, no horizontal scroll at 1280 and 360 px, dark theme, security headers. Two low findings accepted."
+    },
+    {
+      "at": "2026-12-25T12:27:59.508Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-019",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Live over HTTP on the Compose stack: comment rights (403, 404, 401), limits (400, 413), maintainer moderation, search, paged history, and a task deleted among 20 comment writes leaves a consistent history. verify:postgres 93/93. This closes the race noted on TASK-017."
+    },
+    {
+      "at": "2026-12-25T12:29:53.952Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-021",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read. Merged with current main: 212 tests pass. Live check in Chromium on the Compose stack as owner and as member: projects, members, roles, removal with confirmation and focus return, removed member loses access, 1280 and 360 px. Three low findings accepted (refresh race drops one error message, alert visibility timing, DOM behaviour has no automated test)."
+    },
+    {
+      "at": "2026-12-25T12:40:41.438Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-022",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read; it is based on current main. 29 live checks pass in Chromium on the Compose stack as owner and as member: columns, filters in one request, changed fields only, former assignee, dates in two time zones, native dialogs with focus return, archive, 1280 and 360 px, dark theme. Accepted: 2 low findings, and cosmetic spacing (Archive project touches New task)."
+    },
+    {
+      "at": "2026-12-25T12:50:48.764Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a change",
+      "subject": "TASK-023",
+      "note": "Rejected on layout only, after a live browser check: all behaviour is correct and must stay as it is. Keep the current implementation and change only web/styles.css (and class names or wrappers in web/project.ts, web/collaboration.ts where CSS needs them). Fix: (1) A short comment shows its text on the same line as author and time, pushed to the far right. Author and time go on one line at the start; the comment text always goes on its own full-width line below, left aligned, also for one word; then the actions. (2) Controls touch each other: \"Back to organization\", \"Project activity\" and the Project name label; \"Archive project\" and \"Back to board\" or \"New task\"; \"Back to board\" and \"Refresh activity\". Give them the same vertical or horizontal gap the other forms use. (3) The activity list is indented by the default list padding; align it with the page and hide the list markers. Keep 360 px free of horizontal scrolling and keep every existing test passing. Add no feature."
+    },
+    {
+      "at": "2026-12-25T12:50:49.889Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-023",
+      "note": "Rejected on layout only, after a live browser check: all behaviour is correct and must stay as it is. Keep the current implementation and change only web/styles.css (and class names or wrappers in web/project.ts, web/collaboration.ts where CSS needs them). Fix: (1) A short comment shows its text on the same line as author and time, pushed to the far right. Author and time go on one line at the start; the comment text always goes on its own full-width line below, left aligned, also for one word; then the actions. (2) Controls touch each other: \"Back to organization\", \"Project activity\" and the Project name label; \"Archive project\" and \"Back to board\" or \"New task\"; \"Back to board\" and \"Refresh activity\". Give them the same vertical or horizontal gap the other forms use. (3) The activity list is indented by the default list padding; align it with the page and hide the list markers. Keep 360 px free of horizontal scrolling and keep every existing test passing. Add no feature."
+    },
+    {
+      "at": "2026-12-25T12:57:25.906Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-023",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read; it is based on current main and changes only layout since run 1. 66 live checks pass in Chromium on the Compose stack (comments, activity, board, organization). Two low findings accepted: an activity entry of a deleted task can show its id until its creation entry is loaded; a guard that cannot be reached today."
+    },
+    {
+      "at": "2026-12-25T13:06:35.255Z",
+      "actor": "claude-for-owner",
+      "what": "rejected a release",
+      "subject": "0.1.0",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T13:06:47.774Z",
+      "actor": "local-user",
+      "what": "changed the project settings",
+      "subject": "delivery",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T14:25:07.254Z",
+      "actor": "claude-for-owner",
+      "what": "retried a task",
+      "subject": "TASK-024",
+      "note": "The previous run was stopped by the Codex usage limit before it wrote anything; nothing was wrong with the task."
+    },
+    {
+      "at": "2026-12-25T14:27:37.069Z",
+      "actor": "claude-for-owner",
+      "what": "approved a change",
+      "subject": "TASK-024",
+      "note": "Approved by Claude on the owner's instruction (#82). Diff read: one line and a comment. Built both images and scanned them: 0 high or critical findings (3 before), still running as the node user; the application passes its live checks from them."
+    },
+    {
+      "at": "2026-12-25T14:28:01.084Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T14:29:41.079Z",
+      "actor": "claude-for-owner",
+      "what": "approved a release",
+      "subject": "0.1.0",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T14:29:44.345Z",
+      "actor": "claude-for-owner",
+      "what": "changed the project settings",
+      "subject": "scanners",
+      "note": null
+    },
+    {
+      "at": "2026-12-25T14:29:52.539Z",
+      "actor": "claude-for-owner",
+      "what": "approved a deployment",
+      "subject": "0.1.0",
+      "note": null
+    }
+  ],
+  "auditTruncated": false
+}
