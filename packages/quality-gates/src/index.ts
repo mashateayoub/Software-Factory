@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type {
-  AcceptedFinding,
-  CommandEvidence,
-  GateCommandSpec,
-  GateResult,
-  Quality,
-  Scanners,
+import {
+  FactoryError,
+  type AcceptedFinding,
+  type CommandEvidence,
+  type GateCommandSpec,
+  type GateResult,
+  type Quality,
+  type Scanners,
 } from '@factory/contracts';
 import type { WeakenedTest } from '@factory/code-index';
 import { evaluateGateCommand } from '@factory/policy-engine';
@@ -20,6 +21,7 @@ import { changedLineCoverage, readTests } from './reports.js';
 import { scanCode, scanDependencies, scannerGate, type ChangeRange } from './scanners.js';
 
 export * from './sandbox.js';
+export * from './services.js';
 export * from './secrets.js';
 export * from './scanners.js';
 export * from './infrastructure.js';
@@ -88,8 +90,10 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
       if (c.setup) setupNote = ` (after setup: ${sandbox.setup!.join(' ')})`;
       executor = c;
     } catch (e) {
-      // Never fall back to the host: no sandbox means no gate run.
-      return sandboxFailure(opts, (e as Error).message);
+      // Never fall back to the host: no sandbox means no gate run. A service that does not start is
+      // nothing an agent could repair in the code.
+      const unavailable = e instanceof FactoryError && e.code === 'GATE_UNAVAILABLE';
+      return sandboxFailure(opts, (e as Error).message, unavailable);
     }
   } else executor = hostExecutor(opts.workspacePath);
   try {
@@ -102,15 +106,20 @@ export async function runGates(opts: RunGatesOptions): Promise<GateResult[]> {
 }
 
 /** Every configured gate fails with the sandbox error; the secret scan still runs on the patch. */
-async function sandboxFailure(opts: RunGatesOptions, reason: string): Promise<GateResult[]> {
+async function sandboxFailure(
+  opts: RunGatesOptions,
+  reason: string,
+  unavailable = false,
+): Promise<GateResult[]> {
   // Every gate with configured commands fails, E included: the built-in secret scan below does not
   // stand in for configured security commands that never ran.
   const gates = [...new Set(opts.commands.map((c) => c.gate))];
   const results: GateResult[] = gates.map((gate) => ({
     gate,
     status: 'FAILED',
-    summary: `${GATE_NAMES[gate]} — not run: ${reason}`,
+    summary: `${GATE_NAMES[gate]} — not run: ${redactSecrets(reason)}`,
     blocking: true,
+    ...(unavailable ? { unavailable: true } : {}),
     evidence: [],
   }));
   results.push(await secretsGate(opts), ...(await scannerGates(opts)), ...(await codeGates(opts)));
@@ -285,6 +294,19 @@ async function runCommandGates(
         artifactPath,
       });
       if (r.exitCode !== 0) {
+        // What a database says about a failed test is often the only explanation.
+        for (const s of await executor.services()) {
+          if (!s.running) notes.push(`service ${s.name} stopped (exit ${s.exitCode})`);
+          evidence.push({
+            name: `service ${s.name}`,
+            argv: [s.image],
+            exitCode: s.exitCode,
+            durationMs: 0,
+            timedOut: false,
+            stdoutTail: redactSecrets(tail(s.log, 3000)),
+            stderrTail: '',
+          });
+        }
         status = 'FAILED';
         notes.push(`${cmd.name}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`);
         if (tests?.counts?.failures.length) notes.push(`failing: ${tests.counts.failures.join(', ')}`);

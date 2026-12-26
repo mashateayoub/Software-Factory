@@ -1,4 +1,4 @@
-import { FactoryError, type GateCommandSpec } from '@factory/contracts';
+import { FactoryError, type GateCommandSpec, type GateService } from '@factory/contracts';
 
 export interface GeneratedFile {
   path: string;
@@ -9,7 +9,7 @@ export type PipelineSystem = 'github-actions' | 'jenkins';
 export interface PipelineProject {
   defaultBranch: string;
   gates: readonly GateCommandSpec[];
-  sandbox: { image: string; setup?: string[] | undefined };
+  sandbox: { image: string; setup?: string[] | undefined; services?: readonly GateService[] | undefined };
 }
 
 /** Actions pinned to the commit of a release: a moved tag cannot change what runs. */
@@ -36,6 +36,25 @@ export const PIPELINE_PATHS: Record<PipelineSystem, string> = {
   jenkins: 'Jenkinsfile',
 };
 
+/** Text of a workflow in which nothing is an expression of GitHub Actions. */
+const literal = (s: string) => s.replaceAll('${{', "${{ '${{' }}");
+const actionsService = (s: GateService) => [
+  `      ${s.name}:`,
+  `        image: ${yaml(s.image)}`,
+  ...(Object.keys(s.env).length
+    ? ['        env:', ...Object.entries(s.env).map(([k, v]) => `          ${k}: ${yaml(literal(v))}`)]
+    : []),
+  `        options: ${yaml(
+    literal(
+      [
+        ...(s.user ? [`--user ${s.user}`] : []),
+        `--health-cmd ${JSON.stringify(command(s.ready))}`,
+        `--health-interval 2s --health-timeout 10s --health-retries ${Math.ceil(s.readyTimeoutSeconds / 2)}`,
+      ].join(' '),
+    ),
+  )}`,
+];
+
 /**
  * A pipeline that runs the same commands, in the same image, as the project's gates. It asks for no
  * permission beyond reading the code, and contains no secret.
@@ -43,6 +62,22 @@ export const PIPELINE_PATHS: Record<PipelineSystem, string> = {
 export function generatePipeline(system: PipelineSystem, p: PipelineProject): GeneratedFile {
   if (!p.gates.length)
     throw new FactoryError('VALIDATION_FAILED', 'this project has no gate commands to run in a pipeline');
+  const services = p.sandbox.services ?? [];
+  // Refused rather than left out: the tests would fail there and nobody would know why.
+  if (services.length && system === 'jenkins')
+    throw new FactoryError(
+      'VALIDATION_FAILED',
+      'the gates of this project use services, which the generated Jenkinsfile cannot start. Use GitHub Actions, or write the Jenkinsfile by hand',
+    );
+  const own = services.find((s) => s.command);
+  if (own)
+    throw new FactoryError(
+      'VALIDATION_FAILED',
+      `the service ${own.name} has its own start command, which GitHub Actions does not support`,
+    );
+  const gateEnv = Object.entries(
+    Object.assign({}, ...services.map((s) => s.gateEnv)) as Record<string, string>,
+  );
   const setup = p.sandbox.setup?.length ? p.sandbox.setup : null;
   const kept = [
     ...new Set(p.gates.flatMap((g) => [...(g.report ? [g.report.path] : []), ...(g.artifacts ?? [])])),
@@ -67,6 +102,10 @@ export function generatePipeline(system: PipelineSystem, p: PipelineProject): Ge
         '    runs-on: ubuntu-24.04',
         `    timeout-minutes: ${minutes(p.gates)}`,
         `    container: ${yaml(p.sandbox.image)}`,
+        ...(services.length ? ['    services:', ...services.flatMap(actionsService)] : []),
+        ...(gateEnv.length
+          ? ['    env:', ...gateEnv.map(([k, v]) => `      ${k}: ${yaml(literal(v))}`)]
+          : []),
         '    steps:',
         `      - uses: ${CHECKOUT}`,
         '        with:',

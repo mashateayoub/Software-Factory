@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import type { GateService } from '@factory/contracts';
 import { generatePipeline, type PipelineProject } from '@factory/domain';
 
 const project: PipelineProject = {
@@ -52,6 +53,38 @@ describe('generated pipelines', () => {
     expect(content).toContain("image 'node:20-bookworm'");
     expect(content).toContain("stage('lint') { steps { sh 'npm run lint' } }");
     expect(content).toContain(String.raw`sh 'npm test -- \'it\'\\\'\'s $HOME\''`);
+  });
+
+  it('starts the services of the gates, or says that it cannot', () => {
+    const db: GateService = {
+      name: 'db',
+      image: 'postgres:16-alpine',
+      user: '70:70',
+      env: { POSTGRES_PASSWORD: 'test', ODD: '${{ secrets.X }}' },
+      ready: ['pg_isready', '-h', '127.0.0.1'],
+      readyTimeoutSeconds: 60,
+      memoryMb: 512,
+      gateEnv: { DATABASE_URL: 'postgresql://postgres:test@db/postgres' },
+    };
+    const withServices = (s: GateService) => ({ ...project, sandbox: { ...project.sandbox, services: [s] } });
+    const { quality } = (
+      parse(generatePipeline('github-actions', withServices(db)).content) as { jobs: { quality: object } }
+    ).jobs;
+    expect(quality).toMatchObject({
+      env: db.gateEnv,
+      services: {
+        db: {
+          image: db.image,
+          env: { POSTGRES_PASSWORD: 'test', ODD: "${{ '${{' }} secrets.X }}" }, // a text, not an expression
+          options:
+            '--user 70:70 --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-timeout 10s --health-retries 30',
+        },
+      },
+    });
+    expect(() => generatePipeline('jenkins', withServices(db))).toThrow(/Jenkinsfile cannot start/);
+    expect(() => generatePipeline('github-actions', withServices({ ...db, command: ['x'] }))).toThrow(
+      /own start command/,
+    );
   });
 
   it('needs something to run', () => {

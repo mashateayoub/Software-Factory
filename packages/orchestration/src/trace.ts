@@ -1,3 +1,4 @@
+import { checkedByPerson, criterionText } from '@factory/domain';
 import { changedPaths, isTestFile, readBlobs, readTree, testCases } from '@factory/code-index';
 import {
   FactoryError,
@@ -22,7 +23,8 @@ export interface TracedTask {
   files: string[];
   /** Tests that exist in the task's commit and that the change added or whose file it changed. */
   tests: Array<{ name: string; file: string }>;
-  criteria: Array<{ criterion: string; tests: string[] }>;
+  /** person: checked by hand, by whoever approved the task. */
+  criteria: Array<{ criterion: string; person: boolean; tests: string[] }>;
   gates: Array<{ gate: string; status: string }>;
   review: { provider: string; verdict: string; findings: number } | null;
   approvedBy: string | null;
@@ -102,7 +104,8 @@ async function traceTask(store: FactoryStore, project: ProjectRecord, task: Task
     files,
     tests,
     criteria: task.acceptanceCriteria.map((criterion, i) => ({
-      criterion,
+      criterion: criterionText(criterion),
+      person: checkedByPerson(criterion),
       tests: (
         report?.criteriaTests.filter((c) => c.criterion === i + 1).flatMap((c) => c.tests) ?? []
       ).filter(exists),

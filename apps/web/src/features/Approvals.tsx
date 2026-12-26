@@ -93,6 +93,7 @@ function ApprovalItem(props: {
   });
   const gates = a.evidence.gates ?? [];
   const review = a.evidence.review;
+  const open = a.evidence.openCriteria ?? [];
   const warnings = gates.filter((g) => g.summary);
   const override = a.evidence.riskReasons?.find((r) => r.startsWith('explicit override: '));
   return (
@@ -133,6 +134,16 @@ function ApprovalItem(props: {
           </Badge>
         ))}
       </div>
+      {open.length > 0 && (
+        <div className="mt-3 border-l-2 border-status-attention pl-2 text-xs">
+          <p className="font-medium">Check yourself: no gate and no review did</p>
+          <ul className="mt-1 list-disc pl-4">
+            {open.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {warnings.length > 0 && (
         <ul aria-label="Warnings" className="mt-3 grid gap-2 text-xs">
           {warnings.map((g, i) => (
@@ -160,6 +171,7 @@ function ApprovalItem(props: {
                 <span className="font-mono">{a.boundRef}</span>. Approval is recorded in the audit trail and
                 binds to this exact commit.
                 {review && ` Independent review: ${review.summary}.`}
+                {open.length > 0 && ` You confirm that you checked: ${open.join('; ')}.`}
                 {warnings.length > 0 &&
                   ` ${warnings.length} gate warning${warnings.length === 1 ? '' : 's'} to consider, shown on the approval card.`}
               </AlertDialogDescription>

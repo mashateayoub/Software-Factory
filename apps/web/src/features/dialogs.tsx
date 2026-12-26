@@ -17,6 +17,7 @@ import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { api, session, type ApiError } from '@/api';
+import { Services } from './Services';
 import { PLANNING_MODES, type Project, type ScannerSetting, type Task } from '@/model';
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
@@ -374,6 +375,7 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
     actor: session.actor(),
     isolated: p.sandbox.mode === 'container',
     setup: p.sandbox.setup?.join(' ') ?? '',
+    services: p.sandbox.services ?? [],
     scanners: p.scanners,
   });
   const [f, setF] = useState(initial);
@@ -390,6 +392,7 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
           ...p.sandbox,
           mode: f.isolated ? 'container' : 'host',
           setup: f.setup.trim() ? f.setup.trim().split(/\s+/) : undefined,
+          services: f.services,
         },
         scanners: f.scanners,
         budget: {
@@ -477,6 +480,9 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
                 onChange={(e) => setF((s) => ({ ...s, setup: e.target.value }))}
               />
             </Field>
+          )}
+          {(f.isolated || f.services.length > 0) && (
+            <Services value={f.services} onChange={(services) => setF((s) => ({ ...s, services }))} />
           )}
           <ScannerField
             id="st-scan-deps"

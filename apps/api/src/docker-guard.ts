@@ -39,6 +39,8 @@ const NAME = /^[A-Za-z0-9][\w.-]{0,127}$/;
 const IMAGE = /^[A-Za-z0-9][\w.\-/:@]{0,400}$/;
 const MAX_BODY = 4 * 1024 * 1024;
 const NOBODY = '65534:65534';
+/** Numbers only: what a name means is up to the image, and it could be root. */
+const OTHER_USER = /^[1-9]\d{0,8}(:[1-9]\d{0,8})?$/;
 
 /** What the Docker command line sends for an option nobody used. */
 function unused(v: unknown): boolean {
@@ -197,7 +199,7 @@ export class DockerGuard {
 
   async container(body: Json): Promise<Json> {
     const out = checked(body, {
-      User: (v) => (v === `${this.o.uid}:${this.o.gid}` || v === NOBODY ? v : refuse('user is not allowed')),
+      User: text,
       AttachStdin: flag,
       AttachStdout: flag,
       AttachStderr: flag,
@@ -210,7 +212,7 @@ export class DockerGuard {
       WorkingDir: text,
       Labels: textMap,
       HostConfig: object,
-      NetworkingConfig: (v) => this.emptyNetworking(v),
+      NetworkingConfig: object,
     });
     if (!out.User) refuse('a container needs a user');
     if (!out.Image) refuse('a container needs an image');
@@ -250,17 +252,35 @@ export class DockerGuard {
     if (!(host.SecurityOpt as string[] | undefined)?.includes('no-new-privileges'))
       refuse('a container needs no-new-privileges');
     if (!(Number(host.Memory) > 0)) refuse('a container needs a memory limit');
+    // Files of the factory are for its own user only. A service (a database) sees none of them, and its
+    // image may need the user its files belong to.
+    const user = String(out.User);
+    if (user !== `${this.o.uid}:${this.o.gid}` && user !== NOBODY)
+      if (!OTHER_USER.test(user) || (host.Mounts as unknown[] | undefined)?.length)
+        refuse('user is not allowed');
     const network = String(host.NetworkMode ?? 'bridge');
-    host.NetworkMode = /^(none|bridge|default)$/.test(network)
-      ? network
-      : await this.own('networks', network);
+    const own = /^(none|bridge|default)$/.test(network) ? null : await this.own('networks', network);
+    host.NetworkMode = own ?? network;
+    const aliases = this.aliases(out.NetworkingConfig ?? {}, own ? network : null);
     // An image may ask for volumes of its own; they go when the container goes.
-    return { ...out, HostConfig: host, Labels: { ...((out.Labels as Json) ?? {}), [LABEL]: '1' } };
+    return {
+      ...out,
+      HostConfig: host,
+      NetworkingConfig: own && aliases.length ? { EndpointsConfig: { [own]: { Aliases: aliases } } } : {},
+      Labels: { ...((out.Labels as Json) ?? {}), [LABEL]: '1' },
+    };
   }
-  private emptyNetworking(v: unknown) {
-    for (const [name, e] of Object.entries(object(object(v, 'network').EndpointsConfig ?? {}, 'network')))
-      if (!unused(e)) refuse(`settings for the network ${name} are not allowed`);
-    return {};
+  /** The names a container gets on the network it starts on. Any other setting for a network is refused. */
+  private aliases(v: unknown, network: string | null): string[] {
+    let names: string[] = [];
+    for (const [name, e] of Object.entries(object(object(v, 'network').EndpointsConfig ?? {}, 'network'))) {
+      if (unused(e)) continue;
+      const { Aliases, ...rest } = object(e, 'network');
+      if (name !== network || !unused(rest)) refuse(`settings for the network ${name} are not allowed`);
+      names = texts(Aliases, 'Aliases');
+      if (!names.every((n) => NAME.test(n))) refuse('Aliases');
+    }
+    return names;
   }
 
   network(body: Json): Json {

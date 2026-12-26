@@ -118,7 +118,7 @@ export async function createHarness(opts: {
   store?: FactoryStore;
   /** Script for planning executions on either provider (default: a plan touching src/math.js). */
   plan?: (...args: [...Parameters<MockScript>, provider: 'codex' | 'claude-code']) => ReturnType<MockScript>;
-  sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[] };
+  sandbox?: { mode: 'container' | 'host'; image?: string; setup?: string[]; services?: object[] };
   /** Default: the factory's, except that the risk policy only advises (most tests are not about it). */
   quality?: Partial<Quality>;
   gates?: GateCommandSpec[];

@@ -80,6 +80,46 @@ export const BudgetSchema = z
   .default({});
 export type Budget = z.infer<typeof BudgetSchema>;
 
+const EnvSchema = z.record(z.string().regex(/^[A-Za-z_]\w{0,99}$/), z.string().max(4_000));
+/** What the gate container sets for itself. */
+const OWN_ENV = ['HOME', 'PATH', 'CI', 'FORCE_COLOR'];
+
+/**
+ * A service the gate commands can use, e.g. a database: a throwaway container on a network that has only
+ * the services and the gates, without internet. Started fresh for each run of the gates.
+ */
+export const GateServiceSchema = z.object({
+  /** Also the host name the commands reach it by. */
+  name: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'a lower-case name such as "db"'),
+  image: z.string().regex(/^[\w./:@-]{1,200}$/),
+  /** Never root. Images whose files belong to a user of their own need that one, e.g. 70:70 for postgres:16-alpine. */
+  user: z
+    .string()
+    .regex(/^[1-9]\d{0,8}(:[1-9]\d{0,8})?$/, 'numbers of a user and group other than root, e.g. 70:70')
+    .optional(),
+  /** Settings of the service. The container lives for one run: use throwaway passwords, never real ones. */
+  env: EnvSchema.default({}),
+  command: z.array(z.string().min(1)).min(1).optional(),
+  /** Run inside the service until it succeeds; the gates start after that. */
+  ready: z.array(z.string().min(1)).min(1),
+  readyTimeoutSeconds: z.number().int().min(1).max(600).default(60),
+  memoryMb: z.number().int().min(64).max(65_536).default(512),
+  /** What the gate commands get to reach it, e.g. DATABASE_URL. */
+  gateEnv: EnvSchema.default({}).refine((e) => !OWN_ENV.some((k) => k in e), `not ${OWN_ENV.join(', ')}`),
+});
+export type GateService = z.infer<typeof GateServiceSchema>;
+
+const twice = (all: string[]) => all.find((x, i) => all.indexOf(x) !== i);
+export const GateServicesSchema = z
+  .array(GateServiceSchema)
+  .max(5)
+  .superRefine((all, ctx) => {
+    const name = twice(all.map((s) => s.name));
+    if (name) ctx.addIssue({ code: 'custom', message: `two services are named ${name}` });
+    const variable = twice(all.flatMap((s) => Object.keys(s.gateEnv)));
+    if (variable) ctx.addIssue({ code: 'custom', message: `two services set ${variable}` });
+  });
+
 /**
  * Where quality-gate commands run. `container` (default): a throwaway container with no network,
  * a read-only view of the worktree and resource limits. `host`: explicit opt-out, no isolation.
@@ -96,6 +136,8 @@ export const SandboxSchema = z
     memoryMb: z.number().int().min(256).max(65_536).default(2048),
     cpus: z.number().min(0.5).max(64).default(2),
     pidsLimit: z.number().int().min(64).max(65_536).default(512),
+    /** An update that leaves them out does not change them. */
+    services: GateServicesSchema.optional(),
   })
   .default({ mode: 'container', image: 'node:20-bookworm', memoryMb: 2048, cpus: 2, pidsLimit: 512 });
 export type Sandbox = z.infer<typeof SandboxSchema>;
@@ -214,6 +256,12 @@ export const TaskCreateSchema = z.object({
 export type TaskCreate = z.infer<typeof TaskCreateSchema>;
 
 export const TaskPlanningSchema = z.object({ planning: PlanningModeSchema });
+
+/** Who checks one acceptance criterion: a person by hand, or the gates and the reviewer. */
+export const TaskCriterionSchema = z.object({
+  criterion: z.number().int().min(1).describe('number of the acceptance criterion, from 1'),
+  person: z.boolean(),
+});
 
 /**
  * Several tasks created at once (e.g. an epic decomposition). `ref` names a task inside the graph;

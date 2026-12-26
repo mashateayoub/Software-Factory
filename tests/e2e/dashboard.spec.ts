@@ -302,6 +302,87 @@ test('project settings: security scans are saved and shown again', async ({ page
   await expect(dialog).toHaveCount(0);
 });
 
+test('project settings: a database for the tests, with what they need to reach it', async ({ page }) => {
+  const open = async () => {
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Project settings' }).click();
+    return page.getByRole('dialog', { name: 'Project settings' });
+  };
+  const services = async () => {
+    const project = await page.request.get(`/projects/${await projectId(page)}`);
+    return ((await project.json()) as { sandbox: { services?: object[] } }).sandbox.services;
+  };
+  let dialog = await open();
+  const isolated = dialog.getByRole('switch', { name: /isolated container/ });
+  await isolated.click();
+  await expect(dialog.getByRole('button', { name: 'Add PostgreSQL' })).toHaveCount(0); // needs the container
+  await isolated.click();
+  await dialog.getByRole('button', { name: 'Add PostgreSQL' }).click();
+  await dialog.getByLabel('Host name').fill('ledger-db');
+  await dialog
+    .getByLabel('What the tests get')
+    .fill('DATABASE_URL=postgresql://test:test@ledger-db:5432/test?a=b');
+  if (process.env.SHOT) {
+    await dialog.getByRole('group', { name: /Service/ }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT}/services.png` });
+  }
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await services()).toMatchObject([
+    {
+      name: 'ledger-db',
+      image: 'postgres:16-alpine',
+      user: '70:70',
+      ready: ['pg_isready', '-h', '127.0.0.1'],
+      gateEnv: { DATABASE_URL: 'postgresql://test:test@ledger-db:5432/test?a=b' },
+    },
+  ]);
+
+  // Without the container there is no way to them: refused, and nothing is lost.
+  dialog = await open();
+  await expect(dialog.getByLabel('Host name')).toHaveValue('ledger-db');
+  await isolated.click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/services need the gates to run in a container/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove ledger-db' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await services()).toEqual([]);
+});
+
+test('a criterion no gate can show is checked by the approver', async ({ page }) => {
+  const pid = await projectId(page);
+  const autoRun = (on: boolean) =>
+    page.request.patch(`/projects/${pid}`, { data: { scheduling: { autoRun: on } } });
+  await autoRun(false); // an earlier test turned it on
+  await page.request.post('/tasks', {
+    data: {
+      projectId: pid,
+      ...spec('Feels fast', 'feels-fast', { acceptanceCriteria: ['done', 'It feels fast on a phone'] }),
+    },
+  });
+  await card(page, 'Backlog', 'Feels fast').click();
+  const sheet = page.getByRole('dialog', { name: 'Feels fast' });
+  await sheet.getByRole('button', { name: 'Check by hand: It feels fast on a phone' }).click();
+  await expect(sheet.getByText('Checked by a person', { exact: true })).toHaveCount(1);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/criterion.png` });
+  await sheet.getByRole('button', { name: 'Run' }).click();
+
+  const item = approval(page, 'Feels fast');
+  await expect(item.getByText('Check yourself: no gate and no review did')).toBeVisible();
+  await expect(item).toContainText('It feels fast on a phone');
+  await expect(sheet.getByRole('button', { name: /Leave to the gates/ })).toHaveCount(0);
+  await page.keyboard.press('Escape'); // the task covers the approvals
+  await expect(sheet).toHaveCount(0);
+  await item.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText(
+    'You confirm that you checked: It feels fast on a phone',
+  );
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/open-criterion.png` });
+  await autoRun(true);
+});
+
 test('prompts: read the text agents are given, and see the versions a task used', async ({ page }) => {
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Prompts' }).click();

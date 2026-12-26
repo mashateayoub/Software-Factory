@@ -114,6 +114,8 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `${key || spec} deferred: ${String(p.reason ?? '')}`;
     case 'task.planning.changed':
       return `${key} planning changed from ${String(p.from)} to ${String(p.to)}`;
+    case 'task.criterion.changed':
+      return `${key} criterion ${String(p.criterion)} is checked by ${p.person ? 'a person' : 'the gates and the reviewer'}`;
     case 'agent.event': {
       const ev = p.event as { type?: string; text?: string; command?: string; path?: string } | undefined;
       const detail = ev?.command ?? ev?.path ?? ev?.text ?? '';
@@ -123,3 +125,7 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `${key} ${e.type}`.trim();
   }
 }
+
+/** An acceptance criterion a person checks by hand carries a mark in its text (`@factory/domain`). */
+const PERSON = /^\[person\]\s*/i;
+export const criterion = (text: string) => ({ person: PERSON.test(text), text: text.replace(PERSON, '') });

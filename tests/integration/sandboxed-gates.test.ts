@@ -39,6 +39,55 @@ describe.skipIf(!dockerOk)('M7: the workflow with sandboxed gates and the secret
     expect(gates.find((g) => g.gate === 'E')).toMatchObject({ status: 'PASSED' });
   });
 
+  it('tests of a task can use a declared service, and the reviewer sees that they did', async () => {
+    const usesService = `${MULTIPLY_TEST}
+import { get } from 'node:http';
+test('the service answers', () => new Promise((ok, no) => get(process.env.API_URL, (r) => {
+  r.resume();
+  r.statusCode === 204 ? ok() : no(new Error('answer ' + r.statusCode));
+}).on('error', no)));
+`;
+    const h = await createHarness({
+      sandbox: {
+        mode: 'container',
+        services: [
+          {
+            name: 'api',
+            image: 'node:20-bookworm',
+            env: { STATUS: '204' },
+            command: [
+              'node',
+              '-e',
+              "require('http').createServer((q,a)=>{a.statusCode=+process.env.STATUS;a.end()}).listen(80)",
+            ],
+            ready: ['node', '-e', "fetch('http://127.0.0.1').then(()=>process.exit(0),()=>process.exit(1))"],
+            gateEnv: { API_URL: 'http://api/only-in-the-gates' },
+          },
+        ],
+      },
+      implement: () => ({
+        edits: [
+          { path: 'src/math.js', content: CORRECT_MATH },
+          { path: 'test/multiply.test.js', content: usesService },
+        ],
+        structuredOutput: implReport(),
+      }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria) }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    expect((await h.service.runNow(task.id)).state).toBe('APPROVAL_PENDING');
+    const review = h.reviewer.requests.find((r) => r.mode === 'review')!;
+    expect(review.context.find((c) => c.kind === 'test-evidence')!.content).toContain(
+      'services: api (node:20-bookworm)',
+    );
+    const [first] = h.implementer.requests;
+    expect(first!.taskSpecification).toContain('- api (node:20-bookworm), through API_URL');
+    // Agents get the name of the variable, never what is in it.
+    expect(JSON.stringify([...h.implementer.requests, ...h.reviewer.requests])).not.toContain(
+      'only-in-the-gates',
+    );
+  });
+
   it('a secret introduced by the agent fails gate E; the repair removes it', async () => {
     const leaky = `${CORRECT_MATH}export const awsKey = '${FAKE_KEY}';\n`;
     const h = await createHarness({

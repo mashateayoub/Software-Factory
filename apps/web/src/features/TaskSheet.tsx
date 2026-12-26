@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api, type ApiError } from '@/api';
-import { clock, describeEvent, shortSha, tokens, usd } from '@/format';
+import { clock, criterion, describeEvent, shortSha, tokens, usd } from '@/format';
 import { toneOf } from '@/line';
 import {
   PLANNING_MODES,
@@ -39,6 +39,16 @@ import { RiskBadge, StatusBadge, WaitingNote } from './status';
 
 /** Its planning can still change. */
 const NOT_STARTED = new Set(['SPECIFIED', 'PLANNED', 'READY', 'BLOCKED']);
+
+/** Who checks a criterion can still change. */
+const CRITERIA_OPEN = new Set([
+  ...NOT_STARTED,
+  'FAILED',
+  'PAUSED',
+  'TIMED_OUT',
+  'BUDGET_EXHAUSTED',
+  'POLICY_VIOLATION',
+]);
 
 const RETRYABLE = new Set([
   'FAILED',
@@ -170,11 +180,7 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
               <span className="font-mono text-xs">{t.allowedPaths.join(', ')}</span>
             </Row>
             <Row label="Acceptance">
-              <ul className="list-disc pl-4">
-                {t.acceptanceCriteria.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
+              <Criteria task={t} />
             </Row>
             {t.pullRequestUrl && (
               <Row label="Pull request">
@@ -465,6 +471,46 @@ function Planning({ task }: { task: Task }) {
       options={PLANNING_MODES}
       onChange={(p) => save.mutate(p)}
     />
+  );
+}
+
+/** A criterion no gate can show is marked, so that no review asks for evidence of it. */
+function Criteria({ task }: { task: Task }) {
+  const qc = useQueryClient();
+  const save = useMutation<unknown, ApiError, { criterion: number; person: boolean }>({
+    mutationFn: (body) => api.put(`/tasks/${task.id}/criterion`, body),
+    onSuccess: (_d, { person }) => {
+      toast.success(person ? 'You check this before you approve' : 'Left to the gates and the reviewer');
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  return (
+    <ul className="grid gap-2">
+      {task.acceptanceCriteria.map((raw, i) => {
+        const { person, text } = criterion(raw);
+        return (
+          <li key={raw}>
+            {text}
+            <span className="mt-0.5 flex items-center gap-2">
+              {person && <Badge variant="secondary">Checked by a person</Badge>}
+              {CRITERIA_OPEN.has(task.state) && (
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="h-auto p-0 text-xs text-muted-foreground"
+                  aria-label={`${person ? 'Leave to the gates' : 'Check by hand'}: ${text}`}
+                  disabled={save.isPending}
+                  onClick={() => save.mutate({ criterion: i + 1, person: !person })}
+                >
+                  {person ? 'Leave to the gates' : 'Check by hand'}
+                </Button>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

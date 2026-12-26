@@ -44,6 +44,10 @@ import {
   type Contradiction,
   type EarlierFinding,
   type GeneratedFile,
+  checkedByPerson,
+  criterionForAgents,
+  describeServices,
+  criterionText,
 } from '@factory/domain';
 import { changedPaths, readTree } from '@factory/code-index';
 import { autonomyPermissions, checkFileScope } from '@factory/policy-engine';
@@ -716,6 +720,7 @@ class TaskRun {
       t.description && `Description:\n${t.description}`,
       `Allowed file scope: ${t.allowedPaths.join(', ')}`,
       t.requiredTests.length ? `Required tests: ${t.requiredTests.join('; ')}` : '',
+      describeServices(this.project.sandbox.services),
     ]
       .filter(Boolean)
       .join('\n');
@@ -769,7 +774,7 @@ class TaskRun {
         ...(mode === 'review' ? [prompt.render('review.rubric')] : []),
       ].join('\n\n'),
       taskSpecification: this.specText(),
-      acceptanceCriteria: this.task.acceptanceCriteria,
+      acceptanceCriteria: this.task.acceptanceCriteria.map(criterionForAgents),
       context,
       workspacePath: this.ws!.path,
       allowedTools: [],
@@ -1797,6 +1802,8 @@ class TaskRun {
               ...(g.result.status === 'WARNING' ? { summary: g.result.summary.slice(0, 20_000) } : {}),
             })),
           riskReasons: this.task.riskReasons,
+          // Nobody has checked these yet: the approver does.
+          openCriteria: this.task.acceptanceCriteria.filter(checkedByPerson).map(criterionText),
         },
         requiredRole: this.task.risk === 'high' || this.task.risk === 'critical' ? 'tech-lead' : 'maintainer',
         requestedBy: this.actor,

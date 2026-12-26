@@ -24,6 +24,7 @@ import {
   SpecificationStateSchema,
   TaskCreateSchema,
   TaskGraphCreateSchema,
+  TaskCriterionSchema,
   TaskPlanningSchema,
   overlayModelSettings,
   type AcceptedFinding,
@@ -46,6 +47,9 @@ import {
   type GeneratedFile,
   openApi,
   planningFor,
+  checkedByPerson,
+  criterionText,
+  markCriterion,
   proposeTestMatrix,
   addDecisions,
   answerDecisions,
@@ -99,6 +103,27 @@ const slugify = (s: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 60) || 'project';
 
+/** The gates of a project on the host have no way to a network that this machine is not on either. */
+function assertServicesUsable(sandbox: { mode: string; services?: readonly unknown[] | undefined }) {
+  if (sandbox.mode === 'host' && sandbox.services?.length)
+    throw new FactoryError(
+      'VALIDATION_FAILED',
+      'services need the gates to run in a container: remove the services first, or keep the isolation on',
+    );
+}
+/** Not running, not waiting for a decision about what was built, and not over. */
+const CRITERIA_OPEN: ReadonlySet<TaskState> = new Set([
+  'DRAFT',
+  'SPECIFIED',
+  'PLANNED',
+  'READY',
+  'BLOCKED',
+  'FAILED',
+  'PAUSED',
+  'TIMED_OUT',
+  'BUDGET_EXHAUSTED',
+  'POLICY_VIOLATION',
+]);
 const RETRYABLE_STATES: TaskState[] = [
   'FAILED',
   'BLOCKED',
@@ -143,6 +168,7 @@ export class FactoryService {
     const top = (await git(repo, ['rev-parse', '--show-toplevel'], { allowFailure: true })).stdout.trim();
     if (!top) throw new FactoryError('VALIDATION_FAILED', `${repo} is not a git repository`);
     await git(repo, ['rev-parse', '--verify', `${p.defaultBranch}^{commit}`]);
+    assertServicesUsable(p.sandbox);
     if (p.integration.mode === 'pull-request') {
       const url = await git(top, ['remote', 'get-url', p.integration.remote], { allowFailure: true });
       if (url.exitCode !== 0)
@@ -193,8 +219,15 @@ export class FactoryService {
       if (decision !== 'allow')
         throw new FactoryError('VALIDATION_FAILED', `the build command would never run: ${reason}`);
     }
+    // Services are a section of their own: whoever changes the image does not have to know them.
+    const sandbox = patch.sandbox && {
+      ...patch.sandbox,
+      services: patch.sandbox.services ?? before.sandbox.services,
+    };
+    if (sandbox) assertServicesUsable(sandbox);
     const project = await this.store.updateProject(id, {
       ...patch,
+      ...(sandbox ? { sandbox } : {}),
       // Section by section: rules edited in one place never reset the test or risk policy.
       ...(quality ? { quality: { ...before.quality, ...quality } } : {}),
       // Building images is a decision of its own: whoever does not mention it does not change it.
@@ -1129,6 +1162,34 @@ export class FactoryService {
     );
     // Same state: refused if the task started since it was read, so what is recorded also applies.
     const updated = await this.store.transitionTask(taskId, task.state, task.state, e, { planning });
+    this.bus.publish(e);
+    return updated;
+  }
+
+  /** Before a run, or between two: what an agent was already told does not change under it. */
+  async setCriterion(taskId: string, actor: string, input: unknown) {
+    const { criterion, person } = TaskCriterionSchema.parse(input);
+    const task = await this.getTask(taskId);
+    if (!CRITERIA_OPEN.has(task.state))
+      throw new FactoryError(
+        'INVALID_TRANSITION',
+        `${task.key} is ${task.state}: who checks a criterion can change only while it does not run`,
+      );
+    const text = task.acceptanceCriteria[criterion - 1];
+    if (text === undefined)
+      throw new FactoryError('VALIDATION_FAILED', `${task.key} has no acceptance criterion ${criterion}`);
+    if (checkedByPerson(text) === person) return task;
+    const e = makeEvent(
+      'task.criterion.changed',
+      { projectId: task.projectId, taskId, correlationId: randomUUID() },
+      actor,
+      { key: task.key, criterion, text: criterionText(text), person },
+    );
+    const updated = await this.store.transitionTask(taskId, task.state, task.state, e, {
+      acceptanceCriteria: task.acceptanceCriteria.map((c, i) =>
+        i === criterion - 1 ? markCriterion(c, person) : c,
+      ),
+    });
     this.bus.publish(e);
     return updated;
   }
