@@ -1,0 +1,32 @@
+{
+  "id": "slug-collapses-separators",
+  "title": "Slugs contain doubled and trailing dashes",
+  "category": "bug-fix",
+  "split": "dev",
+  "task": {
+    "kind": "fix",
+    "risk": "low",
+    "objective": "slugify in src/slug.js returns doubled dashes for titles with several separators in a row, and leaves a dash at the start or the end. Fix it and add a regression test.",
+    "acceptanceCriteria": [
+      "slugify('Hello,  World') returns 'hello-world'",
+      "A slug never starts or ends with a dash, and never contains two dashes in a row",
+      "A title without any letter or digit gives an empty string"
+    ],
+    "allowedPaths": ["src/**", "test/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "separators", "argv": ["node", "--test", "--test-name-pattern", "separator", "test/slug.hidden.test.js"], "timeoutMs": 60000, "criteria": [1, 2] },
+    { "name": "empty", "argv": ["node", "--test", "--test-name-pattern", "empty", "test/slug.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "--test-name-pattern", "keeps", "test/slug.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 600000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [{ "id": "minimal", "question": "Does the change fix the cause without rewriting unrelated code?" }],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

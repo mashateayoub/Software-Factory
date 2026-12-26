@@ -23,6 +23,7 @@
     "db:deploy": "prisma migrate deploy",
     "api": "tsx apps/api/src/main.ts",
     "factory": "tsx apps/cli/src/main.ts",
+    "eval:check": "tsx packages/evaluation/src/check.ts",
     "cli:pack": "tsx apps/cli/build.ts",
     "agent:image": "docker build -t software-factory-agent:local docker/agent",
     "web:dev": "npm run dev -w @factory/web",
