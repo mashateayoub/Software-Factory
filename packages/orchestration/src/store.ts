@@ -1,4 +1,5 @@
 import type {
+  AcceptedFinding,
   AgentExecutionResult,
   Budget,
   Integration,
@@ -644,6 +645,12 @@ export interface FactoryStore {
     actor: string,
     audit: FactoryEvent,
   ): Promise<SettingRecord>;
+
+  /** One decision per finding: a new one for the same finding replaces it. */
+  acceptFinding(a: AcceptedFinding, audit: FactoryEvent): Promise<void>;
+  /** False when there is none with this id. */
+  withdrawAcceptedFinding(projectId: string, id: string, audit: FactoryEvent): Promise<boolean>;
+  listAcceptedFindings(projectId: string): Promise<AcceptedFinding[]>;
 
   appendAudit(e: FactoryEvent): Promise<void>;
   /** With `job`, the record and the job that works on it are written together or not at all. */

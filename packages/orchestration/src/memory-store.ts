@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   FactoryError,
+  type AcceptedFinding,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
@@ -69,6 +70,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   approvals = new Map<string, ApprovalRecord>();
   audit: FactoryEvent[] = [];
   prompts: PromptVersion[] = [];
+  private accepted: AcceptedFinding[] = [];
   private readonly releases = new Map<string, Release>();
   private readonly deployments = new Map<string, Deployment>();
   private readonly promptPins = new Map<string, PromptPins>();
@@ -516,6 +518,25 @@ export class InMemoryFactoryStore implements FactoryStore {
     this.settings.set(key, record);
     this.audit.push(clone(audit));
     return clone(record);
+  }
+
+  async acceptFinding(a: AcceptedFinding, audit: FactoryEvent) {
+    const { projectId } = a.accepted;
+    this.accepted = this.accepted.filter(
+      (x) => x.accepted.projectId !== projectId || x.fingerprint !== a.fingerprint,
+    );
+    this.accepted.push(clone(a));
+    this.audit.push(clone(audit));
+  }
+  async withdrawAcceptedFinding(projectId: string, id: string, audit: FactoryEvent) {
+    const left = this.accepted.filter((x) => x.accepted.projectId !== projectId || x.accepted.id !== id);
+    if (left.length === this.accepted.length) return false;
+    this.accepted = left;
+    this.audit.push(clone(audit));
+    return true;
+  }
+  async listAcceptedFindings(projectId: string) {
+    return clone(this.accepted.filter((x) => x.accepted.projectId === projectId));
   }
 
   async appendAudit(e: FactoryEvent) {

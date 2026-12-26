@@ -52,39 +52,59 @@ enum ApprovalStatus {
 }
 
 model Project {
-  id             String   @id @db.Uuid
-  slug           String   @unique
+  id             String    @id @db.Uuid
+  slug           String    @unique
   name           String
-  description    String   @default("")
+  description    String    @default("")
   repositoryPath String
   defaultBranch  String
   /// GateCommand[] — deterministic quality-gate commands (argv arrays)
-  gates          Json     @default("[]")
+  gates          Json      @default("[]")
   /// Integration — { mode: local-merge | pull-request, remote, draft }
-  integration    Json     @default("{\"mode\":\"local-merge\",\"remote\":\"origin\",\"draft\":true}")
+  integration    Json      @default("{\"mode\":\"local-merge\",\"remote\":\"origin\",\"draft\":true}")
   /// Scheduling — { autoRun }
-  scheduling     Json     @default("{\"autoRun\":false}")
+  scheduling     Json      @default("{\"autoRun\":false}")
   /// Budget — { usd?, tokens? } ceilings on reported provider usage
-  budget         Json     @default("{}")
+  budget         Json      @default("{}")
   /// Sandbox for gate commands. Existing projects keep running on the host; new projects default to a container.
-  sandbox        Json     @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
+  sandbox        Json      @default("{\"mode\":\"host\",\"image\":\"node:20-bookworm\",\"memoryMb\":2048,\"cpus\":2,\"pidsLimit\":512}")
   /// Scanners — dependency and static-analysis scans of each change (ADR 0018)
-  scanners       Json     @default("{\"dependencies\":{\"mode\":\"off\",\"minSeverity\":\"high\"},\"staticAnalysis\":{\"mode\":\"off\",\"minSeverity\":\"high\"}}")
+  scanners       Json      @default("{\"dependencies\":{\"mode\":\"off\",\"minSeverity\":\"high\"},\"staticAnalysis\":{\"mode\":\"off\",\"minSeverity\":\"high\"}}")
   /// Quality — architecture rules, test policy, risk policy (ADR 0021). Existing projects are only advised.
-  quality        Json     @default("{\"architecture\":{\"mode\":\"off\",\"rules\":[]},\"tests\":{\"matrix\":[],\"weakened\":\"warn\"},\"risk\":{\"mode\":\"advise\",\"extra\":{\"low\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"medium\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"high\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"critical\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false}}}}")
+  quality        Json      @default("{\"architecture\":{\"mode\":\"off\",\"rules\":[]},\"tests\":{\"matrix\":[],\"weakened\":\"warn\"},\"risk\":{\"mode\":\"advise\",\"extra\":{\"low\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"medium\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"high\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false},\"critical\":{\"tests\":[],\"scans\":[],\"operationalPlan\":false}}}}")
   /// Delivery — build, artifacts and staging environments (ADR 0023)
-  delivery       Json     @default("{\"build\":[],\"artifacts\":[],\"environments\":[]}")
+  delivery       Json      @default("{\"build\":[],\"artifacts\":[],\"environments\":[]}")
   /// Put away: hidden and closed for new work
   archivedAt     DateTime?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime  @default(now())
 
-  tasks          Task[]
-  approvals      Approval[]
-  knowledge      KnowledgeEntry[]
-  executions     AgentExecution[]
-  specifications Specification[]
-  releases       Release[]
-  deployments    Deployment[]
+  tasks            Task[]
+  approvals        Approval[]
+  knowledge        KnowledgeEntry[]
+  executions       AgentExecution[]
+  specifications   Specification[]
+  releases         Release[]
+  deployments      Deployment[]
+  acceptedFindings AcceptedFinding[]
+}
+
+/// A scanner finding a person decided to live with until a date (ADR 0018). Everything else still blocks.
+model AcceptedFinding {
+  id          String   @id @db.Uuid
+  projectId   String   @db.Uuid
+  /// Names exactly one finding: scan, rule or advisory, subject and place
+  fingerprint String
+  /// GateFinding as the scanner reported it
+  finding     Json
+  reason      String
+  /// The last day it holds (YYYY-MM-DD, UTC)
+  until       String
+  acceptedBy  String
+  acceptedAt  DateTime
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, fingerprint])
 }
 
 /// An idea turned into requirements, decisions and a task graph by specification agents (ADR 0015).

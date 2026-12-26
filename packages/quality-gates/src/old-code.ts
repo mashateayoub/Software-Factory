@@ -203,12 +203,14 @@ const MAX_IMAGES = 25;
 /** Everything the scanners report on one commit, the same finding counted once. */
 export async function scanCommit(
   source: { repoPath: string; sha: string },
-  opts: ScanOptions & { cacheDir: string },
+  opts: ScanOptions & { cacheDir: string; buildImages?: boolean },
   only?: ScannerFinding['scan'],
 ): Promise<{
   findings: ScannerFinding[];
   problems: Array<{ scan: ScannerFinding['scan']; reason: string }>;
   notes: string[];
+  /** What was left out on purpose. */
+  remarks: string[];
 }> {
   const range = { repoPath: source.repoPath, base: EMPTY_TREE, head: source.sha };
   const scans = [
@@ -216,12 +218,13 @@ export async function scanCommit(
     ['staticAnalysis', () => scanCode(range, opts)],
     ['infrastructure', () => scanInfrastructure(range, { ...opts, maxImages: MAX_IMAGES })],
   ] as const;
-  const out: Awaited<ReturnType<typeof scanCommit>> = { findings: [], problems: [], notes: [] };
+  const out: Awaited<ReturnType<typeof scanCommit>> = { findings: [], problems: [], notes: [], remarks: [] };
   for (const [scan, run] of scans) {
     if (only && scan !== only) continue;
     const r = await run();
     if (r.status === 'unavailable') out.problems.push({ scan, reason: r.reason ?? 'did not run' });
     out.notes.push(...r.notes);
+    out.remarks.push(...(r.remarks ?? []));
     const grouped = new Map<string, ScanFinding & { count: number }>();
     for (const f of r.introduced) {
       const key = `${f.id}\0${f.subject}`;
@@ -229,14 +232,14 @@ export async function scanCommit(
       if (seen) seen.count++;
       else grouped.set(key, { ...f, count: 1 });
     }
-    for (const f of grouped.values()) {
+    for (const { place: _, ...f } of grouped.values()) {
       const same = [...grouped.values()].filter((x) => x.id === f.id);
       out.findings.push({
         ...f,
         scan,
         files: f.files ?? (scan === 'dependencies' ? [] : [f.subject]),
         detail: redactSecrets(f.detail).slice(0, 2_000),
-        elsewhere: same.filter((x) => x !== f).map((x) => x.subject),
+        elsewhere: same.filter((x) => x.subject !== f.subject).map((x) => x.subject),
         total: same.reduce((n, x) => n + x.count, 0),
       });
     }
@@ -253,7 +256,7 @@ export async function scanCommit(
 export async function findingGoneGate(
   finding: ScannerFinding,
   source: { repoPath: string; base: string; sha: string },
-  opts: ScanOptions & { cacheDir: string },
+  opts: ScanOptions & { cacheDir: string; buildImages?: boolean },
 ): Promise<GateResult> {
   const scan = await scanCommit(source, opts, finding.scan);
   let problem = scan.problems[0]?.reason;

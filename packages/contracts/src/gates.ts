@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GateFindingSchema } from './accepted-finding.js';
 
 export const GateStatusSchema = z.enum([
   'PASSED',
@@ -44,5 +45,7 @@ export const GateResultSchema = z.object({
   /** The check is required but could not run: an infrastructure problem, not a defect to repair. */
   unavailable: z.boolean().optional(),
   evidence: z.array(CommandEvidenceSchema),
+  /** The scanner findings that count and that nobody accepted. */
+  findings: z.array(GateFindingSchema).optional(),
 });
 export type GateResult = z.infer<typeof GateResultSchema>;

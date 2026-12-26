@@ -2,12 +2,35 @@
 // Stand-in for the docker CLI in scanner tests. It reads the real files the factory mounts and answers
 // in the scanners' own formats: lodash 4.17.15 is vulnerable, `eval(` is unsafe. A file named
 // `scanner-mode` next to the mounted directory's parent (written by the test) makes it misbehave.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep|trivy/.test(a)) ?? '';
-if (args.includes('compose') && !image) {
+if (['build', 'save', 'image'].includes(args[0]) && !image) {
+  // An image that is built is the text of its Dockerfile and of the file `extra` in its context. Every
+  // `RUN add <id> <package> <path>` puts a vulnerable package into it.
+  const value = (name) => args[args.indexOf(name) + 1];
+  const store = (tag) => join(tmpdir(), `stand-in-${tag.replace(/\W/g, '_')}`);
+  if (args[0] === 'build') {
+    const context = args.at(-1);
+    const text = readFileSync(args.includes('--file') ? value('--file') : join(context, 'Dockerfile'), 'utf8');
+    const flag = join(tmpdir(), 'scanner-mode');
+    const stop = (message) => {
+      process.stderr.write(`${message}\n`);
+      process.exit(1);
+    };
+    if (existsSync(flag) && readFileSync(flag, 'utf8') === 'nobuild') stop('403 build is not allowed');
+    if (/^RUN outage/m.test(text)) stop('dial tcp: lookup registry: no such host');
+    if (/^RUN broken/m.test(text)) stop('ERROR: process "broken" did not complete successfully');
+    const needed = /^COPY (\S+)/m.exec(text)?.[1];
+    if (needed && !existsSync(join(context, needed))) stop(`"/${needed}": not found`);
+    const extra = join(context, 'extra');
+    writeFileSync(store(value('--tag')), text + (existsSync(extra) ? readFileSync(extra, 'utf8') : ''));
+  } else if (args[0] === 'save') writeFileSync(value('--output'), readFileSync(store(args.at(-1))), { mode: 0o600 });
+  else rmSync(store(args.at(-1)), { force: true });
+} else if (args.includes('compose') && !image) {
   // A host that runs one version: `up` records it, `down` stops it. The test's probe reads the record.
   const project = args[args.indexOf('--project-name') + 1];
   const state = join(process.env.TMPDIR, `${project}.json`);
@@ -30,6 +53,16 @@ if (args.includes('compose') && !image) {
     l.includes('LEAKED-SECRET') ? [{ RuleID: 'stand-in', StartLine: i + 1 }] : [],
   );
   process.stdout.write(JSON.stringify(leaks), () => process.exit(leaks.length ? 1 : 0));
+} else if (image.includes('trivy') && args.includes('--input')) {
+  const tar = readFileSync(/source=([^,]+),target=\/image\.tar/.exec(args.join(' '))[1], 'utf8');
+  const Results = [...tar.matchAll(/^RUN add (\S+) (\S+) (\S+)/gm)].map((m) => ({
+    Target: 'Node.js',
+    Class: 'lang-pkgs',
+    Vulnerabilities: [
+      { VulnerabilityID: m[1], PkgName: m[2], PkgPath: m[3], InstalledVersion: '1', Severity: 'CRITICAL' },
+    ],
+  }));
+  process.stdout.write(JSON.stringify({ SchemaVersion: 2, Results }));
 } else if (image.includes('trivy') && args.includes('image')) {
   // An image named …:old has one known problem; …:bad has it and a new one; …:gone cannot be read.
   const ref = args.at(-1);

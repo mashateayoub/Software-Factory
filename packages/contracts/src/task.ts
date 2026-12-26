@@ -110,6 +110,16 @@ export const ScannerSettingSchema = z.object({
 });
 export type ScannerSetting = z.infer<typeof ScannerSettingSchema>;
 
+export const InfrastructureScannerSchema = ScannerSettingSchema.extend({
+  /**
+   * Build the images a change defines and scan the result, instead of the base images named in the
+   * Dockerfile. Off unless a person turns it on: `docker build` runs the instructions an agent wrote, as
+   * root in a build container with a network, before anyone approved them. An update that leaves it out
+   * does not change it.
+   */
+  buildImages: z.boolean().optional(),
+});
+
 /**
  * Security scans of each change, beyond the built-in secret scan (gate E). Off by default, because the
  * dependency scan sends package names and versions to api.osv.dev. No inner defaults: an update must
@@ -120,13 +130,13 @@ export const ScannersSchema = z
   .object({
     dependencies: ScannerSettingSchema,
     staticAnalysis: ScannerSettingSchema,
-    /** Dockerfiles, Compose, Kubernetes, Terraform, and the base images they name. */
-    infrastructure: ScannerSettingSchema,
+    /** Dockerfiles, Compose, Kubernetes, Terraform, and the images they build or name. */
+    infrastructure: InfrastructureScannerSchema,
   })
   .default({ dependencies: OFF, staticAnalysis: OFF, infrastructure: OFF });
 /** Settings stored before the infrastructure scan existed have it off. */
 export const StoredScannersSchema = ScannersSchema.unwrap().extend({
-  infrastructure: ScannerSettingSchema.default(OFF),
+  infrastructure: InfrastructureScannerSchema.default(OFF),
 });
 export type Scanners = z.infer<typeof ScannersSchema>;
 

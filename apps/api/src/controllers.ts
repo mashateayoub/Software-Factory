@@ -167,6 +167,20 @@ export class ProjectsController {
   pipeline(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.svc.proposePipeline(id, actorOf(h), body);
   }
+  /** Scanner findings a person decided to live with, each until its date. */
+  @Get(':id/accepted-findings')
+  acceptedFindings(@Param('id') id: string) {
+    return this.svc.listAcceptedFindings(id);
+  }
+  @Post(':id/accepted-findings')
+  acceptFinding(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.svc.acceptFinding(id, actorOf(h), body);
+  }
+  @Delete(':id/accepted-findings/:finding')
+  async withdrawFinding(@Param('id') id: string, @Param('finding') finding: string, @Headers() h: H) {
+    await this.svc.withdrawAcceptedFinding(id, finding, actorOf(h));
+    return { withdrawn: finding };
+  }
   /** Kinds of test this project seems to need; a person confirms them in the quality policy. */
   @Get(':id/test-proposal')
   testProposal(@Param('id') id: string) {

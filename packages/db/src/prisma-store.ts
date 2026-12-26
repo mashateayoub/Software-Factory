@@ -9,12 +9,14 @@ import {
   QualitySchema,
   StoredScannersSchema,
   SchedulingSchema,
+  type AcceptedFinding,
   type AgentExecutionResult,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
   type Release,
   type ReleaseState,
+  type GateFinding,
   type GateResult,
   type PromptVersion,
   type SpecificationCheck,
@@ -1077,6 +1079,50 @@ export class PrismaFactoryStore implements FactoryStore {
       }
       throw e;
     }
+  }
+
+  async acceptFinding({ accepted: a, ...finding }: AcceptedFinding, audit: FactoryEvent) {
+    const data = {
+      id: a.id,
+      finding: json(finding),
+      reason: a.reason,
+      until: a.until,
+      acceptedBy: a.by,
+      acceptedAt: new Date(a.at),
+    };
+    const key = { projectId: a.projectId, fingerprint: finding.fingerprint };
+    await this.prisma.$transaction([
+      this.prisma.acceptedFinding.upsert({
+        where: { projectId_fingerprint: key },
+        create: { ...data, ...key },
+        update: data,
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async withdrawAcceptedFinding(projectId: string, id: string, audit: FactoryEvent) {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.acceptedFinding.deleteMany({ where: { id, projectId } });
+      if (count) await tx.auditEvent.create({ data: auditData(audit) });
+      return count > 0;
+    });
+  }
+  async listAcceptedFindings(projectId: string): Promise<AcceptedFinding[]> {
+    const rows = await this.prisma.acceptedFinding.findMany({
+      where: { projectId },
+      orderBy: { acceptedAt: 'asc' },
+    });
+    return rows.map((r) => ({
+      ...(r.finding as GateFinding),
+      accepted: {
+        id: r.id,
+        projectId,
+        reason: r.reason,
+        until: r.until,
+        by: r.acceptedBy,
+        at: r.acceptedAt.toISOString(),
+      },
+    }));
   }
 
   async appendAudit(e: FactoryEvent) {

@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import { api, type ApiError } from '@/api';
 import { ago } from '@/format';
 import type { Deployment, Project, ReadinessCheck, Release } from '@/model';
+import { OpenFindings } from './Findings';
 import { Choice } from './Quality';
 import { save } from './SpecificationDesign';
 
@@ -301,6 +302,14 @@ function ReleasePanel(props: {
         />
       ))}
 
+      {r.state === 'REVIEW_PENDING' && (
+        <OpenFindings
+          projectId={props.project.id}
+          source={{ releaseId: r.id }}
+          findings={(r.evidence?.gates ?? []).flatMap((g) => (g.blocking ? (g.findings ?? []) : []))}
+          next="Reject this release and prepare it again."
+        />
+      )}
       {r.readiness.length > 0 && (
         <section className="grid gap-3">
           <h3 className="text-sm font-medium">Readiness</h3>

@@ -111,4 +111,37 @@ describe.skipIf(process.env.FACTORY_SCANNER_TESTS !== '1')('real scanners', { ti
     );
     expect(missing.status).toBe('unavailable');
   });
+
+  it('Trivy: an image is scanned as it is built, without what its Dockerfile takes away', async () => {
+    const cacheDir = join(tmpdir(), 'factory-trivy-test-cache');
+    const files = {
+      'compose.yml': 'services:\n  db: {build: {context: db}}\n',
+      // gosu is a Go program that comes with the image: its findings are the ones issue #163 is about.
+      'db/Dockerfile':
+        'FROM postgres:16-alpine AS unused\nFROM postgres:16-alpine\nRUN rm /usr/local/bin/gosu\nUSER postgres\n',
+    };
+    const scan = async (buildImages: boolean, change: Record<string, string>) => {
+      const r = await scanInfrastructure(await repo({ 'a.txt': 'x' }, change), {
+        ...opts(),
+        cacheDir,
+        buildImages,
+      });
+      expect(r.status, r.reason).toBe('ok');
+      return r.introduced;
+    };
+    const inGosu = (all: Array<{ detail: string }>) => all.filter((f) => f.detail.includes('gosu'));
+    const named = await scan(false, files);
+    expect(inGosu(named).length).toBeGreaterThan(0);
+    const built = await scan(true, files);
+    expect(inGosu(built)).toEqual([]);
+    expect(
+      built.every((f) => f.subject === 'the image of db (compose.yml)' || f.subject.endsWith('file')),
+    ).toBe(true);
+    // What stays in the image is found there.
+    const kept = { ...files, 'db/Dockerfile': 'FROM postgres:16-alpine\nUSER postgres\n' };
+    expect(inGosu(await scan(true, kept)).length).toBe(inGosu(named).length);
+
+    const broken = await scan(true, { Dockerfile: 'FROM alpine:3.22\nRUN exit 3\nUSER 1\n' });
+    expect(broken.map((f) => f.id)).toContain('image-build-failed');
+  });
 });

@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { CommandEvidence, GateCommandSpec, GateResult, Quality, Scanners } from '@factory/contracts';
+import type {
+  AcceptedFinding,
+  CommandEvidence,
+  GateCommandSpec,
+  GateResult,
+  Quality,
+  Scanners,
+} from '@factory/contracts';
 import type { WeakenedTest } from '@factory/code-index';
 import { evaluateGateCommand } from '@factory/policy-engine';
 import { redactSecrets, tail } from '@factory/provider-sdk';
@@ -16,6 +23,7 @@ export * from './sandbox.js';
 export * from './secrets.js';
 export * from './scanners.js';
 export * from './infrastructure.js';
+export * from './images.js';
 export * from './code-gates.js';
 export * from './reports.js';
 export * from './old-code.js';
@@ -37,6 +45,8 @@ export interface RunGatesOptions {
   /** The project's scanner settings, and the commits to compare. Both are needed for a scan. */
   scanners?: Scanners;
   change?: ChangeRange;
+  /** Scanner findings a person decided to live with, with their dates. */
+  acceptedFindings?: readonly AcceptedFinding[];
   /** Where downloaded scanner rules are kept between runs (default: the artifact directory). */
   scannerCacheDir?: string;
   /** The project's architecture rules and test policy; need `change` as well. */
@@ -121,22 +131,33 @@ async function scannerGates(opts: RunGatesOptions): Promise<GateResult[]> {
   if (on && !change) throw new Error('scanners are enabled but no commits were given to compare');
   if (scanners.dependencies.mode !== 'off')
     results.push(
-      scannerGate('dependency scan', scanners.dependencies, await scanDependencies(change!, common)),
+      scannerGate(
+        'dependencies',
+        scanners.dependencies,
+        await scanDependencies(change!, common),
+        opts.acceptedFindings,
+      ),
     );
   if (scanners.staticAnalysis.mode !== 'off')
     results.push(
       scannerGate(
-        'code scan',
+        'staticAnalysis',
         scanners.staticAnalysis,
         await scanCode(change!, { ...common, cacheDir: opts.scannerCacheDir ?? opts.artifactDir }),
+        opts.acceptedFindings,
       ),
     );
   if (scanners.infrastructure.mode !== 'off')
     results.push(
       scannerGate(
-        'infrastructure scan',
+        'infrastructure',
         scanners.infrastructure,
-        await scanInfrastructure(change!, { ...common, cacheDir: opts.scannerCacheDir ?? opts.artifactDir }),
+        await scanInfrastructure(change!, {
+          ...common,
+          cacheDir: opts.scannerCacheDir ?? opts.artifactDir,
+          buildImages: scanners.infrastructure.buildImages === true,
+        }),
+        opts.acceptedFindings,
       ),
     );
   return results;

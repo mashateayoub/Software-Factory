@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { CommandEvidence, GateResult, ScannerSeverity, ScannerSetting } from '@factory/contracts';
+import {
+  acceptanceExpired,
+  type AcceptedFinding,
+  type CommandEvidence,
+  type GateFinding,
+  type GateResult,
+  type ScanKind,
+  type ScannerSeverity,
+  type ScannerSetting,
+} from '@factory/contracts';
 import { readBlobs, readTree, type Tree, type TreeFile } from '@factory/code-index';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
 
@@ -32,6 +41,8 @@ export interface ScanFinding {
   /** The files to change, when the subject is not one itself. */
   files?: string[];
   severity: ScannerSeverity;
+  /** Where in the subject, without line numbers: tells two findings with the same id apart. */
+  place?: string;
   /** Where and what, for a person and for the repairing agent. */
   detail: string;
 }
@@ -42,6 +53,8 @@ export interface ScanOutcome {
   introduced: ScanFinding[];
   /** Things the result does not cover. */
   notes: string[];
+  /** Left out on purpose. Said in the result, without a warning. */
+  remarks?: string[];
   reason?: string;
   evidence: CommandEvidence;
 }
@@ -234,6 +247,7 @@ export function introducedVulnerabilities(report: OsvReport): ScanFinding[] {
           head.set(`${where} ${ids.join(' ')}`, {
             id,
             subject: p.package?.name ?? path ?? 'unknown',
+            place: p.package?.ecosystem ?? '',
             severity,
             detail: `${p.package?.name} ${p.package?.version} has ${id}${cve && cve !== id ? ` (${cve})` : ''}, ${severity}${g.max_severity ? ` ${g.max_severity}` : ''}, in ${path}`,
           });
@@ -398,6 +412,7 @@ export function introducedCodeFindings(
     out.push({
       id,
       subject: x.path!,
+      place: x.key,
       severity,
       detail: `${id}, ${severity}, at ${x.path}:${x.r.start.line}: ${message}`,
     });
@@ -553,35 +568,97 @@ export async function scanCode(
 
 const MAX_LISTED = 10;
 
-/** Turn a scan into a gate E result according to the project's setting. */
-export function scannerGate(label: string, setting: ScannerSetting, scan: ScanOutcome): GateResult {
+const LABELS: Record<ScanKind, string> = {
+  dependencies: 'dependency scan',
+  staticAnalysis: 'code scan',
+  infrastructure: 'infrastructure scan',
+};
+
+/** Each finding with a name of its own. The second of two equal ones has another name than the first. */
+function identified(scan: ScanKind, findings: readonly ScanFinding[]): GateFinding[] {
+  const times = new Map<string, number>();
+  return findings.map((f) => {
+    const key = JSON.stringify([scan, f.id, f.subject, f.place ?? '']);
+    const n = (times.get(key) ?? 0) + 1;
+    times.set(key, n);
+    return {
+      scan,
+      fingerprint: createHash('sha256').update(`${key}#${n}`).digest('hex').slice(0, 16),
+      id: f.id,
+      subject: f.subject,
+      severity: f.severity,
+      detail: redactSecrets(f.detail).slice(0, 2_000),
+    };
+  });
+}
+
+const list = (items: readonly string[]) =>
+  `${items.slice(0, MAX_LISTED).join('; ')}${items.length > MAX_LISTED ? `; and ${items.length - MAX_LISTED} more` : ''}`;
+
+/**
+ * Turn a scan into a gate E result according to the project's setting. A finding a person accepted does
+ * not block until its date has passed; it is named with the reason wherever the result is shown.
+ */
+export function scannerGate(
+  scan: ScanKind,
+  setting: ScannerSetting,
+  outcome: ScanOutcome,
+  accepted: readonly AcceptedFinding[] = [],
+  now = new Date(),
+): GateResult {
+  const label = LABELS[scan];
   const block = setting.mode === 'block';
-  if (scan.status === 'unavailable')
+  if (outcome.status === 'unavailable')
     return {
       gate: 'E',
       status: block ? 'FAILED' : 'WARNING',
-      summary: `security — ${label} did not run: ${scan.reason}`,
+      summary: `security — ${label} did not run: ${outcome.reason}`,
       blocking: block,
       ...(block ? { unavailable: true } : {}),
-      evidence: [scan.evidence],
+      evidence: [outcome.evidence],
     };
-  const serious = scan.introduced.filter((f) => RANK[f.severity] >= RANK[setting.minSeverity]);
-  const minor = scan.introduced.length - serious.length;
+  const serious = identified(scan, outcome.introduced).filter(
+    (f) => RANK[f.severity] >= RANK[setting.minSeverity],
+  );
+  const minor = outcome.introduced.length - serious.length;
+  // The date that holds longest, if a person accepted the same finding twice.
+  const decisions = new Map(
+    [...accepted]
+      .sort((a, b) => a.accepted.until.localeCompare(b.accepted.until))
+      .map((a) => [a.fingerprint, a] as const),
+  );
+  const open: GateFinding[] = [];
+  const lived: string[] = [];
+  const expired: string[] = [];
+  for (const f of serious) {
+    const a = decisions.get(f.fingerprint);
+    if (a && !acceptanceExpired(a, now))
+      lived.push(
+        `${f.detail} — accepted by ${a.accepted.by} until ${a.accepted.until}: ${a.accepted.reason}`,
+      );
+    else {
+      open.push(f);
+      if (a) expired.push(`the acceptance of ${f.id} in ${f.subject} ended on ${a.accepted.until}`);
+    }
+  }
   const parts = [
-    serious.length
-      ? `${serious.length} new finding${serious.length === 1 ? '' : 's'}: ${serious
-          .slice(0, MAX_LISTED)
-          .map((f) => f.detail)
-          .join('; ')}${serious.length > MAX_LISTED ? `; and ${serious.length - MAX_LISTED} more` : ''}`
-      : `nothing new at ${setting.minSeverity} or above`,
+    open.length
+      ? `${open.length} new finding${open.length === 1 ? '' : 's'}: ${list(open.map((f) => f.detail))}`
+      : `nothing new at ${setting.minSeverity} or above${lived.length ? ' that was not accepted' : ''}`,
+    ...expired.slice(0, MAX_LISTED),
+    // All of them, always: an accepted finding must never be hidden in "and 3 more".
+    ...(lived.length ? [`${lived.length} accepted: ${lived.join('; ')}`] : []),
     ...(minor ? [`${minor} below ${setting.minSeverity}`] : []),
-    ...scan.notes.slice(0, MAX_LISTED),
+    ...outcome.notes.slice(0, MAX_LISTED),
+    ...(outcome.remarks ?? []).slice(0, MAX_LISTED),
   ];
+  const warn = open.length || lived.length || outcome.notes.length;
   return {
     gate: 'E',
-    status: serious.length ? (block ? 'FAILED' : 'WARNING') : scan.notes.length ? 'WARNING' : 'PASSED',
+    status: block && open.length ? 'FAILED' : warn ? 'WARNING' : 'PASSED',
     summary: redactSecrets(`security — ${label}: ${parts.join('; ')}`),
-    blocking: block && serious.length > 0,
-    evidence: [scan.evidence],
+    blocking: block && open.length > 0,
+    evidence: [outcome.evidence],
+    ...(open.length ? { findings: open.slice(0, 200) } : {}),
   };
 }

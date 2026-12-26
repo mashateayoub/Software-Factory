@@ -12,6 +12,7 @@ import { api, type ApiError } from '@/api';
 import type { OutdatedPackages, ScanReport, Task } from '@/model';
 import { DocumentPicker, type PickedDocument } from './DocumentPicker';
 import { Field, lines } from './dialogs';
+import { AcceptedFindings } from './Findings';
 
 type Props = { projectId: string; onClose: () => void; onCreated: (t: Task) => void };
 
@@ -285,6 +286,7 @@ function Security(props: FormProps) {
           The {p.scan} scan did not run: {p.reason}
         </p>
       ))}
+      <AcceptedFindings projectId={props.projectId} />
       {r && !r.findings.length && !r.problems.length && <p className="text-sm">No finding.</p>}
       {!!r?.findings.length && (
         <ul aria-label="Findings" className="grid max-h-80 gap-2 overflow-y-auto">

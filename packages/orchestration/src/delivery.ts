@@ -267,6 +267,7 @@ export class DeliveryWorkflow {
         sandbox: project.sandbox,
         patch,
         scanners: project.scanners,
+        acceptedFindings: await store.listAcceptedFindings(project.id),
         change: { repoPath: repo, base, head: r.sha },
         quality: {
           ...project.quality,
@@ -320,6 +321,7 @@ export class DeliveryWorkflow {
           status: g.status,
           summary: g.summary,
           blocking: g.blocking,
+          ...(g.findings ? { findings: g.findings } : {}),
         })),
         build,
         migrations,

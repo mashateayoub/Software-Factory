@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import {
+  AcceptFindingInputSchema,
   EFFORT_LEVELS,
   EXECUTION_MODES,
   ExecutionModeSchema,
@@ -25,6 +26,7 @@ import {
   TaskGraphCreateSchema,
   TaskPlanningSchema,
   overlayModelSettings,
+  type AcceptedFinding,
   type ModelSettingsView,
   type ProviderCapabilities,
   type ProviderHealth,
@@ -195,6 +197,18 @@ export class FactoryService {
       ...patch,
       // Section by section: rules edited in one place never reset the test or risk policy.
       ...(quality ? { quality: { ...before.quality, ...quality } } : {}),
+      // Building images is a decision of its own: whoever does not mention it does not change it.
+      ...(patch.scanners
+        ? {
+            scanners: {
+              ...patch.scanners,
+              infrastructure: {
+                buildImages: before.scanners.infrastructure.buildImages ?? false,
+                ...patch.scanners.infrastructure,
+              },
+            },
+          }
+        : {}),
     });
     await this.publishAudit(
       makeEvent('project.updated', { projectId: id, correlationId: randomUUID() }, actor, {
@@ -1036,6 +1050,61 @@ export class FactoryService {
       ),
     );
     return updated;
+  }
+
+  /**
+   * A person lives with one finding a gate reported, until a date. The text is taken from the gate, and
+   * the next run of the gates uses the decision.
+   */
+  async acceptFinding(projectId: string, actor: string, input: unknown): Promise<AcceptedFinding> {
+    const { taskId, releaseId, fingerprint, reason, until } = AcceptFindingInputSchema.parse(input);
+    const now = new Date();
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    const latest = new Date(now);
+    latest.setUTCFullYear(latest.getUTCFullYear() + 1);
+    if (until < day(now) || until > day(latest))
+      throw new FactoryError('VALIDATION_FAILED', `the date must be between today and ${day(latest)}`);
+    const project = await this.getProject(projectId);
+    const source = taskId ? await this.getTask(taskId) : await this.store.getRelease(releaseId!);
+    if (!source || source.projectId !== project.id)
+      throw new FactoryError('NOT_FOUND', `no such ${taskId ? 'task' : 'release'} in ${project.name}`);
+    const reported =
+      'key' in source
+        ? (await this.store.listGateResults(source.id)).flatMap((g) => g.result.findings ?? [])
+        : (source.evidence?.gates ?? []).flatMap((g) => g.findings ?? []);
+    const finding = reported.findLast((f) => f.fingerprint === fingerprint);
+    const name = 'key' in source ? source.key : `release ${source.version}`;
+    if (!finding) throw new FactoryError('NOT_FOUND', `${name} reports no finding ${fingerprint}`);
+    const accepted: AcceptedFinding = {
+      ...finding,
+      accepted: { id: randomUUID(), projectId, reason, until, by: actor, at: now.toISOString() },
+    };
+    const e = makeEvent(
+      'finding.accepted',
+      { projectId, ...('key' in source ? { taskId: source.id } : {}), correlationId: randomUUID() },
+      actor,
+      { source: name, finding: finding.id, subject: finding.subject, fingerprint, reason, until },
+    );
+    await this.store.acceptFinding(accepted, e);
+    this.bus.publish(e);
+    return accepted;
+  }
+
+  async listAcceptedFindings(projectId: string): Promise<AcceptedFinding[]> {
+    return this.store.listAcceptedFindings((await this.getProject(projectId)).id);
+  }
+
+  /** The finding counts again from the next run of the gates. */
+  async withdrawAcceptedFinding(projectId: string, id: string, actor: string): Promise<void> {
+    const found = (await this.listAcceptedFindings(projectId)).find((a) => a.accepted.id === id);
+    const e = makeEvent('finding.acceptance.withdrawn', { projectId, correlationId: randomUUID() }, actor, {
+      finding: found?.id,
+      subject: found?.subject,
+      fingerprint: found?.fingerprint,
+    });
+    if (!found || !(await this.store.withdrawAcceptedFinding(projectId, id, e)))
+      throw new FactoryError('NOT_FOUND', `no accepted finding ${id}`);
+    this.bus.publish(e);
   }
 
   /** Change how a task is planned, until it starts. */

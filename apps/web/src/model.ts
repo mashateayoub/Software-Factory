@@ -28,6 +28,20 @@ export interface ScannerSetting {
   mode: 'off' | 'warn' | 'block';
   minSeverity: 'low' | 'medium' | 'high' | 'critical';
 }
+export interface InfrastructureSetting extends ScannerSetting {
+  buildImages?: boolean;
+}
+/** A scanner finding that stops a task or a release. */
+export interface GateFinding {
+  fingerprint: string;
+  id: string;
+  subject: string;
+  severity: ScannerSetting['minSeverity'];
+  detail: string;
+}
+export interface AcceptedFinding extends GateFinding {
+  accepted: { id: string; reason: string; until: string; by: string };
+}
 
 export type TestType =
   | 'unit'
@@ -100,7 +114,11 @@ export interface Project {
     cpus: number;
     pidsLimit: number;
   };
-  scanners: { dependencies: ScannerSetting; staticAnalysis: ScannerSetting; infrastructure: ScannerSetting };
+  scanners: {
+    dependencies: ScannerSetting;
+    staticAnalysis: ScannerSetting;
+    infrastructure: InfrastructureSetting;
+  };
   gates: GateCommand[];
   quality: {
     architecture: { mode: 'off' | 'warn' | 'block'; rules: ArchitectureRule[] };
@@ -258,7 +276,7 @@ export interface TaskDetail {
     id: string;
     runNumber: number;
     cycle: number;
-    result: { gate: string; status: string; summary: string };
+    result: { gate: string; status: string; summary: string; findings?: GateFinding[] };
   }>;
   reviews: Array<{
     id: string;
@@ -472,7 +490,7 @@ export interface Release {
   changelog: string;
   rollback: string;
   artifacts: Array<{ name: string; sha256: string; bytes: number }>;
-  evidence: { versionReason: string } | null;
+  evidence: { versionReason: string; gates: Array<{ blocking: boolean; findings?: GateFinding[] }> } | null;
   readiness: ReadinessCheck[];
   reason: string | null;
   decidedBy: string | null;

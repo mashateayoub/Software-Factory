@@ -279,7 +279,7 @@ describe('M7 quality and security', () => {
       cacheDir: mkdtempSync(join(tmpdir(), 'acceptance-infra-')),
       docker: join(root, 'tests/fixtures/scanner-bin/docker'),
     });
-    expect(scannerGate('infrastructure scan', { mode: 'block', minSeverity: 'high' }, scan)).toMatchObject({
+    expect(scannerGate('infrastructure', { mode: 'block', minSeverity: 'high' }, scan)).toMatchObject({
       blocking: true,
       summary: expect.stringContaining('compose-privileged'),
     });

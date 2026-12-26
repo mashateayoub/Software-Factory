@@ -350,7 +350,7 @@ describe('gate E: infrastructure scan', () => {
 
   it('a container made privileged is blocked; one that already was is not', async () => {
     const added = await scan({ 'k/a.yaml': 'kind: Pod\n' }, { 'k/a.yaml': pod() });
-    expect(scannerGate('infrastructure scan', block, added)).toMatchObject({
+    expect(scannerGate('infrastructure', block, added)).toMatchObject({
       status: 'FAILED',
       blocking: true,
     });
@@ -381,7 +381,17 @@ describe('gate E: infrastructure scan', () => {
         'Dockerfile',
         'ARG V=20\nARG X\nFROM --platform=linux/amd64 node:${V} AS build\nFROM build AS test\nFROM scratch\nFROM base:$X\nFROM a/b:${T:-1}\n',
       ),
-    ).toEqual({ images: ['node:20', 'a/b:1'], unresolved: ['base:$X'] });
+    ).toEqual({ images: ['a/b:1'], unresolved: [], buildOnly: ['node:20', 'base:$X'] });
+    const stages = 'FROM node:20 AS build\nFROM build AS web\nFROM base:$X AS api\nCOPY --from=build / /\n';
+    expect(imageReferences('Dockerfile', stages, ['web'])).toEqual({
+      images: ['node:20'],
+      unresolved: [],
+      buildOnly: ['base:$X'],
+    });
+    expect(imageReferences('Dockerfile', stages)).toMatchObject({ images: [], unresolved: ['base:$X'] });
+    expect(
+      imageReferences('compose.yml', 'services:\n  a: {build: ., image: app:1}\n  b: {image: db:1}\n').images,
+    ).toEqual(['db:1']);
     expect(
       imageReferences('pod.yaml', 'image: logo.png\nspec:\n  containers:\n  - image: app:1\n').images,
     ).toEqual(['app:1']);
@@ -399,7 +409,7 @@ describe('gate E: infrastructure scan', () => {
   it('an image that cannot be read is never reported as clean', async () => {
     const gone = await scan({ 'a.txt': '' }, { Dockerfile: 'FROM img:gone\n' });
     expect(gone).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('img:gone') });
-    expect(scannerGate('infrastructure scan', block, gone).unavailable).toBe(true);
+    expect(scannerGate('infrastructure', block, gone).unavailable).toBe(true);
     expect((await scan({ 'a.txt': '' }, { 'b.txt': '' })).evidence.stdoutTail).toContain(
       'no infrastructure file',
     );

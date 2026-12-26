@@ -32,6 +32,7 @@ import {
   type TaskDiff,
 } from '@/model';
 import { DiffView } from './DiffView';
+import { OpenFindings } from './Findings';
 import { TaskPolicy } from './TaskPolicy';
 import { Choice } from './Quality';
 import { RiskBadge, StatusBadge, WaitingNote } from './status';
@@ -94,6 +95,10 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
       </SheetHeader>
     );
   const t = d.task;
+  const lastGate = d.gates.at(-1);
+  const stopping = d.gates
+    .filter((g) => g.runNumber === lastGate?.runNumber && g.cycle === lastGate.cycle)
+    .flatMap((g) => (g.result.status === 'FAILED' ? (g.result.findings ?? []) : []));
   const agent = props.events.filter((e) => e.taskId === t.id && e.type === 'agent.event').slice(0, 8);
   return (
     <>
@@ -142,6 +147,12 @@ function TaskDetailView(props: { taskId: string; tasks: ReadonlyMap<string, Task
 
         <TabsContent value="overview" className="grid gap-6 pt-4">
           <TaskPolicy task={t} />
+          <OpenFindings
+            projectId={t.projectId}
+            source={{ taskId: t.id }}
+            findings={stopping}
+            next="Retry the task to continue."
+          />
           <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm">
             <Row label="Agents">
               {t.implementerProvider ?? '—'} implements, {t.reviewerProvider ?? '—'} reviews

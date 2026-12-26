@@ -52,6 +52,7 @@ export class MaintenanceWorkflow {
     return {
       scratchRoot: join(this.deps.artifactRoot, '_maintenance', project.id),
       cacheDir: join(this.deps.artifactRoot, '_scanners'),
+      buildImages: project.scanners.infrastructure.buildImages === true,
       ...(this.deps.docker ? { docker: this.deps.docker } : {}),
     };
   }

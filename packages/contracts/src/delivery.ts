@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GateFinding } from './accepted-finding.js';
 import { CommandEvidenceSchema } from './gates.js';
 
 /* Releases and staging deployments (ADR 0023). */
@@ -109,7 +110,13 @@ export interface ReadinessCheck {
 }
 export interface ReleaseEvidence {
   entries: ReleaseEntry[];
-  gates: Array<{ gate: string; status: string; summary: string; blocking: boolean }>;
+  gates: Array<{
+    gate: string;
+    status: string;
+    summary: string;
+    blocking: boolean;
+    findings?: GateFinding[] | undefined;
+  }>;
   build: z.infer<typeof CommandEvidenceSchema> | null;
   migrations: Array<{ path: string; destructive: string[] }>;
   versionReason: string;

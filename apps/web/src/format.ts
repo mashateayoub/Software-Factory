@@ -106,6 +106,10 @@ export function describeEvent(e: FactoryEvent, tasks: ReadonlyMap<string, Task>)
       return `${key} operational plan approved`;
     case 'task.tests.accepted':
       return `${key} weakened tests accepted: ${String(p.reason)}`;
+    case 'finding.accepted':
+      return `${String(p.finding)} in ${String(p.subject)} accepted until ${String(p.until)}: ${String(p.reason)}`;
+    case 'finding.acceptance.withdrawn':
+      return `${String(p.finding)} in ${String(p.subject)} counts again`;
     case 'job.deferred':
       return `${key || spec} deferred: ${String(p.reason ?? '')}`;
     case 'task.planning.changed':
