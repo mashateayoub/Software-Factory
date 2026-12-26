@@ -89,6 +89,10 @@ describe('execution report of a project', () => {
     });
     expect(tasksAtOnce([run('a', 0, 5), run('a', 1, 4), run('b', 5, 9), run(null, 0, 9)])).toBe(1);
     expect(tasksAtOnce([run('a', 0, 5), run('a', 1, 4), run('b', 4, 9), run('c', 8, 9)])).toBe(2);
+    // Still running: no end yet.
+    expect(tasksAtOnce([run('a', 0, null), run('b', 1, null)])).toBe(2);
+    // Over within the same millisecond, hours before the other.
+    expect(tasksAtOnce([run('a', 0, 0), run('b', 3600, 3700)])).toBe(1);
     expect(tasksAtOnce([])).toBe(0);
   });
 

@@ -1,5 +1,6 @@
 import type { FactoryEvent, ProviderId, TaskState } from '@factory/contracts';
 import { FactoryError } from '@factory/contracts';
+import { ACTIVE_STATES } from '@factory/domain';
 import { currentSpecification } from './specification-view.js';
 import type { ExecutionRecord, FactoryStore } from './store.js';
 
@@ -176,14 +177,12 @@ export function tasksAtOnce(
   executions: ReadonlyArray<Pick<ExecutionRecord, 'taskId' | 'startedAt' | 'finishedAt'>>,
 ): number {
   const steps = executions
-    .flatMap((e) =>
-      e.taskId && minutesOf(e) !== null
-        ? [
-            { at: Date.parse(e.startedAt), task: e.taskId, change: 1 },
-            { at: Date.parse(e.finishedAt!), task: e.taskId, change: -1 },
-          ]
-        : [],
-    )
+    .flatMap((e) => {
+      // No time at all, or one that runs backwards, is never beside another.
+      if (!e.taskId || (e.finishedAt && !minutesOf(e))) return [];
+      const start = { at: Date.parse(e.startedAt), task: e.taskId, change: 1 };
+      return e.finishedAt ? [start, { at: Date.parse(e.finishedAt), task: e.taskId, change: -1 }] : [start];
+    })
     // One that ends when another starts is not running beside it.
     .sort((a, b) => a.at - b.at || a.change - b.change);
   const running = new Map<string, number>();
@@ -265,6 +264,9 @@ export async function executionReport(
       { at: e.at, actor: e.actor, what, subject, note: text(e.payload.note) ?? text(e.payload.reason) },
     ];
   });
+  // A worker that died leaves an execution without an end; only that of a task still at work is running.
+  const active = new Set(tasks.filter((t) => ACTIVE_STATES.has(t.state)).map((t) => t.id));
+  const timed = executions.filter((e) => e.finishedAt || active.has(e.taskId ?? ''));
   const usage = usageLines(executions);
   const sum = (of: (l: UsageLine) => number) => usage.reduce((n, l) => n + of(l), 0);
   return {
@@ -283,7 +285,7 @@ export async function executionReport(
         1,
       ),
       untimedExecutions: executions.filter((e) => minutesOf(e) === null).length,
-      tasksAtOnce: tasksAtOnce(executions),
+      tasksAtOnce: tasksAtOnce(timed),
       tasks: tasks.length,
       completedTasks: tasks.filter((t) => t.state === 'COMPLETED').length,
       repairs: reported.reduce((n, t) => n + t.repairs, 0),
