@@ -24,6 +24,7 @@ import {
   ReleaseUpdateSchema,
   TaskStateSchema,
 } from '@factory/contracts';
+import { mergedResults } from '@factory/domain';
 import type { EventBus, FactoryService } from '@factory/orchestration';
 import { actorOf } from './http.js';
 import { BUS, CONTAINER, SERVICE } from './tokens.js';
@@ -118,6 +119,12 @@ export class SettingsController {
   }
 }
 
+/** A project, and in words what tests the result of its merges. */
+const projectView = (p: Awaited<ReturnType<FactoryService['getProject']>>) => ({
+  ...p,
+  mergedResults: mergedResults(p),
+});
+
 @Controller('projects')
 export class ProjectsController {
   constructor(@Inject(SERVICE) private readonly svc: FactoryService) {}
@@ -126,12 +133,12 @@ export class ProjectsController {
     return this.svc.createProject(body, actorOf(h));
   }
   @Get()
-  list() {
-    return this.svc.listProjects();
+  async list() {
+    return (await this.svc.listProjects()).map(projectView);
   }
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.svc.getProject(id);
+  async get(@Param('id') id: string) {
+    return projectView(await this.svc.getProject(id));
   }
   /** Change scheduling (auto-run) or budget. */
   @Patch(':id')

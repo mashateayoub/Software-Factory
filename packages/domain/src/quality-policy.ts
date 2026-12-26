@@ -1,4 +1,5 @@
 import type {
+  Integration,
   OperationalPlan,
   PlanningMode,
   Quality,
@@ -211,5 +212,30 @@ export function proposeTestMatrix(
         : []),
       ...(api ? [entry('security', false, 'It answers requests from outside')] : []),
     ],
+  };
+}
+
+/** What tests the result of a merge, in words for the settings and `factory doctor`. */
+export function mergedResults(p: {
+  integration: Pick<Integration, 'mode' | 'requiredChecks'>;
+  gates: ReadonlyArray<{ gate: string }>;
+}): { tested: boolean; detail: string } {
+  const { mode, requiredChecks } = p.integration;
+  if (mode === 'pull-request' && requiredChecks.length)
+    return { tested: true, detail: `tested by the pull request checks ${requiredChecks.join(', ')}` };
+  if (!p.gates.some((g) => g.gate === 'D'))
+    return {
+      tested: false,
+      detail:
+        mode === 'pull-request'
+          ? 'nothing tests merged results: add a test command or a required check'
+          : 'nothing tests merged results: add a test command',
+    };
+  return {
+    tested: true,
+    detail:
+      mode === 'pull-request'
+        ? 'no required check: the factory runs the quality gates after each merge, before the task completes'
+        : 'the quality gates run on the merged result before it is published',
   };
 }

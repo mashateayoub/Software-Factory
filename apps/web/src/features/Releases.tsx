@@ -566,6 +566,14 @@ function DeliveryDialog({ project, onClose }: { project: Project; onClose: () =>
                 />
               </div>
             )}
+            <p
+              className={cn(
+                'text-xs',
+                project.mergedResults.tested ? 'text-muted-foreground' : 'text-status-stopped',
+              )}
+            >
+              Now: {project.mergedResults.detail}.
+            </p>
           </section>
           <section className="grid gap-3">
             <h3 className="text-sm font-medium">Build</h3>

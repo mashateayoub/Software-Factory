@@ -74,6 +74,8 @@ export interface Project {
     draft: boolean;
     requiredChecks: string[];
   };
+  /** What tests the result of a merge. */
+  mergedResults: { tested: boolean; detail: string };
   delivery: {
     build: string[];
     artifacts: string[];

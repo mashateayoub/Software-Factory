@@ -974,6 +974,18 @@ class TaskRun {
           provenance: `pipeline of ${String(pipeline.output.pullRequest)} (command output)`,
         },
       ];
+    const merged = await this.deps.store.getStep(this.task.id, run - 1, 'merge-revalidation', 0);
+    if (merged?.output.published && merged.output.passed === false)
+      return [
+        {
+          kind: 'test-evidence',
+          title:
+            'The approved change is already merged into the code you see, and these gates fail on the merged result: fix them',
+          content: String(merged.output.evidenceText ?? ''),
+          trusted: false,
+          provenance: `factory quality gates on the merged commit ${String(merged.output.mergeSha)} (command output)`,
+        },
+      ];
     const [reviews, gates, audit] = await Promise.all([
       this.deps.store.listReviews(this.task.id),
       this.deps.store.listGateResults(this.task.id),

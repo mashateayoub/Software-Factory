@@ -385,13 +385,7 @@ export class WorkspaceManager {
       return { kind: 'already-merged', targetSha };
     if (await this.isAncestor(opts.repoPath, targetSha, opts.headSha))
       return { kind: 'fast-forward', targetSha, newSha: opts.headSha };
-    if (!SAFE_SEGMENT.test(opts.projectSlug) || !SAFE_SEGMENT.test(opts.taskKey))
-      throw new FactoryError('VALIDATION_FAILED', 'project slug and task key must be simple path segments');
-    await git(opts.repoPath, ['worktree', 'prune']);
-    const dir = join(this.root, opts.projectSlug, 'merges');
-    await mkdir(dir, { recursive: true });
-    const path = join(dir, `${opts.taskKey}-${Date.now().toString(36)}`);
-    await git(opts.repoPath, ['worktree', 'add', '--detach', path, targetSha]);
+    const path = await this.checkoutForGates({ ...opts, sha: targetSha });
     const merged = await git(
       path,
       [...FACTORY_AUTHOR, 'merge', '--no-ff', '--no-verify', '-m', opts.message, opts.headSha],
@@ -414,6 +408,31 @@ export class WorkspaceManager {
     }
     const newSha = (await git(path, ['rev-parse', 'HEAD'])).stdout.trim();
     return { kind: 'merge', targetSha, newSha, path };
+  }
+
+  /** Whether two commits hold exactly the same files. */
+  async sameTree(repoPath: string, a: string, b: string): Promise<boolean> {
+    const [x, y] = await Promise.all(
+      [a, b].map(async (c) => (await git(repoPath, ['rev-parse', '--verify', `${c}^{tree}`])).stdout.trim()),
+    );
+    return x === y;
+  }
+
+  /** A throwaway checkout of a commit to run gates in; remove it with `removeWorktree`. */
+  async checkoutForGates(opts: {
+    projectSlug: string;
+    repoPath: string;
+    sha: string;
+    taskKey: string;
+  }): Promise<string> {
+    if (!SAFE_SEGMENT.test(opts.projectSlug) || !SAFE_SEGMENT.test(opts.taskKey))
+      throw new FactoryError('VALIDATION_FAILED', 'project slug and task key must be simple path segments');
+    await git(opts.repoPath, ['worktree', 'prune']);
+    const dir = join(this.root, opts.projectSlug, 'merges');
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${opts.taskKey}-${Date.now().toString(36)}`);
+    await git(opts.repoPath, ['worktree', 'add', '--detach', path, opts.sha]);
+    return path;
   }
 
   /**
