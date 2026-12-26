@@ -53,16 +53,17 @@ describe('gate E: dependency scan', () => {
       {
         id: 'GHSA-35jh-r3h4-6jhm',
         subject: 'lodash',
+        place: 'npm',
         severity: 'high',
         detail: 'lodash 4.17.15 has GHSA-35jh-r3h4-6jhm (CVE-2021-23337), high 7.2, in package-lock.json',
       },
     ]);
-    expect(scannerGate('dependency scan', block, scan)).toMatchObject({ status: 'FAILED', blocking: true });
-    expect(scannerGate('dependency scan', { ...block, mode: 'warn' }, scan)).toMatchObject({
+    expect(scannerGate('dependencies', block, scan)).toMatchObject({ status: 'FAILED', blocking: true });
+    expect(scannerGate('dependencies', { ...block, mode: 'warn' }, scan)).toMatchObject({
       status: 'WARNING',
       blocking: false,
     });
-    expect(scannerGate('dependency scan', { ...block, minSeverity: 'critical' }, scan)).toMatchObject({
+    expect(scannerGate('dependencies', { ...block, minSeverity: 'critical' }, scan)).toMatchObject({
       status: 'PASSED',
       summary: expect.stringContaining('1 below critical'),
     });
@@ -86,7 +87,7 @@ describe('gate E: dependency scan', () => {
   it('warns when a manifest changes without a lockfile, also in a workspace', async () => {
     const r = await repo({ 'a.txt': 'x' }, { 'package.json': '{"dependencies":{"lodash":"*"}}' });
     const scan = await scanDependencies(r, opts());
-    expect(scannerGate('dependency scan', block, scan)).toMatchObject({
+    expect(scannerGate('dependencies', block, scan)).toMatchObject({
       status: 'WARNING',
       blocking: false,
       summary: expect.stringContaining('package.json changed but has no lockfile'),
@@ -102,12 +103,12 @@ describe('gate E: dependency scan', () => {
       opts(),
     );
     expect(scan.status).toBe('unavailable');
-    expect(scannerGate('dependency scan', block, scan)).toMatchObject({
+    expect(scannerGate('dependencies', block, scan)).toMatchObject({
       status: 'FAILED',
       blocking: true,
       unavailable: true,
     });
-    const warn = scannerGate('dependency scan', { ...block, mode: 'warn' }, scan);
+    const warn = scannerGate('dependencies', { ...block, mode: 'warn' }, scan);
     expect(warn).toMatchObject({ status: 'WARNING', blocking: false });
     expect(warn.unavailable).toBeUndefined();
   });
@@ -167,7 +168,7 @@ describe('gate E: code scan', () => {
   it('says what it did not look at', async () => {
     const scan = await code(await repo({ 'a.js': '' }, { 'big.js': 'x'.repeat(1_000_001), 'a.js': 'ok()' }));
     expect(scan.notes).toEqual(['big.js is larger than 1 MB and was not scanned']);
-    expect(scannerGate('code scan', block, scan)).toMatchObject({ status: 'WARNING', blocking: false });
+    expect(scannerGate('staticAnalysis', block, scan)).toMatchObject({ status: 'WARNING', blocking: false });
   });
 
   it('keeps the rules for a day, survives a failed refresh, and needs them the first time', async () => {

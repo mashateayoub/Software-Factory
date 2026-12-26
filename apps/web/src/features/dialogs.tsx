@@ -495,10 +495,40 @@ export function SettingsDialog(props: DialogProps & { project: Project }) {
           <ScannerField
             id="st-scan-infra"
             label="Infrastructure scan"
-            hint="Unsafe container, Kubernetes and Terraform settings, and vulnerable base images (read from their registry)."
+            hint="Unsafe container, Kubernetes and Terraform settings, and vulnerable images."
             value={f.scanners.infrastructure}
-            onChange={(v) => setF((s) => ({ ...s, scanners: { ...s.scanners, infrastructure: v } }))}
+            onChange={(v) =>
+              setF((s) => ({
+                ...s,
+                scanners: { ...s.scanners, infrastructure: { ...s.scanners.infrastructure, ...v } },
+              }))
+            }
           />
+          {f.scanners.infrastructure.mode !== 'off' && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="grid gap-1">
+                <Label htmlFor="st-build-images">Build images and scan the result</Label>
+                <p id="st-build-images-hint" className="text-xs text-muted-foreground">
+                  Finds what is really in the image, and nothing that is only used to build it. It runs the
+                  Dockerfile an agent wrote, with a network, before you approve the change.
+                </p>
+              </div>
+              <Switch
+                id="st-build-images"
+                aria-describedby="st-build-images-hint"
+                checked={f.scanners.infrastructure.buildImages ?? false}
+                onCheckedChange={(buildImages) =>
+                  setF((s) => ({
+                    ...s,
+                    scanners: {
+                      ...s.scanners,
+                      infrastructure: { ...s.scanners.infrastructure, buildImages },
+                    },
+                  }))
+                }
+              />
+            </div>
+          )}
           <Field
             id="st-actor"
             label="Your name"

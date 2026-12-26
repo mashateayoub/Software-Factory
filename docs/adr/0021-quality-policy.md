@@ -13,7 +13,7 @@ Every project had a list of gate commands whose exit code decided. A command tha
 - **A test matrix is proposed from the project's files** (TypeScript, JavaScript, Python, Go) and confirmed by a person. A required type without a command is shown to the approver.
 - **Architecture rules are checked by a program:** forbidden imports, allowed imports, entry points and import cycles, from the imports of both commits. Only new violations count. The factory checks itself with the same code (`.factory/architecture-rules.json`).
 - **Each risk level has a minimum.** High needs an integration test command and the dependency and code scans set to block. Critical also needs an operational plan with a rollback, approved by a person. A project can add to the minimum; nothing it can express removes from it. The check happens before any agent runs.
-- **Infrastructure is scanned** like dependencies and code (ADR 0018), with Trivy. Compose files, which Trivy does not read, are checked by the factory. Images a change starts to use are read from their registry, never run.
+- **Infrastructure is scanned** like dependencies and code (ADR 0018), with Trivy. Compose files, which Trivy does not read, are checked by the factory. Images a change starts to use are read from their registry, never run. A project can also have its own images built and scanned (ADR 0018, amendment).
 - **The audit trail is append-only in the database itself**, by trigger.
 - New projects enforce the risk policy. Projects from before it are only advised, so nothing that worked stops.
 

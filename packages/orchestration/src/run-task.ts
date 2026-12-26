@@ -607,6 +607,7 @@ class TaskRun {
           {
             scratchRoot,
             cacheDir: join(this.deps.artifactRoot, '_scanners'),
+            buildImages: this.project.scanners.infrastructure.buildImages === true,
             ...(this.deps.docker ? { docker: this.deps.docker } : {}),
           },
         ),
@@ -1389,6 +1390,7 @@ class TaskRun {
         sandbox: this.project.sandbox,
         patch,
         scanners: this.project.scanners,
+        acceptedFindings: await this.deps.store.listAcceptedFindings(this.project.id),
         change: { repoPath: this.ws!.path, base: this.ws!.baselineSha, head: headSha },
         scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
         // A refactoring keeps every test, whatever the project's setting is.
@@ -1792,7 +1794,7 @@ class TaskRun {
               gate: g.result.gate,
               status: g.result.status,
               // What the approver must weigh: a warning does not stop the merge by itself.
-              ...(g.result.status === 'WARNING' ? { summary: g.result.summary.slice(0, 2_000) } : {}),
+              ...(g.result.status === 'WARNING' ? { summary: g.result.summary.slice(0, 20_000) } : {}),
             })),
           riskReasons: this.task.riskReasons,
         },

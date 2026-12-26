@@ -1,9 +1,18 @@
-import { mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseAllDocuments } from 'yaml';
 import { readBlobs, readTree, type Tree, type TreeFile } from '@factory/code-index';
 import type { CommandEvidence, ScannerSeverity } from '@factory/contracts';
 import { minimalEnv, redactSecrets, runProcess, tail } from '@factory/provider-sdk';
+import {
+  buildImage,
+  cannotBuild,
+  composeBuilds,
+  exportCommit,
+  plainBuild,
+  type ImageBuild,
+} from './images.js';
 import {
   emptyEvidence,
   isLockfile,
@@ -23,7 +32,8 @@ const MAX_IMAGES = 5;
 const NAME = 'infrastructure-scan';
 
 const isDockerfile = (p: string) =>
-  /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$|\.Dockerfile$/i.test(basename(p));
+  /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$|\.Dockerfile$/i.test(basename(p)) &&
+  !/\.dockerignore$/i.test(p);
 const isCompose = (p: string) => /^(?:docker-)?compose[\w.-]*\.ya?ml$/i.test(basename(p));
 const isYaml = (p: string) => /\.ya?ml$/i.test(p);
 export const isInfrastructure = (p: string) =>
@@ -55,6 +65,7 @@ export function composeFindings(path: string, text: string): Located[] {
         out.push({
           id,
           subject: path,
+          place: `${name} ${what}`,
           severity,
           key: `${id}\0${name}`,
           detail: `${id}, ${severity}: service ${name} ${what}, in ${path}`,
@@ -99,11 +110,20 @@ export function composeWritablePaths(text: string): Array<{ service: string; sou
   );
 }
 
-/** Images a file runs or builds on. `unresolved` ones use a build argument and cannot be known. */
-export function imageReferences(path: string, text: string): { images: string[]; unresolved: string[] } {
+/**
+ * Images a file runs or ships. `unresolved` ones use a build argument and cannot be known. `buildOnly`
+ * ones are in stages of a Dockerfile that are not part of the image it makes: the last stage, or the
+ * given targets.
+ */
+export function imageReferences(
+  path: string,
+  text: string,
+  targets: ReadonlyArray<string | undefined> = [undefined],
+): { images: string[]; unresolved: string[]; buildOnly: string[] } {
   const all = new Set<string>();
+  const buildOnly = new Set<string>();
   if (isDockerfile(path)) {
-    const stages = new Set<string>();
+    const stages: Array<{ name: string; image: string; on: number }> = [];
     const args = new Map<string, string>();
     for (const line of text.replace(/\\\r?\n/g, ' ').split('\n')) {
       const arg = /^\s*ARG\s+(\w+)=(\S+)/i.exec(line);
@@ -114,22 +134,34 @@ export function imageReferences(path: string, text: string): { images: string[];
         /\$\{?(\w+)(?::-([^}]*))?\}?/g,
         (m, k: string, d?: string) => args.get(k) ?? d ?? m,
       );
-      if (image !== 'scratch' && !stages.has(image.toLowerCase())) all.add(image);
-      if (from[2]) stages.add(from[2].toLowerCase());
+      const on = stages.findLastIndex((s) => s.name === image.toLowerCase());
+      stages.push({ name: (from[2] ?? '').toLowerCase(), image, on });
     }
+    const shipped = new Set<number>();
+    for (const target of targets) {
+      const named = target === undefined ? -1 : stages.findIndex((s) => s.name === target.toLowerCase());
+      const start = named >= 0 ? named : /^\d+$/.test(target ?? '') ? Number(target) : stages.length - 1;
+      for (let i = start; i >= 0 && i < stages.length; i = stages[i]!.on) shipped.add(i);
+    }
+    for (const [i, s] of stages.entries())
+      if (s.on < 0 && s.image !== 'scratch') (shipped.has(i) ? all : buildOnly).add(s.image);
+    for (const i of all) buildOnly.delete(i);
   } else if (isYaml(path)) {
     const visit = (v: unknown, inService: boolean): void => {
       if (Array.isArray(v)) v.forEach((x) => visit(x, inService));
       else
         for (const [k, x] of Object.entries(obj(v)))
-          if (k === 'image' && typeof x === 'string' && inService) all.add(x);
-          else visit(x, inService || /^(?:services|containers|initContainers)$/.test(k));
+          if (k === 'image' && typeof x === 'string' && inService) {
+            // Next to `build`, this is the name the built image gets, not one to read from a registry.
+            if (!(isCompose(path) && obj(v).build)) all.add(x);
+          } else visit(x, inService || /^(?:services|containers|initContainers)$/.test(k));
     };
     docs(text).forEach((d) => visit(d, false));
   }
   return {
     images: [...all].filter((i) => !i.includes('$')),
     unresolved: [...all].filter((i) => i.includes('$')),
+    buildOnly: [...buildOnly],
   };
 }
 /** The image without its tag or digest, to find what a changed image replaces. */
@@ -138,6 +170,7 @@ const repository = (image: string) => image.replace(/@.*$/, '').replace(/:[^/:]*
 interface TrivyReport {
   Results?: Array<{
     Target: string;
+    Class?: string;
     Misconfigurations?: Array<{
       ID: string;
       Title: string;
@@ -148,6 +181,7 @@ interface TrivyReport {
     Vulnerabilities?: Array<{
       VulnerabilityID: string;
       PkgName: string;
+      PkgPath?: string;
       InstalledVersion: string;
       Severity: string;
       FixedVersion?: string;
@@ -167,32 +201,34 @@ function introduced(base: readonly Located[], head: readonly Located[]): ScanFin
       left.set(f.key, n - 1);
       return n <= 0;
     })
-    .map(({ id, subject, severity, detail }) => ({ id, subject, severity, detail }));
+    .map(({ key: _, ...f }) => f);
 }
 
 /**
  * Unsafe settings in infrastructure files, and known vulnerabilities in images a change starts to use.
  * The settings are checked without a network. The image scan has a network and sees only image names;
- * it reads the image from its registry and never runs it.
+ * it reads the image from its registry and never runs it. With `buildImages`, an image the repository
+ * defines is built and scanned itself, instead of what its Dockerfile names (see images.ts).
  */
 export async function scanInfrastructure(
   range: ChangeRange,
-  opts: ScanOptions & { cacheDir: string; maxImages?: number },
+  opts: ScanOptions & { cacheDir: string; maxImages?: number; buildImages?: boolean },
 ): Promise<ScanOutcome> {
   const limit = opts.maxImages ?? MAX_IMAGES;
   const trivy = async (o: {
     network: 'none' | 'bridge';
     mounts: Array<[string, string]>;
     writable?: Array<[string, string]>;
+    env?: Record<string, string>;
     args: string[];
   }) => {
     const argv = scanContainer({
       docker: opts.docker ?? 'docker',
       memory: '2g',
-      env: { HOME: '/tmp' },
       workdir: '/tmp',
       image: TRIVY_IMAGE,
       ...o,
+      env: { HOME: '/tmp', ...o.env },
     });
     const r = await runProcess(argv, {
       env: minimalEnv(['DOCKER_HOST', 'DOCKER_CONFIG']),
@@ -228,18 +264,60 @@ export async function scanInfrastructure(
       [...t.values()].filter(
         (f) => isInfrastructure(f.path) && base.get(f.path)?.oid !== head.get(f.path)?.oid,
       );
-    if (!pick(head).length)
-      return {
-        status: 'ok',
-        introduced: [],
-        notes: [],
-        evidence: emptyEvidence(NAME, 'no infrastructure file changed'),
-      };
+    const nothing: ScanOutcome = {
+      status: 'ok',
+      introduced: [],
+      notes: [],
+      evidence: emptyEvidence(NAME, 'no infrastructure file changed'),
+    };
+    if (!pick(head).length && !opts.buildImages) return nothing;
+    const composeFiles = (t: Tree) =>
+      [...t.values()].filter((f) => isInfrastructure(f.path) && isCompose(f.path));
     const contents = await readBlobs(
       range.repoPath,
-      [...pick(base), ...pick(head)].map((f) => f.oid),
+      [...pick(base), ...pick(head), ...composeFiles(base), ...composeFiles(head)].map((f) => f.oid),
     );
     const text = (f: TreeFile) => contents.get(f.oid)!;
+    // Also of Compose files that did not change: they say how a changed Dockerfile is built.
+    const planOf = (t: Tree) =>
+      composeBuilds(
+        composeFiles(t).map((f) => ({ path: f.path, docs: docs(text(f)) })),
+        new Set(t.keys()),
+      );
+    const plans = { base: planOf(base), head: planOf(head) };
+    const notes: string[] = [];
+    const remarks: string[] = [];
+    const builds: ImageBuild[] = [];
+    if (opts.buildImages) {
+      const changed = (path: string) => base.get(path)?.oid !== head.get(path)?.oid;
+      const same = (a: ImageBuild, b: ImageBuild) => JSON.stringify(a) === JSON.stringify(b);
+      const { builds: known, skipped } = plans.head;
+      const redefined = (b: ImageBuild) =>
+        changed(b.dockerfile) || (b.composed && !plans.base.builds.some((x) => same(x, b)));
+      // Whatever is in the folder of a build can be copied into the image, a program for example.
+      const paths = [...new Set([...base.keys(), ...head.keys()])].filter(changed);
+      const affected = (b: ImageBuild) =>
+        b.contexts.some((dir) => paths.some((p) => dir === '.' || p.startsWith(`${dir}/`)));
+      const all = [
+        ...known,
+        ...[...head.values()]
+          .filter((f) => isInfrastructure(f.path) && isDockerfile(f.path))
+          .filter((f) => ![...known, ...skipped].some((b) => b.dockerfile === f.path))
+          .map((f) => plainBuild(f.path)),
+      ];
+      // The ones whose own definition changed come first: there is a limit.
+      builds.push(...all.filter(redefined), ...all.filter((b) => !redefined(b) && affected(b)));
+      for (const s of skipped)
+        ((s.dockerfile && changed(s.dockerfile)) || !plans.base.skipped.some((x) => x.why === s.why)
+          ? notes
+          : remarks
+        ).push(s.why);
+      notes.push(
+        ...builds.splice(limit).map((b) => `${b.subject} was not scanned (only ${limit} at a time)`),
+      );
+    }
+    if (!pick(head).length && !builds.length) return { ...nothing, remarks };
+
     const found = { base: [] as Located[], head: [] as Located[] };
     for (const [side, files] of [
       ['base', pick(base)],
@@ -274,17 +352,22 @@ export async function scanInfrastructure(
           subject: path!,
           severity: level,
           key: `${m.ID}\0${m.Message.replaceAll(path!, '')}`,
+          place: m.Message.replaceAll(path!, ''),
           detail: `${m.ID}, ${level}, at ${path}${line ? `:${line}` : ''}: ${m.Title}`,
         });
       }
     }
 
-    const notes: string[] = [];
     const images = { base: new Set<string>(), head: new Set<string>() };
     const declaredIn = new Map<string, string[]>();
-    for (const f of pick(base)) imageReferences(f.path, text(f)).images.forEach((i) => images.base.add(i));
+    const references = (f: TreeFile, side: 'base' | 'head') => {
+      const targets = plans[side].builds.filter((b) => b.dockerfile === f.path).map((b) => b.target);
+      return imageReferences(f.path, text(f), targets.length ? targets : [undefined]);
+    };
+    for (const f of pick(base)) references(f, 'base').images.forEach((i) => images.base.add(i));
     for (const f of pick(head)) {
-      const refs = imageReferences(f.path, text(f));
+      if (builds.some((b) => b.dockerfile === f.path)) continue; // scanned as it is built
+      const refs = references(f, 'head');
       for (const i of refs.images) {
         images.head.add(i);
         declaredIn.set(i, [...(declaredIn.get(i) ?? []), f.path]);
@@ -294,63 +377,131 @@ export async function scanInfrastructure(
           (i) => `the image ${i} in ${f.path} depends on a build argument and was not scanned`,
         ),
       );
+      remarks.push(
+        ...refs.buildOnly.map(
+          (i) => `${i} is only used to build ${f.path}, does not ship and was not scanned`,
+        ),
+      );
     }
     const added = [...images.head].filter((i) => !images.base.has(i));
     notes.push(...added.slice(limit).map((i) => `the image ${i} was not scanned (only ${limit} at a time)`));
     const cache = join(opts.cacheDir, 'trivy');
     await mkdir(cache, { recursive: true });
-    const vulnerabilities = async (image: string): Promise<Located[] | string> => {
+    const vulnerabilities = async (
+      subject: string,
+      files: string[],
+      source: { image: string } | { tar: string; tmp: string },
+    ): Promise<Located[] | string> => {
       const r = await trivy({
         network: 'bridge',
-        mounts: [],
-        writable: [[cache, '/cache']],
+        mounts: 'tar' in source ? [[source.tar, '/image.tar']] : [],
+        // Layers are unpacked there: they do not fit into memory.
+        writable: [
+          [cache, '/cache'],
+          ...('tar' in source ? [[source.tmp, '/work'] as [string, string]] : []),
+        ],
+        ...('tar' in source ? { env: { TMPDIR: '/work' } } : {}),
         args: [
-          ...['image', '--image-src', 'remote', '--scanners', 'vuln', '--cache-dir', '/cache'],
-          ...['--format', 'json', '--quiet', '--', image],
+          ...['image', '--scanners', 'vuln', '--cache-dir', '/cache', '--format', 'json', '--quiet'],
+          ...('tar' in source ? ['--input', '/image.tar'] : ['--image-src', 'remote', '--', source.image]),
         ],
       });
       if (!r.report) return r.reason;
       return (r.report.Results ?? []).flatMap((x) =>
         (x.Vulnerabilities ?? []).map((v) => {
           const level = severity(v.Severity);
+          // The same library can be in several programs of one image.
+          const where = x.Class === 'lang-pkgs' ? (v.PkgPath ?? x.Target) : '';
           return {
             id: v.VulnerabilityID,
-            subject: image,
-            files: declaredIn.get(image) ?? [],
+            subject,
+            files,
             severity: level,
-            key: `${v.VulnerabilityID}\0${v.PkgName}`,
-            detail: `${image} has ${v.VulnerabilityID}, ${level}, in ${v.PkgName} ${v.InstalledVersion}${v.FixedVersion ? ` (fixed in ${v.FixedVersion})` : ''}`,
+            // In one more program it is new, even when another one had it. Some paths name the version.
+            key: `${v.VulnerabilityID}\0${v.PkgName}\0${where.replaceAll(v.InstalledVersion, '')}`,
+            place: `${v.PkgName} ${where}`.trim(),
+            detail: `${subject} has ${v.VulnerabilityID}, ${level}, in ${v.PkgName} ${v.InstalledVersion}${where ? ` of ${where}` : ''}${v.FixedVersion ? ` (fixed in ${v.FixedVersion})` : ''}`,
           };
         }),
       );
     };
     const news = introduced(found.base, found.head);
+    /** What `now` has and `before` had not, whatever the version of the package was. */
+    const add = (now: readonly Located[], before: readonly Located[]) => {
+      const known = new Set(before.map((b) => b.key));
+      const seen = new Set<string>();
+      for (const { key, ...f } of now) {
+        const one = `${key}\0${f.place}`;
+        if (known.has(key) || seen.has(one)) continue;
+        seen.add(one);
+        news.push(f);
+      }
+    };
     for (const image of added.slice(0, limit)) {
-      const now = await vulnerabilities(image);
+      const now = await vulnerabilities(image, declaredIn.get(image) ?? [], { image });
       if (typeof now === 'string') return unavailable(NAME, `image ${image}: ${now}`, config.evidence);
       const replaced = [...images.base].filter(
         (i) => repository(i) === repository(image) && !images.head.has(i),
       );
       const before: Located[] = [];
       for (const i of replaced) {
-        const old = await vulnerabilities(i);
+        const old = await vulnerabilities(i, [], { image: i });
         // The old image may be gone from its registry: then everything in the new one counts.
         if (typeof old === 'string') notes.push(`the replaced image ${i} could not be scanned to compare`);
         else before.push(...old);
       }
-      const known = new Set(before.map((b) => b.key));
-      const seen = new Set<string>();
-      news.push(
-        ...now
-          .filter((v) => !known.has(v.key) && !seen.has(v.key) && seen.add(v.key))
-          .map(({ id, subject, files, severity: s, detail }) => ({
-            id,
-            subject,
-            ...(files ? { files } : {}),
-            severity: s,
-            detail,
-          })),
-      );
+      add(now, before);
+    }
+    if (builds.length) {
+      const problem = await withScratch(opts, async (dir) => {
+        const run = `software-factory-scan-${randomUUID().slice(0, 12)}`;
+        const no = await cannotBuild(join(dir, 'probe'), `${run}:probe`, opts);
+        if (no) return `images cannot be built here: ${no}`;
+        const work = join(dir, 'work');
+        await mkdir(work);
+        await chmod(work, 0o777); // the scanner may be another user than the factory
+        await exportCommit(range.repoPath, range.head, join(dir, 'head'));
+        let exported = false;
+        let n = 0;
+        const scanned = async (b: ImageBuild, side: 'base' | 'head') => {
+          const tar = join(dir, `${n}.tar`);
+          const r = await buildImage(b, { ...opts, root: join(dir, side), tag: `${run}:${n++}`, tar });
+          if (!('tar' in r)) return r;
+          const found = await vulnerabilities(b.subject, [b.dockerfile], { tar, tmp: work });
+          await rm(tar, { force: true });
+          return typeof found === 'string' ? { unavailable: found } : { found };
+        };
+        for (const b of builds) {
+          const now = await scanned(b, 'head');
+          if ('unavailable' in now) return `${b.subject}: ${now.unavailable}`;
+          const old =
+            plans.base.builds.find((x) => x.subject === b.subject) ??
+            (!b.composed && base.has(b.dockerfile) ? b : undefined);
+          if (old && !exported) {
+            await exportCommit(range.repoPath, range.base, join(dir, 'base'));
+            exported = true;
+          }
+          const before = old ? await scanned(old, 'base') : undefined;
+          if ('failed' in now) {
+            if (before && 'failed' in before)
+              notes.push(`${b.subject} cannot be built, as before the change`);
+            else
+              news.push({
+                id: 'image-build-failed',
+                subject: b.subject,
+                files: [b.dockerfile],
+                severity: 'high',
+                detail: `image-build-failed, high: ${b.subject} cannot be built, so nobody can say what is in it: ${now.failed}`,
+              });
+            continue;
+          }
+          if (before && !('found' in before))
+            notes.push(`${b.subject} as it was before the change could not be scanned to compare`);
+          add(now.found, before && 'found' in before ? before.found : []);
+        }
+        return null;
+      });
+      if (problem) return unavailable(NAME, problem, config.evidence);
     }
     config.evidence.stdoutTail = redactSecrets(
       news
@@ -358,7 +509,7 @@ export async function scanInfrastructure(
         .join('\n')
         .slice(0, 6000),
     );
-    return { status: 'ok', introduced: news, notes, evidence: config.evidence };
+    return { status: 'ok', introduced: news, notes, remarks, evidence: config.evidence };
   } catch (e) {
     return unavailable(NAME, (e as Error).message);
   }

@@ -14,3 +14,4 @@ export * from './quality.js';
 export * from './delivery.js';
 export * from './maintenance.js';
 export * from './skills.js';
+export * from './accepted-finding.js';

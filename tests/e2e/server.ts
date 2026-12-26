@@ -3,6 +3,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { GateResult } from '@factory/contracts';
 import { DEMO_MOCK_SCRIPT, MockAgentProvider, type MockScript } from '@factory/mock-provider';
 import { InMemoryFactoryStore } from '@factory/orchestration';
 import { git } from '@factory/workspace-manager';
@@ -61,6 +62,32 @@ const container = createContainer(
   },
 );
 await container.service.createProject({ name: 'E2E line', repositoryPath: repo }, 'e2e');
+// What the image scan of a real project would report: there is no Docker here.
+container.bus.subscribe((e) => {
+  const { taskId } = e;
+  if (e.type !== 'task.transitioned' || e.payload.to !== 'READY' || !taskId) return;
+  const finding = (n: string, place: string) => ({
+    scan: 'infrastructure' as const,
+    fingerprint: n.repeat(16),
+    id: `CVE-2026-${n}`,
+    subject: 'postgres:16-alpine',
+    severity: 'critical' as const,
+    detail: `postgres:16-alpine has CVE-2026-${n}, critical, in stdlib v1.24.6 of ${place} (fixed in 1.24.13)`,
+  });
+  const results: GateResult[] = [
+    {
+      gate: 'E',
+      status: 'FAILED',
+      summary: 'security — infrastructure scan: 2 new findings',
+      blocking: true,
+      evidence: [],
+      findings: [finding('1', 'usr/local/bin/gosu'), finding('2', 'usr/local/bin/other')],
+    },
+  ];
+  void container.store.getTask(taskId).then((t) => {
+    if (t?.title === 'Known finding') return container.store.saveGateResults(taskId, 1, 0, results);
+  });
+});
 const app = await createApp(container, { logger: false, dashboardDir: resolve('apps/web/dist') });
 await app.listen(port, '127.0.0.1');
 container.worker.start();

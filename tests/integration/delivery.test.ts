@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Delivery } from '@factory/contracts';
@@ -270,6 +270,87 @@ describe.each(stores)('releases and staging: %s', (_n, make) => {
       stderrTail: expect.stringContaining('setup command: executable "bash" is not on the gate allowlist'),
     });
     await expect(h.delivery.approve(r.id, 'lead')).rejects.toThrow(/setup command deny/);
+  });
+
+  it('an accepted finding stays in the evidence of a task and of a release; others still block', async () => {
+    vi.stubEnv('PATH', `${dirname(docker)}${delimiter}${process.env.PATH}`);
+    const until = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const reason = 'The template function is never used';
+    try {
+      const h = await setup();
+      const off = { mode: 'off' as const, minSeverity: 'high' as const };
+      await h.service.updateProject(
+        h.projectId,
+        {
+          scanners: {
+            dependencies: { mode: 'block', minSeverity: 'high' },
+            staticAnalysis: off,
+            infrastructure: { ...off, buildImages: true },
+          },
+        },
+        'me',
+      );
+      // Not mentioned: not changed.
+      await h.service.updateProject(
+        h.projectId,
+        {
+          scanners: {
+            dependencies: { mode: 'block', minSeverity: 'high' },
+            staticAnalysis: off,
+            infrastructure: off,
+          },
+        },
+        'me',
+      );
+      expect((await h.service.getProject(h.projectId)).scanners.infrastructure.buildImages).toBe(true);
+      const lock = (v: string) => JSON.stringify({ packages: { 'node_modules/lodash': { version: v } } });
+      await commit(h, { 'package-lock.json': lock('4.17.15') }, 'add lodash');
+      const first = await h.delivery.create(h.projectId, 'lead');
+      await work(h);
+      await expect(h.delivery.approve(first.id, 'lead')).rejects.toThrow(/CVE-2021-23337/);
+      const { evidence } = await h.delivery.get(first.id);
+      const [finding, ...rest] = evidence!.gates.flatMap((g) => g.findings ?? []);
+      expect(rest).toEqual([]);
+      const accept = (over: object = {}) =>
+        h.service.acceptFinding(h.projectId, 'ana', {
+          releaseId: first.id,
+          fingerprint: finding!.fingerprint,
+          reason,
+          until,
+          ...over,
+        });
+      await expect(accept({ fingerprint: '0'.repeat(16) })).rejects.toThrow(/reports no finding/);
+      await expect(accept({ until: '2020-01-01' })).rejects.toThrow(/between today and/);
+      await expect(accept({ until: '2099-01-01' })).rejects.toThrow(/between today and/);
+      await expect(accept({ reason: 'ok' })).rejects.toThrow();
+      const { accepted } = await accept();
+      await h.delivery.reject(first.id, 'lead', null);
+
+      const second = await h.delivery.create(h.projectId, 'lead');
+      await work(h);
+      const r = await h.delivery.approve(second.id, 'lead');
+      const said = `accepted by ana until ${until}: ${reason}`;
+      expect(r.readiness.find((c) => c.check === 'Security')).toMatchObject({
+        status: 'note',
+        detail: expect.stringContaining(said),
+      });
+      expect((await h.service.projectReport(h.projectId)).decisions.map((d) => d.what)).toContain(
+        'accepted a scanner finding',
+      );
+
+      // Accepted once more, it is still one decision. Withdrawn, it blocks again.
+      const again = await accept({ reason: 'Still never used anywhere' });
+      const all = await h.service.listAcceptedFindings(h.projectId);
+      expect(all).toEqual([again]);
+      expect(again.accepted.id).not.toBe(accepted.id);
+      await h.service.withdrawAcceptedFinding(h.projectId, again.accepted.id, 'ana');
+      await expect(h.service.withdrawAcceptedFinding(h.projectId, again.accepted.id, 'ana')).rejects.toThrow(
+        /no accepted finding/,
+      );
+      expect(await h.service.listAcceptedFindings(h.projectId)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('deploys an approved release, and goes back by itself when the next one is unhealthy', async () => {

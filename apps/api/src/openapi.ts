@@ -6,6 +6,7 @@ import {
   ProjectCreateSchema,
   ProjectUpdateSchema,
   ModelSettingsSchema,
+  AcceptFindingInputSchema,
   KnowledgeCreateSchema,
   KnowledgeUpdateSchema,
   TaskGraphCreateSchema,
@@ -303,6 +304,14 @@ export function openApiDocument() {
     ],
     ['put', '/tasks/{id}/planning', 'Choose how a task is planned, before it runs', TaskPlanningSchema],
     ['post', '/tasks/{id}/accept-tests', 'Accept the named weakened tests, with a reason', Given],
+    ['get', '/projects/{id}/accepted-findings', 'Scanner findings a person accepted, each until its date'],
+    [
+      'post',
+      '/projects/{id}/accepted-findings',
+      'Accept one finding of a task or a release, with a reason and a last day',
+      AcceptFindingInputSchema,
+    ],
+    ['delete', '/projects/{id}/accepted-findings/{finding}', 'Let an accepted finding count again'],
     ['get', '/specifications/{id}/design', 'Diagrams, OpenAPI and the whole design as Markdown'],
     [
       'get',
@@ -367,7 +376,11 @@ export function openApiDocument() {
       path,
       description,
       request: {
-        ...(path.includes('{id}') ? { params: id } : {}),
+        ...(path.includes('{finding}')
+          ? { params: id.extend({ finding: z.string() }) }
+          : path.includes('{id}')
+            ? { params: id }
+            : {}),
         ...(body ? { body: json(body) } : {}),
       },
       responses: ok,

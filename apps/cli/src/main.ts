@@ -169,9 +169,14 @@ const scanOptions = (c: Command) =>
     .addOption(
       new Option(
         '--scan-infrastructure <mode>',
-        'check Docker, Kubernetes and Terraform files, and the base images they name (Trivy)',
+        'check Docker, Kubernetes and Terraform files, and the images they use (Trivy)',
       ).choices(SCAN_MODES),
     )
+    .option(
+      '--build-images',
+      'infrastructure scan: build the images a change defines and scan those. Runs the Dockerfile an agent wrote, with a network, before you approve it',
+    )
+    .option('--no-build-images', 'infrastructure scan: go by the base images a Dockerfile names')
     .addOption(
       new Option(
         '--scan-min-severity <level>',
@@ -183,9 +188,11 @@ interface ScanFlags {
   scanCode?: string;
   scanInfrastructure?: string;
   scanMinSeverity?: string;
+  buildImages?: boolean;
 }
 const anyScan = (o: ScanFlags) =>
-  !!(o.scanDependencies || o.scanCode || o.scanInfrastructure || o.scanMinSeverity);
+  !!(o.scanDependencies || o.scanCode || o.scanInfrastructure || o.scanMinSeverity) ||
+  o.buildImages !== undefined;
 const SCANS_OFF = {
   infrastructure: { mode: 'off', minSeverity: 'high' },
   dependencies: { mode: 'off', minSeverity: 'high' },
@@ -199,6 +206,7 @@ const scannersFrom = (o: ScanFlags, current: Json) =>
           infrastructure: {
             mode: o.scanInfrastructure ?? current.infrastructure.mode,
             minSeverity: o.scanMinSeverity ?? current.infrastructure.minSeverity,
+            ...(o.buildImages === undefined ? {} : { buildImages: o.buildImages }),
           },
           dependencies: {
             mode: o.scanDependencies ?? current.dependencies.mode,
@@ -294,7 +302,7 @@ project
     );
   });
 const scansText = (p: Json) =>
-  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity}) infrastructure-scan=${p.scanners.infrastructure.mode}(${p.scanners.infrastructure.minSeverity})`;
+  `dependency-scan=${p.scanners.dependencies.mode}(${p.scanners.dependencies.minSeverity}) code-scan=${p.scanners.staticAnalysis.mode}(${p.scanners.staticAnalysis.minSeverity}) infrastructure-scan=${p.scanners.infrastructure.mode}(${p.scanners.infrastructure.minSeverity})${p.scanners.infrastructure.buildImages ? ' builds-images' : ''}`;
 const num = (v: string) => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new Error(`expected a positive number, got ${v}`);
@@ -337,6 +345,84 @@ scanOptions(project.command('update <id>'))
       );
     },
   );
+const finding = program
+  .command('finding')
+  .description('Scanner findings a gate reported, and the ones a person decided to live with');
+/** The open findings of the last gates of a task, or of a release. */
+const openFindings = async (o: {
+  task?: string;
+  release?: string;
+}): Promise<{ projectId: string; findings: Json[] }> => {
+  if (!o.task === !o.release) throw new Error('name either --task or --release');
+  if (o.release) {
+    const r = await client().get<Json>(`/releases/${o.release}`);
+    return {
+      projectId: r.projectId,
+      findings: (r.evidence?.gates ?? []).flatMap((g: Json) => g.findings ?? []),
+    };
+  }
+  const { task: t, gates } = await client().get<Json>(`/tasks/${o.task}`);
+  const last = gates.at(-1);
+  return {
+    projectId: t.projectId,
+    findings: gates
+      .filter((g: Json) => g.runNumber === last.runNumber && g.cycle === last.cycle)
+      .flatMap((g: Json) => g.result.findings ?? []),
+  };
+};
+finding
+  .command('list')
+  .description('What stops a task or a release, or with --project what was accepted')
+  .option('--task <id>')
+  .option('--release <id>')
+  .option('--project <id>')
+  .action(async (o: { task?: string; release?: string; project?: string }) => {
+    if (o.project) {
+      const all = await client().get<Json[]>(`/projects/${o.project}/accepted-findings`);
+      out(all, () => {
+        for (const f of all)
+          console.log(
+            `${f.accepted.id}  until ${f.accepted.until}, by ${f.accepted.by}: ${f.accepted.reason}\n  ${f.detail}`,
+          );
+      });
+      return;
+    }
+    const { findings } = await openFindings(o);
+    out(findings, () => {
+      for (const f of findings) console.log(`${f.fingerprint}  ${f.detail}`);
+    });
+  });
+finding
+  .command('accept <fingerprint>')
+  .description('Live with exactly this finding until a date. Everything else still blocks')
+  .option('--task <id>', 'the task that reported it')
+  .option('--release <id>', 'the release that reported it')
+  .requiredOption('--reason <text>', 'why it is acceptable; shown in every approval and release')
+  .requiredOption('--until <date>', 'last day it holds, YYYY-MM-DD, at most a year from now')
+  .action(
+    async (fingerprint: string, o: { task?: string; release?: string; reason: string; until: string }) => {
+      const { projectId } = await openFindings(o);
+      const f = await client().post<Json>(`/projects/${projectId}/accepted-findings`, {
+        ...(o.task ? { taskId: o.task } : { releaseId: o.release }),
+        fingerprint,
+        reason: o.reason,
+        until: o.until,
+      });
+      out(f, () =>
+        console.log(
+          `${f.id} in ${f.subject} is accepted until ${f.accepted.until}. It counts from the next run: ${o.task ? 'retry the task' : 'prepare the release again'}.`,
+        ),
+      );
+    },
+  );
+finding
+  .command('withdraw <id>')
+  .description('Let an accepted finding count again')
+  .requiredOption('--project <id>')
+  .action(async (id: string, o: { project: string }) => {
+    const r = await client().delete<Json>(`/projects/${o.project}/accepted-findings/${id}`);
+    out(r, () => console.log('It counts again from the next run of the gates.'));
+  });
 project
   .command('quality <id>')
   .description('Show the quality policy as JSON, or replace parts of it (and the gate commands) from a file')
@@ -1049,7 +1135,7 @@ maintain
         r.findings.map(({ scan, severity, id: f, subject }: Json) => ({ scan, severity, id: f, subject })),
       );
       for (const p of r.problems) console.log(`${p.scan} did not run: ${p.reason}`);
-      for (const n of r.notes) console.log(n);
+      for (const n of [...r.notes, ...r.remarks]) console.log(n);
     });
     if (r.problems.length) process.exitCode = EXIT.TASK_NOT_SUCCESSFUL;
   });

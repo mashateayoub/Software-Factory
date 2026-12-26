@@ -453,6 +453,7 @@ export class TaskMerge {
       sandbox: this.project.sandbox,
       // What the merge adds to the target, which moved since the change was scanned.
       scanners: this.project.scanners,
+      acceptedFindings: await this.deps.store.listAcceptedFindings(this.project.id),
       change: { repoPath: path, base: `${mergeSha}^1`, head: mergeSha },
       scannerCacheDir: join(this.deps.artifactRoot, '_scanners'),
       quality: this.project.quality,

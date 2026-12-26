@@ -156,6 +156,12 @@ $F prompts diff review.rubric 1 2
 # Security scans of each change: off (default), warn or block; only new problems count (ADR 0018).
 # The dependency scan sends package names and versions to api.osv.dev. Semgrep runs offline.
 $F project update $P --scan-dependencies block --scan-code warn --scan-min-severity high
+# Build the project's images and scan the result. This runs Dockerfiles before approval, with a network (ADR 0018).
+$F project update $P --scan-infrastructure block --build-images
+# Accept one finding that cannot be fixed, until a date. It stays visible, and everything else still blocks.
+$F finding list --task $T                 # what stops it, each with a fingerprint
+$F finding accept <fingerprint> --task $T --reason "gosu never opens a TLS connection" --until 2027-03-26
+$F finding list --project $P              # what was accepted; `finding withdraw` lets it count again
 
 # Several tasks with dependencies at once (cycles are rejected), auto-run and a budget
 $F task graph plan.json --project $P      # {"tasks":[{"ref":"api",...,"dependsOn":["db"]}, ...]}

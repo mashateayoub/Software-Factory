@@ -206,6 +206,37 @@ test('a check that failed on the pull request is shown with the end of its log',
   await expect(log).toBeVisible();
 });
 
+test('one finding of a scan is accepted with a reason and a date, seen in the project, and withdrawn', async ({
+  page,
+}) => {
+  await page.request.post('/tasks', {
+    data: { projectId: await projectId(page), ...spec('Known finding', 'known-finding') },
+  });
+  await card(page, 'Backlog', 'Known finding').click();
+  const sheet = page.getByRole('dialog', { name: 'Known finding' });
+  const findings = sheet.getByRole('region', { name: 'Scanner findings' });
+  await expect(findings.getByRole('listitem')).toHaveCount(2);
+  await findings.getByRole('button', { name: 'Accept CVE-2026-1 in postgres:16-alpine' }).click();
+  await findings.getByLabel('Why this is acceptable').fill('gosu never opens a TLS connection');
+  await expect(findings.getByLabel('Last day')).not.toHaveValue('');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/accept.png` });
+  await findings.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(findings.getByText(/Accepted by .* gosu never opens a TLS connection/)).toBeVisible();
+  // The other one still needs a decision of its own.
+  await expect(findings.getByRole('button', { name: /^Accept CVE-2026-2/ })).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/accepted.png` });
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Maintain' }).click();
+  await page.getByRole('tab', { name: 'Security' }).click();
+  const list = page.getByRole('list', { name: 'Accepted findings' });
+  await expect(list).toContainText('gosu never opens a TLS connection');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/list.png` });
+  await list.getByRole('button', { name: /^Withdraw CVE-2026-1/ }).click();
+  await expect(list).toHaveCount(0);
+});
+
 test('project settings: budget and auto-run', async ({ page }) => {
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Project settings' }).click();
@@ -252,11 +283,20 @@ test('project settings: security scans are saved and shown again', async ({ page
   expect(saved.scanners).toEqual({
     dependencies: { mode: 'block', minSeverity: 'medium' },
     staticAnalysis: { mode: 'off', minSeverity: 'high' },
-    infrastructure: { mode: 'off', minSeverity: 'high' },
+    infrastructure: { mode: 'off', minSeverity: 'high', buildImages: false },
   });
 
   dialog = await open();
   await expect(dialog.getByRole('combobox', { name: 'Dependency scan', exact: true })).toContainText('Block');
+  // Building runs what an agent wrote: it is a choice of its own, and says what it does.
+  const build = dialog.getByRole('switch', { name: 'Build images and scan the result' });
+  await expect(build).toHaveCount(0);
+  await choose('Infrastructure scan', 'Warn');
+  await expect(build).not.toBeChecked();
+  await expect(
+    dialog.getByText(/Dockerfile an agent wrote, with a network, before you approve/),
+  ).toBeVisible();
+  await choose('Infrastructure scan', 'Off');
   await choose('Dependency scan', 'Off'); // other tests run where Docker is not available
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);

@@ -86,6 +86,34 @@ describe('gate E scanners in the workflow (ADR 0018)', () => {
     });
   });
 
+  it('a person accepts the one finding that stops a task, and the approver sees it', async () => {
+    const h = await harness(['4.17.15']);
+    await scanDeps(h, 'block');
+    const t = await task(h);
+    expect((await h.service.runNow(t.id)).state).toBe('BLOCKED');
+    const finding = (await h.service.taskDetail(t.id)).gates.at(-1)!.result.findings![0]!;
+    expect(finding).toMatchObject({ id: 'GHSA-35jh-r3h4-6jhm', subject: 'lodash' });
+    const until = new Date().toISOString().slice(0, 10); // holds today
+    const input = {
+      taskId: t.id,
+      fingerprint: finding.fingerprint,
+      reason: 'Not reachable from here',
+      until,
+    };
+    await h.service.acceptFinding(h.projectId, 'ana', input);
+    const other = await harness([]);
+    await expect(other.service.acceptFinding(other.projectId, 'ana', input)).rejects.toThrow(/not found/);
+
+    await h.service.retryTask(t.id, 'ana');
+    expect((await h.service.runNow(t.id)).state).toBe('APPROVAL_PENDING');
+    const approval = (await h.service.taskDetail(t.id)).approvals.at(-1)!;
+    expect(approval.evidence.gates).toContainEqual({
+      gate: 'E',
+      status: 'WARNING',
+      summary: expect.stringMatching(/lodash 4\.17\.15 .* accepted by ana until .*: Not reachable from here/),
+    });
+  });
+
   it('a required scanner that cannot run retries the job without asking an agent to repair anything', async () => {
     const h = await harness(['4.17.21']);
     await scanDeps(h, 'block');
