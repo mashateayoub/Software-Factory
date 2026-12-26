@@ -62,6 +62,26 @@ describe('gate E: images as they are built', () => {
     expect(ids(r)).toEqual(['CVE-8']);
   });
 
+  it('the same problem in one more program is new; an update of the package that has it is not', async () => {
+    const old = 'FROM img:1\nRUN add CVE-7 tar /a/tar-1.dist/x\n';
+    const more = await scan(true, { Dockerfile: old }, { Dockerfile: `${old}RUN add CVE-7 tar /b/tar\n` });
+    expect(more.introduced.map((f) => f.place)).toEqual(['tar /b/tar']);
+    const updated = { Dockerfile: 'FROM img:1\nRUN add CVE-7 tar /a/tar-2.dist/x 2\n' };
+    expect(ids(await scan(true, { Dockerfile: old }, updated))).toEqual([]);
+  });
+
+  it('a changed file that is copied into an image is scanned, although its Dockerfile is the same', async () => {
+    const files = { 'app/Dockerfile': 'FROM img:1\nCOPY extra /\n', 'app/extra': 'fine\n', 'b.txt': '1' };
+    const change = { 'app/extra': 'RUN add CVE-9 lib /lib\n' };
+    expect(ids(await scan(true, files, change))).toEqual(['CVE-9']);
+    expect(ids(await scan(false, files, change))).toEqual([]);
+    // Compose names the folder: what is outside it cannot get into the image.
+    const composed = { ...files, 'compose.yml': 'services: {web: {build: app}}\n' };
+    expect(ids(await scan(true, composed, change))).toEqual(['CVE-9']);
+    const outside = await scan(true, composed, { 'b.txt': '2' });
+    expect(outside.evidence.stdoutTail).toContain('no infrastructure file changed');
+  });
+
   it('Compose says how an image is built, also when only the Dockerfile changed', async () => {
     const compose =
       'services:\n  web: {image: web:1, build: {context: ., dockerfile: docker/web.Dockerfile}}\n  db: {image: img:old}\n';

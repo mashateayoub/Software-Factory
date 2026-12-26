@@ -33,7 +33,7 @@ Gate E scanned changes for secrets only. The documentation said other scanners c
 The image scan blocked a task of the reference application for problems the project did not ship or could not change: base images of build-only stages, tools the Dockerfile deletes, and a binary inside `postgres:16-alpine`. The only way on was to turn the whole scan to warn.
 
 - **Images of build-only stages are not scanned.** An image counts when the final image, or a target that Compose builds, is based on it. The result names the ones left out. Files copied out of a build stage are therefore only looked at when the image is built (next point).
-- **A project can have its images built and the result scanned** (`--build-images`). The factory exports the commit to a scratch folder, builds the images the change affects and the same images of the baseline, scans both with Trivy, and removes them. What the Dockerfile deletes is then no finding, and what it installs is one.
+- **A project can have its images built and the result scanned** (`--build-images`). The factory exports the commit to a scratch folder, builds the images the change affects and the same images of the baseline, scans both with Trivy, and removes them. A changed file in the folder of an image is enough, because the image can contain it. What the Dockerfile deletes is then no finding, and what it installs is one.
 - **An image that cannot be built is a finding (high)**, unless it could not be built before the change either. A registry or network that does not answer is a scan that did not happen, as above.
 - **Not everything is built.** Services that need secrets, SSH, further build contexts, an inline Dockerfile or a folder set by a variable are scanned by the names in their files, and the result says so. A build never reads outside the repository.
 - **A person can accept one finding**, with a reason and a date at most a year ahead. It is matched by scan, advisory, package and place, so the same advisory in another binary still blocks. It stays in every gate result, approval, release and report, the gate is never better than a warning, and it blocks again after the date. It can be withdrawn at any time. Leaked secrets cannot be accepted.
@@ -41,6 +41,6 @@ The image scan blocked a task of the reference application for problems the proj
 ### Consequences
 
 - **Building is off by default, because it runs the Dockerfile of a change before a person has approved it.** The steps run in Docker's build containers, without extra rights, secrets or the repository's history. They do have a network, because most builds install packages, and that can include the local network of this computer. Turn it on for projects whose agents you trust with that.
-- Building takes time on each gate run, and Docker keeps its build cache on disk.
+- Building takes time on each gate run (with the Dockerfile at the top of the repository, for almost every change), and Docker keeps its build cache on disk.
 - It does not work behind the Docker guard (ADR 0027), which refuses builds. The scan is then unavailable: a warning, or a block in block mode. Run the API on the host for such projects.
 - Accepting does not restart the task. The person retries it, and the gates run again.

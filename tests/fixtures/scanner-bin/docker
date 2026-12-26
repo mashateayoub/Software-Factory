@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 const image = args.find((a) => /gitleaks|osv-scanner:|semgrep\/semgrep|trivy/.test(a)) ?? '';
 if (['build', 'save', 'image'].includes(args[0]) && !image) {
   // An image that is built is the text of its Dockerfile and of the file `extra` in its context. Every
-  // `RUN add <id> <package> <path>` puts a vulnerable package into it.
+  // `RUN add <id> <package> <path> [version]` puts a vulnerable package into it.
   const value = (name) => args[args.indexOf(name) + 1];
   const store = (tag) => join(tmpdir(), `stand-in-${tag.replace(/\W/g, '_')}`);
   if (args[0] === 'build') {
@@ -55,11 +55,11 @@ if (['build', 'save', 'image'].includes(args[0]) && !image) {
   process.stdout.write(JSON.stringify(leaks), () => process.exit(leaks.length ? 1 : 0));
 } else if (image.includes('trivy') && args.includes('--input')) {
   const tar = readFileSync(/source=([^,]+),target=\/image\.tar/.exec(args.join(' '))[1], 'utf8');
-  const Results = [...tar.matchAll(/^RUN add (\S+) (\S+) (\S+)/gm)].map((m) => ({
+  const Results = [...tar.matchAll(/^RUN add (\S+) (\S+) (\S+)(?: (\S+))?/gm)].map((m) => ({
     Target: 'Node.js',
     Class: 'lang-pkgs',
     Vulnerabilities: [
-      { VulnerabilityID: m[1], PkgName: m[2], PkgPath: m[3], InstalledVersion: '1', Severity: 'CRITICAL' },
+      { VulnerabilityID: m[1], PkgName: m[2], PkgPath: m[3], InstalledVersion: m[4] ?? '1', Severity: 'CRITICAL' },
     ],
   }));
   process.stdout.write(JSON.stringify({ SchemaVersion: 2, Results }));

@@ -264,13 +264,13 @@ export async function scanInfrastructure(
       [...t.values()].filter(
         (f) => isInfrastructure(f.path) && base.get(f.path)?.oid !== head.get(f.path)?.oid,
       );
-    if (!pick(head).length)
-      return {
-        status: 'ok',
-        introduced: [],
-        notes: [],
-        evidence: emptyEvidence(NAME, 'no infrastructure file changed'),
-      };
+    const nothing: ScanOutcome = {
+      status: 'ok',
+      introduced: [],
+      notes: [],
+      evidence: emptyEvidence(NAME, 'no infrastructure file changed'),
+    };
+    if (!pick(head).length && !opts.buildImages) return nothing;
     const composeFiles = (t: Tree) =>
       [...t.values()].filter((f) => isInfrastructure(f.path) && isCompose(f.path));
     const contents = await readBlobs(
@@ -285,6 +285,39 @@ export async function scanInfrastructure(
         new Set(t.keys()),
       );
     const plans = { base: planOf(base), head: planOf(head) };
+    const notes: string[] = [];
+    const remarks: string[] = [];
+    const builds: ImageBuild[] = [];
+    if (opts.buildImages) {
+      const changed = (path: string) => base.get(path)?.oid !== head.get(path)?.oid;
+      const same = (a: ImageBuild, b: ImageBuild) => JSON.stringify(a) === JSON.stringify(b);
+      const { builds: known, skipped } = plans.head;
+      const redefined = (b: ImageBuild) =>
+        changed(b.dockerfile) || (b.composed && !plans.base.builds.some((x) => same(x, b)));
+      // Whatever is in the folder of a build can be copied into the image, a program for example.
+      const paths = [...new Set([...base.keys(), ...head.keys()])].filter(changed);
+      const affected = (b: ImageBuild) =>
+        b.contexts.some((dir) => paths.some((p) => dir === '.' || p.startsWith(`${dir}/`)));
+      const all = [
+        ...known,
+        ...[...head.values()]
+          .filter((f) => isInfrastructure(f.path) && isDockerfile(f.path))
+          .filter((f) => ![...known, ...skipped].some((b) => b.dockerfile === f.path))
+          .map((f) => plainBuild(f.path)),
+      ];
+      // The ones whose own definition changed come first: there is a limit.
+      builds.push(...all.filter(redefined), ...all.filter((b) => !redefined(b) && affected(b)));
+      for (const s of skipped)
+        ((s.dockerfile && changed(s.dockerfile)) || !plans.base.skipped.some((x) => x.why === s.why)
+          ? notes
+          : remarks
+        ).push(s.why);
+      notes.push(
+        ...builds.splice(limit).map((b) => `${b.subject} was not scanned (only ${limit} at a time)`),
+      );
+    }
+    if (!pick(head).length && !builds.length) return { ...nothing, remarks };
+
     const found = { base: [] as Located[], head: [] as Located[] };
     for (const [side, files] of [
       ['base', pick(base)],
@@ -323,31 +356,6 @@ export async function scanInfrastructure(
           detail: `${m.ID}, ${level}, at ${path}${line ? `:${line}` : ''}: ${m.Title}`,
         });
       }
-    }
-
-    const notes: string[] = [];
-    const remarks: string[] = [];
-    const changed = (path: string) => base.get(path)?.oid !== head.get(path)?.oid;
-    const same = (a: ImageBuild, b: ImageBuild) => JSON.stringify(a) === JSON.stringify(b);
-    const builds: ImageBuild[] = [];
-    if (opts.buildImages) {
-      const known = plans.head.builds;
-      builds.push(
-        ...known.filter((b) => changed(b.dockerfile) || !plans.base.builds.some((x) => same(x, b))),
-        ...pick(head)
-          .filter((f) => isDockerfile(f.path))
-          .filter((f) => ![...known, ...plans.head.skipped].some((b) => b.dockerfile === f.path))
-          .map((f) => plainBuild(f.path)),
-      );
-      notes.push(
-        ...plans.head.skipped
-          .filter(
-            (s) =>
-              (s.dockerfile && changed(s.dockerfile)) || !plans.base.skipped.some((x) => x.why === s.why),
-          )
-          .map((s) => s.why),
-        ...builds.splice(limit).map((b) => `${b.subject} was not scanned (only ${limit} at a time)`),
-      );
     }
 
     const images = { base: new Set<string>(), head: new Set<string>() };
@@ -409,7 +417,8 @@ export async function scanInfrastructure(
             subject,
             files,
             severity: level,
-            key: `${v.VulnerabilityID}\0${v.PkgName}`,
+            // In one more program it is new, even when another one had it. Some paths name the version.
+            key: `${v.VulnerabilityID}\0${v.PkgName}\0${where.replaceAll(v.InstalledVersion, '')}`,
             place: `${v.PkgName} ${where}`.trim(),
             detail: `${subject} has ${v.VulnerabilityID}, ${level}, in ${v.PkgName} ${v.InstalledVersion}${where ? ` of ${where}` : ''}${v.FixedVersion ? ` (fixed in ${v.FixedVersion})` : ''}`,
           };
