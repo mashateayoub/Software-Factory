@@ -77,6 +77,7 @@ export const FACTORY_EVENT_TYPES = [
   'project.restored',
   'housekeeping.cleaned',
   'workflow.completed',
+  'cause.labelled',
 ] as const;
 export const FactoryEventTypeSchema = z.enum(FACTORY_EVENT_TYPES);
 export type FactoryEventType = z.infer<typeof FactoryEventTypeSchema>;

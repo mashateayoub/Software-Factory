@@ -10,6 +10,7 @@ import {
   StoredScannersSchema,
   SchedulingSchema,
   type AcceptedFinding,
+  type CauseLabel,
   type AgentExecutionResult,
   type Deployment,
   type DeploymentState,
@@ -27,7 +28,16 @@ import {
   type TaskState,
   type Waiting,
 } from '@factory/contracts';
-import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
+import {
+  OUTCOME_EVENTS,
+  REPOSITORY_AUTHOR,
+  reviewFact,
+  seedAction,
+  type EventFact,
+  type ExecutionFact,
+  type OutcomeFacts,
+  type TaskFact,
+} from '@factory/domain';
 import {
   assertChangeable,
   editedRelease,
@@ -1280,6 +1290,85 @@ export class PrismaFactoryStore implements FactoryStore {
       where: { ownerId_runNumber: { ownerId, runNumber } },
     });
     return row.pins as PromptPins;
+  }
+
+  async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      this.prisma.causeLabel.createMany({
+        data: labels.map((l) => ({ ...l, createdAt: new Date(l.createdAt) })),
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async listCauseLabels(taskId: string): Promise<CauseLabel[]> {
+    const rows = await this.prisma.causeLabel.findMany({ where: { taskId }, orderBy: { createdAt: 'asc' } });
+    return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }) as CauseLabel);
+  }
+
+  /** Read by PostgreSQL into small rows: texts, findings and logs never leave the database. */
+  async outcomeFacts(filter: { projectId?: string } = {}): Promise<OutcomeFacts> {
+    const project = (column: string) =>
+      filter.projectId ? Prisma.sql`AND ${Prisma.raw(column)} = ${filter.projectId}` : Prisma.empty;
+    const utc = (column: string) => Prisma.raw(`to_char(${column}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
+    const [tasks, executions, reviews, events] = await Promise.all([
+      this.prisma.$queryRaw<TaskFact[]>`
+        SELECT t.id::text, t."projectId"::text, t.key, t.title, t.kind, t.risk, t.role, t.state::text,
+               ${utc('t."createdAt"')} AS "createdAt",
+               (t.generated IS NOT NULL AND jsonb_typeof(t.generated) <> 'null') AS generated
+        FROM "Task" t WHERE true ${project('t."projectId"::text')} ORDER BY t."createdAt", t.id`,
+      this.prisma.$queryRaw<Array<Omit<ExecutionFact, 'tokens'> & { tokens: number | null }>>`
+        SELECT e.id::text, e."taskId"::text, e.provider, e."providerVersion" AS version, e.mode, e."runNumber",
+               e.cycle, e.status, e.result->'error'->>'code' AS "errorCode",
+               ${utc('e."startedAt"')} AS "startedAt",
+               e."costUsd"::float8 AS "costUsd",
+               CASE WHEN e."inputTokens" IS NULL AND e."outputTokens" IS NULL THEN NULL
+                    ELSE COALESCE(e."inputTokens", 0)::float8 + COALESCE(e."outputTokens", 0)
+                         -- Claude reports cached input apart; Codex counts it in its input.
+                         + CASE WHEN e.provider = 'claude-code'
+                                THEN COALESCE((e.result->'usage'->>'cachedInputTokens')::float8, 0) ELSE 0 END
+                    END AS tokens,
+               COALESCE(a.payload->>'model', e.result->'usage'->>'model') AS model,
+               a.payload->>'effort' AS effort,
+               COALESCE((SELECT array_agg((p->>'template') || '@' || (p->>'version') ORDER BY i)
+                         FROM jsonb_array_elements(CASE jsonb_typeof(e.prompts) WHEN 'array' THEN e.prompts ELSE '[]' END)
+                              WITH ORDINALITY AS x(p, i)
+                         WHERE p->>'version' IS NOT NULL), '{}') AS prompts
+        FROM "AgentExecution" e
+        LEFT JOIN "AuditEvent" a ON a."executionId" = e.id::text AND a.type = 'agent.execution.started'
+        WHERE e."taskId" IS NOT NULL ${project('e."projectId"::text')} ORDER BY e."startedAt", e.id`,
+      this.prisma.$queryRaw<
+        Array<{
+          taskId: string;
+          executionId: string;
+          runNumber: number;
+          cycle: number;
+          at: string;
+          findings: Parameters<typeof reviewFact>[1] | null;
+          verification: Parameters<typeof reviewFact>[2];
+        }>
+      >`
+        SELECT r."taskId"::text, r."executionId"::text, r."runNumber", r.cycle, ${utc('r."createdAt"')} AS at,
+               (SELECT jsonb_agg(jsonb_build_object('id', f->'id', 'severity', f->'severity', 'late', f->'late'))
+                FROM jsonb_array_elements(r.review->'findings') f) AS findings,
+               CASE jsonb_typeof(r.verification) WHEN 'array' THEN
+                 (SELECT jsonb_agg(jsonb_build_object('findingId', v->'findingId', 'verdict', v->'verdict'))
+                  FROM jsonb_array_elements(r.verification) v) END AS verification
+        FROM "Review" r JOIN "Task" t ON t.id = r."taskId"
+        WHERE true ${project('t."projectId"::text')} ORDER BY r."createdAt", r.id`,
+      this.prisma.$queryRaw<EventFact[]>`
+        SELECT a."taskId", a.type, ${utc('a.at')} AS at, a.actor, a.payload->>'to' AS "to",
+               CASE jsonb_typeof(a.payload->'newRun') WHEN 'number' THEN (a.payload->>'newRun')::int END AS "newRun",
+               a.payload->>'type' AS job
+        FROM "AuditEvent" a
+        WHERE a."taskId" IS NOT NULL AND a.type IN (${Prisma.join([...OUTCOME_EVENTS])})
+              ${project('a."projectId"')} ORDER BY a.seq`,
+    ]);
+    return {
+      tasks,
+      executions,
+      reviews: reviews.map(({ findings, verification, ...r }) => reviewFact(r, findings ?? [], verification)),
+      events,
+    };
   }
 
   async listAudit(filter: { taskId?: string; projectId?: string; limit?: number }) {

@@ -24,3 +24,5 @@ export * from './memory.js';
 export * from './housekeeping.js';
 export * from './report.js';
 export { nextWait } from './waiting.js';
+export * from './analyst.js';
+export * from './insights.js';

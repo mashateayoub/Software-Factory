@@ -38,6 +38,7 @@ import {
   findingRef,
   markLateFindings,
   planningFor,
+  roleForMode,
   transition,
   uncoveredTestTypes,
   unmetRequirements,
@@ -727,13 +728,7 @@ class TaskRun {
   }
 
   private roleFor(mode: ExecutionMode) {
-    return mode === 'review'
-      ? 'independent-reviewer'
-      : mode === 'plan'
-        ? 'technical-lead'
-        : mode === 'verify'
-          ? 'qa-engineer'
-          : this.task.role;
+    return roleForMode(mode, this.task.role);
   }
 
   private baseRequest(

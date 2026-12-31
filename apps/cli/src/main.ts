@@ -1634,6 +1634,99 @@ program
     );
   });
 
+// ---------- metrics and causes ----------
+const metricValue = (value: number | null, unit: string) => {
+  if (value === null) return '–';
+  if (unit === 'ratio') return `${(value * 100).toFixed(0)}%`;
+  if (unit === 'usd') return `$${value.toFixed(2)}`;
+  if (unit === 'ms') {
+    const min = value / 60_000;
+    if (min < 60) return `${min.toFixed(1)} min`;
+    return min < 2_880 ? `${(min / 60).toFixed(1)} h` : `${(min / 1_440).toFixed(1)} d`;
+  }
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+};
+const metricRows = (metrics: Json[]) =>
+  metrics.map((m) => ({
+    metric: m.id,
+    value: metricValue(m.value, m.unit),
+    n: m.n,
+    tasks: m.tasks,
+    note: m.coverage?.total > m.coverage?.known ? `${m.coverage.known} of ${m.coverage.total} reported` : '',
+  }));
+program
+  .command('metrics')
+  .description('Outcome metrics of the factory, with sample sizes (see docs/metrics.md)')
+  .option('--project <id>')
+  .option('--provider <id>')
+  .option('--mode <mode>')
+  .option('--role <role>')
+  .option('--kind <kind>')
+  .option('--risk <level>')
+  .option('--model <name>')
+  .option('--effort <level>')
+  .option('--prompt <template@version>')
+  .option('--from <time>', 'ISO time, inclusive')
+  .option('--to <time>', 'ISO time, exclusive')
+  .option('--by <dimension>', 'the same metrics for each project, provider, mode, …')
+  .option('--bucket <size>', 'add a trend: day, week or month')
+  .action(async (o: Record<string, string>) => {
+    const query = new URLSearchParams(o).toString();
+    const report = await client().get<Json>(`/metrics/outcomes${query ? `?${query}` : ''}`);
+    out(report, () => {
+      table(metricRows(report.metrics));
+      for (const s of report.slices ?? []) {
+        console.log(`\n${o.by}: ${s.label}`);
+        table(metricRows(s.metrics));
+      }
+      for (const m of o.bucket ? report.metrics : []) {
+        const points = (m.trend ?? []).map(
+          (p: Json) => `${p.from.slice(0, 10)} ${metricValue(p.value, m.unit)} (n=${p.n})`,
+        );
+        console.log(`\n${m.id}: ${points.join(', ') || 'no data'}`);
+      }
+      const left = Object.entries(report.separate as Record<string, number>).filter(([, n]) => n);
+      if (left.length) console.log(`\nCounted apart: ${left.map(([k, n]) => `${k} ${n}`).join(', ')}`);
+    });
+  });
+
+const causes = program.command('causes').description('Why a task failed or was sent back');
+const causesPath = (taskId: string) => `/tasks/${encodeURIComponent(taskId)}/causes`;
+const printCauses = (r: Json) =>
+  out(r, () => {
+    table(
+      r.items.map((i: Json) => ({
+        item: i.id,
+        run: i.runNumber,
+        cycle: i.cycle,
+        cause: i.cause,
+        by: i.source,
+        what: String(i.text).replace(/\s+/g, ' ').slice(0, 80),
+      })),
+    );
+    for (const c of r.recurring)
+      console.log(`Recurring: ${c.cause}, ${c.occurrences} times in ${c.runs} run(s) ${c.files.join(' ')}`);
+  });
+causes
+  .command('show <taskId>')
+  .description('Causes of every failed gate, blocking finding and failed run')
+  .action(async (taskId: string) => {
+    printCauses(await client().get<Json>(causesPath(taskId)));
+  });
+causes
+  .command('set <taskId> <itemId> <cause>')
+  .description('Correct a cause; what the rule said stays on record')
+  .option('--note <text>')
+  .action(async (taskId: string, itemId: string, cause: string, o: { note?: string }) => {
+    printCauses(await client().post<Json>(causesPath(taskId), { itemId, cause, note: o.note }));
+  });
+causes
+  .command('suggest <taskId>')
+  .description('Ask an agent about the items no rule covers (uses quota)')
+  .action(async (taskId: string) => {
+    printCauses(await client().post<Json>(`${causesPath(taskId)}/suggest`));
+  });
+
 // ---------- evaluations ----------
 const evaluations = program.command('eval').description('Benchmark datasets and evaluation runs');
 const datasetRef = (ref: string) => {

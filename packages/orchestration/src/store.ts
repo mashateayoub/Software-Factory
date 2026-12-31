@@ -1,5 +1,6 @@
 import type {
   AcceptedFinding,
+  CauseLabel,
   AgentExecutionResult,
   Budget,
   Integration,
@@ -41,7 +42,7 @@ import type {
   Waiting,
 } from '@factory/contracts';
 import { FactoryError } from '@factory/contracts';
-import type { GeneratedFile } from '@factory/domain';
+import type { GeneratedFile, OutcomeFacts } from '@factory/domain';
 import type { GateCommand } from '@factory/quality-gates';
 import type { PullRequestCheck } from '@factory/workspace-manager';
 
@@ -214,7 +215,7 @@ export type ExecutionRecordStatus = 'running' | AgentExecutionResult['status'];
 export interface ExecutionRecord {
   id: string;
   projectId: string;
-  /** Exactly one of taskId and specificationId is set. */
+  /** Exactly one of taskId and specificationId is set; none for an analysis. */
   taskId: string | null;
   specificationId: string | null;
   provider: ProviderId;
@@ -690,6 +691,13 @@ export interface FactoryStore {
   pinPrompts(ownerId: string, runNumber: number, pins: PromptPins): Promise<PromptPins>;
 
   listAudit(filter: { taskId?: string; projectId?: string; limit?: number }): Promise<FactoryEvent[]>;
+
+  /** Corrections and suggestions about causes, oldest first. They are only ever added. */
+  addCauseLabels(labels: CauseLabel[], audit: FactoryEvent): Promise<void>;
+  listCauseLabels(taskId: string): Promise<CauseLabel[]>;
+
+  /** What outcome metrics are computed from: small rows without texts, in one shape for every store. */
+  outcomeFacts(filter?: { projectId?: string }): Promise<OutcomeFacts>;
 
   /** Idempotent: returns the existing job when the key was already enqueued. */
   enqueueJob(
