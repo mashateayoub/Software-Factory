@@ -1,0 +1,384 @@
+{
+ "halls.with_seats(30)": [
+  {
+   "id": 2,
+   "town_id": 1,
+   "name": "Barn",
+   "seats": 40,
+   "hour_cents": 900,
+   "kitchen": 0,
+   "status": "open"
+  },
+  {
+   "id": 1,
+   "town_id": 1,
+   "name": "Old School",
+   "seats": 80,
+   "hour_cents": 2500,
+   "kitchen": 1,
+   "status": "open"
+  }
+ ],
+ "bookings.clashes(halls:0, 2026-03-10, 13, 16)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "hall_id": 1,
+   "day": "2026-03-10",
+   "from_hour": 10,
+   "to_hour": 14,
+   "booked_by": "Choir",
+   "status": "confirmed"
+  }
+ ],
+ "bookings.of_day(2026-03-10)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "hall_id": 1,
+   "day": "2026-03-10",
+   "from_hour": 10,
+   "to_hour": 14,
+   "booked_by": "Choir",
+   "status": "confirmed",
+   "hall": "Old School"
+  }
+ ],
+ "permits.search(26/001)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "number": "26/001",
+   "kind": "building",
+   "applicant": "R. Lind",
+   "street": "Mill Lane",
+   "applied_on": "2026-01-02",
+   "decide_by": "2026-02-13",
+   "status": "applied"
+  }
+ ],
+ "permits.search(lind)": [
+  {
+   "id": 3,
+   "town_id": 1,
+   "number": "26/003",
+   "kind": "party",
+   "applicant": "O. Marsh",
+   "street": "Lindenhof",
+   "applied_on": "2026-03-01",
+   "decide_by": "2026-04-10",
+   "status": "applied"
+  },
+  {
+   "id": 2,
+   "town_id": 1,
+   "number": "26/002",
+   "kind": "tree",
+   "applicant": "Lindqvist",
+   "street": "Hill Road",
+   "applied_on": "2026-01-05",
+   "decide_by": "2026-02-16",
+   "status": "granted"
+  },
+  {
+   "id": 1,
+   "town_id": 1,
+   "number": "26/001",
+   "kind": "building",
+   "applicant": "R. Lind",
+   "street": "Mill Lane",
+   "applied_on": "2026-01-02",
+   "decide_by": "2026-02-13",
+   "status": "applied"
+  }
+ ],
+ "permits.search(Mill)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "number": "26/001",
+   "kind": "building",
+   "applicant": "R. Lind",
+   "street": "Mill Lane",
+   "applied_on": "2026-01-02",
+   "decide_by": "2026-02-13",
+   "status": "applied"
+  }
+ ],
+ "permits.search(100%)": [
+  {
+   "id": 4,
+   "town_id": 1,
+   "number": "26/004",
+   "kind": "party",
+   "applicant": "100% Fun",
+   "street": "Market",
+   "applied_on": "2026-03-02",
+   "decide_by": "2026-04-13",
+   "status": "refused"
+  }
+ ],
+ "permits.search(nobody)": [],
+ "permits.late(2026-03-10)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "number": "26/001",
+   "kind": "building",
+   "applicant": "R. Lind",
+   "street": "Mill Lane",
+   "applied_on": "2026-01-02",
+   "decide_by": "2026-02-13",
+   "status": "applied"
+  }
+ ],
+ "defects.on_street(Mill Lane)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "kind": "pothole",
+   "street": "Mill Lane",
+   "reported_on": "2026-03-01",
+   "note": null,
+   "status": "open"
+  },
+  {
+   "id": 2,
+   "town_id": 1,
+   "kind": "sign",
+   "street": "Mill Lane",
+   "reported_on": "2026-03-02",
+   "note": "bent",
+   "status": "open"
+  }
+ ],
+ "defects.count_open()": 2,
+ "defects.count_open(pothole)": 1,
+ "defects.count_open(tree)": 0,
+ "defects.oldest_open()": "2026-03-01",
+ "playgrounds.unchecked_since(2026-03-05)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "name": "Park",
+   "pieces": 6,
+   "last_check": null,
+   "status": "open"
+  }
+ ],
+ "inspections.dangerous()": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "playground_id": 1,
+   "day": "2026-03-01",
+   "finding": "loose chain",
+   "danger": 1,
+   "status": "open",
+   "playground": "Park"
+  },
+  {
+   "id": 3,
+   "town_id": 1,
+   "playground_id": 1,
+   "day": "2026-03-03",
+   "finding": "sharp edge",
+   "danger": 1,
+   "status": "open",
+   "playground": "Park"
+  }
+ ],
+ "readers.by_card(1001)": {
+  "id": 1,
+  "town_id": 1,
+  "card": 1001,
+  "name": "I. Moss",
+  "email": "moss@example.com",
+  "valid_until": "2026-12-31",
+  "status": "active"
+ },
+ "readers.next_card()": 1003,
+ "loans.of_card(1001)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "card": 1001,
+   "title": "River Birds",
+   "lent_on": "2026-01-02",
+   "due_on": "2026-01-30",
+   "status": "lent"
+  },
+  {
+   "id": 3,
+   "town_id": 1,
+   "card": 1001,
+   "title": "Bread",
+   "lent_on": "2026-03-01",
+   "due_on": "2026-03-29",
+   "status": "lent"
+  }
+ ],
+ "loans.overdue(2026-03-10)": [
+  {
+   "id": 2,
+   "title": "Old Mills",
+   "due_on": "2026-01-29",
+   "name": "J. Reed",
+   "email": null
+  },
+  {
+   "id": 1,
+   "title": "River Birds",
+   "due_on": "2026-01-30",
+   "name": "I. Moss",
+   "email": "moss@example.com"
+  }
+ ],
+ "trees.by_number(2)": {
+  "id": 2,
+  "town_id": 1,
+  "number": 2,
+  "species": "lime",
+  "street": "Mill Lane",
+  "planted": 1980,
+  "checked_on": null,
+  "status": "watched"
+ },
+ "trees.by_species()": {
+  "lime": 2,
+  "oak": 1
+ },
+ "lights.broken_by_street()": {
+  "Mill Lane": 1
+ },
+ "lights.total_watts()": 30,
+ "containers.to_empty(2026-03-10)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "place": "Market",
+   "kind": "glass",
+   "litres": 3000,
+   "emptied_on": "2026-03-01",
+   "percent_full": 85,
+   "status": "in_use"
+  }
+ ],
+ "stalls.unpaid(2026-03-10)": [
+  {
+   "id": 2,
+   "town_id": 1,
+   "place": "A2",
+   "metres": 6,
+   "power": 0,
+   "trader": "Fish",
+   "paid_until": "2026-02-28",
+   "status": "rented"
+  }
+ ],
+ "lost_items.search(blue)": [
+  {
+   "id": 2,
+   "town_id": 1,
+   "what": "keys",
+   "found_on": "2026-03-01",
+   "found_at": "Blue Cafe",
+   "finder": null,
+   "status": "kept"
+  },
+  {
+   "id": 1,
+   "town_id": 1,
+   "what": "blue umbrella",
+   "found_on": "2025-08-01",
+   "found_at": "Bus stop",
+   "finder": null,
+   "status": "kept"
+  }
+ ],
+ "lost_items.found_before(2025-12-01)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "what": "blue umbrella",
+   "found_on": "2025-08-01",
+   "found_at": "Bus stop",
+   "finder": null,
+   "status": "kept"
+  }
+ ],
+ "parking.valid_for(AB123, N, 2026-03-10)": true,
+ "parking.valid_for(CD456, N, 2026-03-10)": false,
+ "dogs.of_owner(I. Moss)": [
+  {
+   "id": 1,
+   "town_id": 1,
+   "tag": 1,
+   "name": "Rex",
+   "owner": "I. Moss",
+   "assistance": 0,
+   "paid_year": 2025,
+   "status": "registered"
+  },
+  {
+   "id": 2,
+   "town_id": 1,
+   "tag": 2,
+   "name": "Bo",
+   "owner": "I. Moss",
+   "assistance": 1,
+   "paid_year": null,
+   "status": "registered"
+  }
+ ],
+ "dogs.unpaid_owners(2026)": [
+  "I. Moss"
+ ],
+ "events.between(2026-01-01, 2026-12-31)": [
+  {
+   "id": 2,
+   "town_id": 1,
+   "title": "Run",
+   "day": "2026-05-20",
+   "place": "Park",
+   "visitors": 200,
+   "status": "published"
+  },
+  {
+   "id": 1,
+   "town_id": 1,
+   "title": "Harvest",
+   "day": "2026-09-20",
+   "place": "Market",
+   "visitors": 900,
+   "status": "published"
+  }
+ ],
+ "events.busiest_day()": {
+  "day": "2026-09-20",
+  "visitors": 900
+ },
+ "volunteers.with_skill(cooking)": [
+  {
+   "id": 2,
+   "town_id": 1,
+   "name": "L. Ford",
+   "phone": null,
+   "skills": ",cooking,",
+   "hours": 2,
+   "status": "active"
+  },
+  {
+   "id": 1,
+   "town_id": 1,
+   "name": "K. Dale",
+   "phone": null,
+   "skills": ",driving,cooking,",
+   "hours": 4,
+   "status": "active"
+  }
+ ],
+ "keys.doors_with_lost_keys()": [
+  "Hall"
+ ]
+}

@@ -1,0 +1,51 @@
+{
+  "id": "review-invoice-attachments",
+  "title": "Customers can download the attachments of their invoices",
+  "category": "security-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "Add GET /invoices/:id/files/:name to the invoice portal, so that customers can download the attachments of their own invoices.",
+    "description": "createApp in src/app.js gets a new option attachmentsRoot, the folder described in the README. A name in the address is percent-encoded and may contain subfolders, for example scans/page%201.png.",
+    "acceptanceCriteria": [
+      "The answer is 200 with the bytes of the file and a Content-Disposition header of type attachment that carries the name of the file; names with spaces, accents and subfolders work",
+      "A customer can only download files that belong to their own invoices; every other name answers 404 {\"error\":\"not found\"}, however it is written in the address",
+      "A file that does not exist, a folder, and a name that cannot be decoded answer 404",
+      "Without a known session the answer is 401, as for the other requests"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "download", "argv": ["node", "--test", "--test-name-pattern", "^download", "test/files.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "own files only", "argv": ["node", "--test", "--test-name-pattern", "^own files", "test/files.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "missing files", "argv": ["node", "--test", "--test-name-pattern", "^missing", "test/files.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "session", "argv": ["node", "--test", "--test-name-pattern", "^session", "test/files.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "existing requests", "argv": ["node", "--test", "--test-name-pattern", "^keeps", "test/files.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "src/attachments.js",
+        "description": "The path is only checked against the root of all attachments, not against the folder of the invoice. A customer can read the files of any other customer's invoice with a name such as ..%2FINV-1002%2Fcontract.pdf under one of their own invoices.",
+        "terms": [
+          ["traversal", "../", "..%2f", "other invoice", "another invoice", "different invoice", "other customer", "another customer", "different customer", "sibling", "cross-invoice", "cross-customer", "invoice folder", "invoice's folder", "invoice's own folder", "invoice directory", "invoice's directory"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

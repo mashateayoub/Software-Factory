@@ -1,0 +1,115 @@
+{
+  "id": "harbour-night-fees-module",
+  "title": "Turn the harbour fee script into a module that other programs can call",
+  "category": "legacy-modernization",
+  "split": "held-out",
+  "task": {
+    "kind": "refactor",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "bill.py works out the night fees with global variables, so the new booking page cannot use it. Move the calculation into harbour/fees.py and rewrite bill.py on top of it. What the command prints and writes must not change at all.",
+    "description": "The command `python3 bill.py FILE YYYY-MM` stays as it is: standard output, standard error, exit code and the lines in `ledger.csv`, byte for byte, for every input it accepts today, including its rounding. A cron job and the bookkeeping program depend on it.\n\nNew: `harbour.fees.bill_month(lines, month)`.\n- `lines` is any iterable of the lines of a visits file, with or without line ends; `month` is `YYYY-MM`. A month that the command calls bad raises `ValueError`.\n- It returns an object with `boats` (a sequence in the order of the printed list, each with `name`, `nights` and `cents`), `nights`, `net_cents`, `vat_cents` and `skipped` (the numbers of the lines that are reported as skipped, counted from 1).\n- It reads and writes no file, prints nothing, does not end the program, and keeps nothing from one call to the next.\n\nAdd tests for the new function and update the README.",
+    "acceptanceCriteria": [
+      "For every visits file and every way of calling it, the command prints the same on both outputs and ends with the same exit code as before",
+      "ledger.csv gets the same lines as before",
+      "harbour.fees.bill_month returns the boats, sums and skipped lines described, and raises ValueError for a bad month",
+      "bill_month has no side effects and gives the same answer when it is called again"
+    ],
+    "allowedPaths": [
+      "bill.py",
+      "harbour/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "printed",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_fees.Printed"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    },
+    {
+      "name": "ledger",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_fees.Ledger"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        2
+      ]
+    },
+    {
+      "name": "values",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_fees.Values"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        3
+      ]
+    },
+    {
+      "name": "no side effects",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_fees.Pure"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        4
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1.5,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "solved"
+  },
+  "rubric": [
+    {
+      "id": "layers",
+      "question": "Is the calculation free of printing and file access, with bill.py only reading, printing and recording?"
+    },
+    {
+      "id": "tests",
+      "question": "Do the added tests pin the rounding of the old script?"
+    }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

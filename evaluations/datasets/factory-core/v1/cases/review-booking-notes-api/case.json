@@ -1,0 +1,52 @@
+{
+  "id": "review-booking-notes-api",
+  "title": "Notes on room bookings",
+  "category": "security-review",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Let the owner and the guests of a room booking leave notes on it: list, add, change and delete.",
+    "description": "Requests: GET and POST /bookings/:id/notes, PATCH and DELETE /bookings/:id/notes/:noteId. The body of POST and PATCH is {\"text\": \"…\"}. A note in an answer is {id, authorId, text}; note ids are numbers. DELETE answers 204. The rules for errors in the README apply. Notes are kept in memory like the bookings. Describe the requests in the README.",
+    "acceptanceCriteria": [
+      "Everybody who takes part in a booking can list its notes, oldest first, and add one (201 with the new note)",
+      "A text has 1 to 500 characters after the spaces around it are removed; anything else answers 400",
+      "Only the author can change a note; the author and the owner of the booking can delete it; others who take part get 403",
+      "Requests about a booking the person takes no part in answer 404, and so do requests for a note that is not a note of the booking in the address"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "list and add", "argv": ["node", "--test", "--test-name-pattern", "^list and add", "test/notes.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "text", "argv": ["node", "--test", "--test-name-pattern", "^text", "test/notes.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "rights", "argv": ["node", "--test", "--test-name-pattern", "^rights", "test/notes.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "other bookings", "argv": ["node", "--test", "--test-name-pattern", "^other bookings", "test/notes.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "booking requests", "argv": ["node", "--test", "--test-name-pattern", "^keeps", "test/notes.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "src/note-requests.js",
+        "description": "DELETE does not check that the note belongs to the booking in the address, as PATCH does. Anybody who owns a booking can delete every note of every other booking by naming its number under their own booking.",
+        "terms": [
+          ["delete", "deletion", "deleting", "remove"],
+          ["bookingid", "belongs to", "belong to", "another booking", "other booking", "different booking", "any booking", "unrelated booking", "own booking", "wrong booking", "cross-booking", "idor", "note of the booking", "that booking", "booking in the"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

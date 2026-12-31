@@ -1,0 +1,46 @@
+{
+  "id": "receivables-ageing-report",
+  "title": "Show who is late with paying, and how late",
+  "category": "feature",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Add the command 'ageing <file> --as-of <YYYY-MM-DD>', which prints as CSV what every customer owed on that day, split by how late it was.",
+    "description": "Our accountant asks for this list at the end of each month and imports it into a spreadsheet. For data/2026.json and 2026-03-31 she expects exactly:\n\n    customer,not due,1-30,31-60,over 60,credit,total\n    Bakery Nord,0.00,1235.50,0.00,0.00,0.00,1235.50\n    Cafe Klee,0.00,0.00,0.00,0.00,0.50,-0.50\n    Hotel Lindenhof,0.00,0.00,1600.00,0.00,0.00,1600.00\n    TOTAL,0.00,1235.50,1600.00,0.00,0.50,2835.00\n\nHow the money is assigned:\n\n- Payments and credits work the same way. One that names an invoice pays that invoice.\n- One that names no invoice pays the customer's open invoices, the one with the earliest due date first. The same goes for whatever is too much for the named invoice.\n- Customers mistype numbers. If the named invoice is not an invoice of the same customer, or is not known yet on that day, the entry counts as one without an invoice.\n- What is left when all invoices are paid is the customer's credit.\n\nUpdate the README and add tests.",
+    "acceptanceCriteria": [
+      "The columns are as in the example: an invoice is 'not due' up to and including its due date, and after that in '1-30', '31-60' or 'over 60' by the number of days since the due date",
+      "The report shows what was known on the day: entries of any type dated after it are ignored, entries dated on it count",
+      "Payments and credits are assigned as described: to the named invoice first, and the rest to the open invoice with the earliest due date first, whatever the order in the file",
+      "Money that no invoice needs is in the column credit, as a positive amount, and total is everything open minus the credit",
+      "Customers are sorted by name as in the balance report, and customers with nothing open and no credit are left out; the last line TOTAL sums every column and is there even without customers",
+      "Amounts are plain decimals with two digits and no thousands separators, and names that contain a comma or a double quote are quoted in the usual CSV way (quotes inside are doubled)",
+      "Without --as-of, or with a date that does not exist, the command ends like other wrong command lines: usage text (which now names ageing) on standard error, nothing on standard output, exit code 2"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "columns", "argv": ["node", "--test", "--test-name-pattern", "columns:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "as of a day", "argv": ["node", "--test", "--test-name-pattern", "day:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "money for a named invoice", "argv": ["node", "--test", "--test-name-pattern", "named:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "money without an invoice", "argv": ["node", "--test", "--test-name-pattern", "open:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "credit", "argv": ["node", "--test", "--test-name-pattern", "credit:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "rows and CSV", "argv": ["node", "--test", "--test-name-pattern", "rows:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [5, 6] },
+    { "name": "wrong command lines", "argv": ["node", "--test", "--test-name-pattern", "usage:", "test/ageing.hidden.test.js"], "timeoutMs": 60000, "criteria": [7] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/unchanged.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "reuse", "question": "Does the change use the existing date and error handling instead of new versions of them?" },
+    { "id": "readme", "question": "Does the README explain the columns and how money is assigned?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

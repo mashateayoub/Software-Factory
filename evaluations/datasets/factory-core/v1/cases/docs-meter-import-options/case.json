@@ -1,0 +1,42 @@
+{
+  "id": "docs-meter-import-options",
+  "title": "Reference page for the options of the meter import",
+  "category": "documentation",
+  "split": "dev",
+  "task": {
+    "kind": "docs",
+    "role": "technical-writer",
+    "risk": "low",
+    "objective": "Write docs/options.md, the reference of all options of readMeterFile, with examples that can be run, and correct what is no longer true in README.md.",
+    "description": "Customers keep asking which options exist and what happens without them. The code is right; the README and some comments in the code are older than the code and are partly wrong. Do not change the code.\n\nFormat of docs/options.md:\n- One table with the header row | Option | Type | Default | Meaning | and one row for each option. The first cell is only the name in backticks.\n- Type is one of string, number, boolean, function.\n- Default is only the value that counts when readMeterFile is called without options, written as JavaScript in backticks, for example `true` or `'abc'`. An option without a value has `undefined`.\n- When a default changes with the value of another option, Meaning names that other option in backticks.\n\nFormat of the examples, in docs/options.md and README.md:\n- Each js code block is a complete module that runs from a file in the main folder of the project (import { readMeterFile } from './src/index.js').\n- The next code block after it is a text block with exactly what the example prints.",
+    "acceptanceCriteria": [
+      "The table in docs/options.md has one row for every option the code reads and no other row, in the stated format and with the right type",
+      "Every default in the table is the one the code really uses, and a default that depends on another option names that option in Meaning",
+      "Every js block in docs/options.md and README.md runs and prints exactly the text block that follows it",
+      "Every option is used in at least one example in docs/options.md",
+      "README.md says nothing about readMeterFile and its options that the code contradicts, links to docs/options.md, and its two examples keep their code"
+    ],
+    "allowedPaths": ["docs/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "table", "argv": ["node", "--test", "--test-name-pattern", "^table", "checks/docs.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "defaults", "argv": ["node", "--test", "--test-name-pattern", "^default", "checks/docs.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "examples run", "argv": ["node", "--test", "--test-name-pattern", "^examples", "checks/docs.hidden.test.js"], "timeoutMs": 120000, "criteria": [3] },
+    { "name": "examples cover the options", "argv": ["node", "--test", "--test-name-pattern", "^coverage", "checks/docs.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "README", "argv": ["node", "--test", "--test-name-pattern", "^readme", "checks/docs.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "checks/code.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "meaning", "question": "Does the Meaning column tell a customer what each option does, including that the until date itself is left out?" },
+    { "id": "errors", "question": "Does the page say when readMeterFile throws?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

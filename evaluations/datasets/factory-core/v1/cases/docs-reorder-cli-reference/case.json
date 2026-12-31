@@ -1,0 +1,44 @@
+{
+  "id": "docs-reorder-cli-reference",
+  "title": "Reference page for the reorder command",
+  "category": "documentation",
+  "split": "held-out",
+  "task": {
+    "kind": "docs",
+    "role": "technical-writer",
+    "risk": "low",
+    "objective": "Write docs/cli.md, the reference of the command line of reorder: options, defaults, environment variables, exit codes and examples that can be run. Correct what is no longer true in README.md.",
+    "description": "The night job of a shop broke because our README was wrong about this program. What the program does is right. The README is partly out of date, and so are some help texts (--help). Do not change the code.\n\nFormat of docs/cli.md:\n- One section for each command, with the name of the command as heading (## suggest, ## expired). It has one table with the header row | Option | Default | Environment | Meaning | and one row for each option of that command, except -h/--help. The first cell is only the long name of the option in backticks, for example `--days`.\n- Default is what counts when neither the option nor an environment variable is given, in backticks: a value as one would type it, `off` for a switch, `today` for the present date, and - when there is none.\n- Environment is the variable that is read when the option is not given, in backticks, or -.\n- A section ## Exit codes with the table | Code | Meaning |, with one row for each code the program can end with, 0 included. The first cell is only the number.\n\nFormat of the examples, in docs/cli.md and README.md: code blocks of the language console. A line that starts with '$ ' is a command that is run in the main folder of the project: python3 -m reorder with its arguments, if needed with NAME=value in front, and no other features of a shell. The lines up to the next command or the end of the block are everything it prints, on standard output or standard error. When the exit code is not 0, the last of these lines is (exit code N). The examples use the files in samples/ and must print the same on every day.",
+    "acceptanceCriteria": [
+      "docs/cli.md has a table for each command with a row for every option the command accepts and no other row, in the stated format",
+      "Every default and every environment variable in the tables is what the program really uses",
+      "The table of exit codes lists exactly the codes the program can end with",
+      "Every console example in docs/cli.md and README.md prints exactly what the page shows, today and on any other day",
+      "docs/cli.md has an example of each command, and an example for each exit code other than 0",
+      "README.md says nothing the program contradicts, links to docs/cli.md, and still has an example of each command"
+    ],
+    "allowedPaths": ["docs/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "option tables", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.Tables"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "defaults and environment", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.Defaults"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "exit codes", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.ExitCodes"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "examples run", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.Examples"], "timeoutMs": 120000, "criteria": [4] },
+    { "name": "examples cover commands and codes", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.Coverage"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "README", "argv": ["python3", "-m", "unittest", "checks.hidden_docs.Readme"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "checks.hidden_program"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "meaning", "question": "Does the Meaning column explain what each option changes, for somebody who does not read the code?" },
+    { "id": "night-job", "question": "Can the owner of a night job see from the page how to notice a failure?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

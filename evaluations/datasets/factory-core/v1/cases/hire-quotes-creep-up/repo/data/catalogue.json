@@ -1,0 +1,21 @@
+{
+  "mini-digger": {
+    "name": "Mini digger 1.8 t",
+    "tiers": [
+      { "from_day": 1, "per_day": 14500 },
+      { "from_day": 5, "per_day": 11990 },
+      { "from_day": 14, "per_day": 9900 }
+    ],
+    "included": [{ "id": "cleaning", "price": 3500 }],
+    "optional": { "delivery": 8500, "breaker": 6000, "operator-course": 4900 }
+  },
+  "light-tower": {
+    "name": "Light tower",
+    "tiers": [
+      { "from_day": 1, "per_day": 5210 },
+      { "from_day": 7, "per_day": 3930 }
+    ],
+    "included": [],
+    "optional": { "delivery": 6000, "fuel": 2750 }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "dairy": { "max": 5.0, "minutes": 20 },
+  "fish": { "max": 2.0 },
+  "freezer": { "max": -18.0, "minutes": 45 }
+}

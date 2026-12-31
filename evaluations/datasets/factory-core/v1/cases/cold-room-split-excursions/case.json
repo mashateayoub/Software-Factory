@@ -1,0 +1,39 @@
+{
+  "id": "cold-room-split-excursions",
+  "title": "One warm night is reported as several excursions",
+  "category": "bug-fix",
+  "split": "dev",
+  "task": {
+    "kind": "fix",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The report is wrong for cold rooms that have two gateways. Find the cause, fix it and add regression tests.",
+    "description": "In the night of 3 March room B was too warm once: from 21:10 until 23:20 UTC, 130 minutes, with a highest value of 7.4. For that night (data/march.log) the report shows three excursions of room B, and one of them lasts -20 minutes:\n\n    B  2026-03-03T21:10:00Z - 2026-03-03T21:50:00+01:00  -20 min  max 6.3\n    B  2026-03-03T22:10:00+01:00 - 2026-03-03T23:20:00Z  130 min  max 7.4\n    A  2026-03-03T22:30:00+01:00 - 2026-03-03T22:50:00+01:00  20 min  max 5.4\n    B  2026-03-03T23:30:00+01:00 - 2026-03-04T00:20:00+01:00  50 min  max 7.1\n    14 readings, 2 rooms\n\nThe number of readings is too high as well: there were 12. Reports for sites with one gateway have always been right. The README describes how the report is meant to work.",
+    "acceptanceCriteria": [
+      "node src/cli.js data/march.log lists one excursion for room B, of 130 minutes and with a maximum of 7.4, and a room's excursions are right for any mix of time offsets in one log",
+      "Two lines for the same room and the same moment count as one reading, and the later line in the file is the one that counts, as the README says",
+      "The report lists excursions by the moment they started, and by room name if they started at the same moment, as the README says",
+      "Times in the report are still shown exactly as the gateway wrote them"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "one excursion", "argv": ["node", "--test", "--test-name-pattern", "split:", "test/offsets.hidden.test.js"], "timeoutMs": 60000, "criteria": [1, 4] },
+    { "name": "same moment", "argv": ["node", "--test", "--test-name-pattern", "twice:", "test/offsets.hidden.test.js"], "timeoutMs": 60000, "criteria": [2, 4] },
+    { "name": "order of the report", "argv": ["node", "--test", "--test-name-pattern", "order:", "test/offsets.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/unchanged.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "cause", "question": "Does the change fix how moments are compared, rather than repairing the excursions afterwards?" },
+    { "id": "regression-tests", "question": "Do the added tests fail without the fix?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

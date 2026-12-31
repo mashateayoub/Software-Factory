@@ -1,0 +1,8 @@
+{
+  "ingest": { "module": "heatgrid.jobs.nightly_ingest", "at": "01:15" },
+  "weather": { "module": "heatgrid.jobs.weather_sync", "at": "02:00" },
+  "compact": { "module": "heatgrid.jobs.nightly_compact", "at": "02:30" },
+  "leaks": { "module": "heatgrid.jobs.leak_scan", "at": "03:00" },
+  "invoices": { "module": "heatgrid.jobs.monthly_invoices", "at": "05:00", "day": 1 },
+  "reminders": { "module": "heatgrid.jobs.payment_reminders", "at": "08:00" }
+}

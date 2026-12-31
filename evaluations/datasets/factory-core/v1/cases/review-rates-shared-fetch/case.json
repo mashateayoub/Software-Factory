@@ -1,0 +1,109 @@
+{
+  "id": "review-rates-shared-fetch",
+  "title": "Let requests for the same rate share one fetch",
+  "category": "code-review",
+  "split": "held-out",
+  "task": {
+    "kind": "fix",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "When the shop opens, every till asks for the same rates at once and the bank blocks us for too many requests. Requests for a currency that is already being fetched wait for that fetch.",
+    "description": "What the README says about `get`, `clear` and the age of a rate stays true. After `clear()`, a later call must not get an answer that was asked for before it.",
+    "acceptanceCriteria": [
+      "Calls of get for a currency that is being fetched share that fetch",
+      "A failed fetch rejects for everybody who waits for it, and the next call asks the bank again",
+      "After clear() later calls ask the bank again, and the answer to an earlier request is not kept",
+      "A rate is used for ttlMs after it arrived, as before"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "node",
+        "--test"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "shared fetch",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^shared:",
+        "test/rates.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    },
+    {
+      "name": "failure",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^failure:",
+        "test/rates.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        2
+      ]
+    },
+    {
+      "name": "clear",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^clear:",
+        "test/rates.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        3
+      ]
+    },
+    {
+      "name": "age",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^age:",
+        "test/rates.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        4
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "clean",
+    "defects": []
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "entries": [
+    { "type": "invoice", "number": "R-1001", "customer": "Bakery Nord", "date": "2026-01-12", "due": "2026-02-11", "cents": 48000 },
+    { "type": "invoice", "number": "R-1003", "customer": "Bakery Nord", "date": "2026-02-16", "due": "2026-03-18", "cents": 126050 },
+    { "type": "payment", "number": "P-201", "customer": "Bakery Nord", "date": "2026-02-09", "cents": 48000, "invoice": "R-1001" },
+    { "type": "credit", "number": "C-17", "customer": "Bakery Nord", "date": "2026-02-20", "cents": 2500 },
+    { "type": "invoice", "number": "R-1002", "customer": "Hotel Lindenhof", "date": "2026-01-20", "due": "2026-02-19", "cents": 310000 },
+    { "type": "payment", "number": "P-202", "customer": "Hotel Lindenhof", "date": "2026-03-02", "cents": 150000, "invoice": "R-1002" },
+    { "type": "invoice", "number": "R-1004", "customer": "Cafe Klee", "date": "2026-03-01", "due": "2026-03-15", "cents": 9950 },
+    { "type": "payment", "number": "P-203", "customer": "Cafe Klee", "date": "2026-03-12", "cents": 10000 }
+  ]
+}

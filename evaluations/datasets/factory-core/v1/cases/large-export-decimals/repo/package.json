@@ -1,0 +1,10 @@
+{
+  "name": "wholesale-office",
+  "version": "5.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "export": "node src/cli.js"
+  }
+}

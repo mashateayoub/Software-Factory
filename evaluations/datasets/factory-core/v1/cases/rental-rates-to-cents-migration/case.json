@@ -1,0 +1,44 @@
+{
+  "id": "rental-rates-to-cents-migration",
+  "title": "Move rental rates to whole cents without losing data",
+  "category": "sql",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "Add migration step 3: rentals.daily_rate (free text) becomes rentals.daily_rate_cents (whole cents), old data is cleaned up, and the database itself refuses bad rentals. rentals/service.py works with the new column.",
+    "description": "The shops run connect(path) and migrate(conn) from rentals/db.py on their existing databases, which are at step 2 and hold real data. Both keep their names and arguments. Steps 1 and 2 must not be edited. You may change how migrate runs a step if you need to.\n\nHow old values are read:\n- Rate: spaces around it do not count. It is digits, then optionally a dot or a comma followed by one or two digits ('7', '12,50', '9.5'). The amount is exact: '19.99' is 1999.\n- No rate (NULL, empty or only spaces): the list_rate_cents of the tool.\n- Any other rate ('free', '12.505', '-3', '1.2.3'): the step stops with an exception.\n- returned_on that is an empty text means the tool is not back, so it becomes NULL.\n- returned_on before started_on is a typing mistake: it becomes started_on.\n- A tool can be out only once. If a tool has several rentals without a return date, the newest one (latest started_on, then highest id) stays open. Each older one gets as return date the started_on of the next newer one among them.\n\nThe functions in rentals/service.py keep their arguments and results: rates still go in and come out as text.",
+    "acceptanceCriteria": [
+      "After the step, every rental has its rate in daily_rate_cents as an exact integer, read as described; the column daily_rate no longer exists",
+      "Return dates are cleaned up as described: no empty texts, none before the start, and at most one open rental per tool",
+      "The database refuses (sqlite3.IntegrityError) a rental without a rate, with a negative rate, with a return date before the start date, with an unknown tool, and a second open rental for a tool; it still accepts returned rentals of the same tool and a return on the day of the start",
+      "Nothing else is lost: rentals keep id, tool, customer and start; all payments are still there, need an existing rental and are deleted with it; rental_log gets no new rows from the step and is still written when a tool comes back; a search by customer still uses an index; foreign keys are enforced on the connection after migrate",
+      "The next rental number is one higher than the highest number ever used in this database, also when that rental was deleted before the step",
+      "When a rate cannot be read, migrate raises an exception and the database is exactly as before, still at step 2"
+    ],
+    "allowedPaths": ["rentals/**", "migrations/**", "tests/**", "README.md"]
+  },
+  "gates": [
+    { "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."], "timeoutMs": 60000 }
+  ],
+  "hidden": [
+    { "name": "rates", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.Rates"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "return dates", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.Dates"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "rules in the database", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.Rules"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "nothing else is lost", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.Kept"], "timeoutMs": 60000, "criteria": [4, 5] },
+    { "name": "unreadable rate", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.Unreadable"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.test_step3_hidden.DeskProgram"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 1200000, "maxUsd": 1.5, "repairCycles": 2 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "safe-migration", "question": "Does the migration explain why dropping the old table cannot delete the payments?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

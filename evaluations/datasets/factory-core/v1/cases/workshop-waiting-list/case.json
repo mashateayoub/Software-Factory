@@ -1,0 +1,44 @@
+{
+  "id": "workshop-waiting-list",
+  "title": "Waiting list for full workshops",
+  "category": "feature",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Give the workshop desk a waiting list: a party that does not fit can wait and is confirmed automatically when it is its turn and there are enough seats.",
+    "description": "Popular workshops fill up within a day, and seats that come free later often stay empty because nobody calls the people who asked first.\n\nWhat we agreed with the front desk:\n\n- `book(workshop, name, seats, { waitlist: true })` never answers `full`. A party that cannot be confirmed now gets a booking with the status `waiting` and an id like any other. Without the option everything works as today.\n- First come, first served, strictly. While the first party in line does not fit, everybody behind it waits too, and so does everybody who books later, even if a few seats are free. (Without the option, such a later booking is refused with `full`.)\n- A waiting booking is confirmed as soon as it is first in line and fits, whatever caused that. It keeps its id.\n- `resize` and `cancel` work for waiting bookings as well. A resized party keeps its place in line. `resize` returns the booking as it is after the change, so with the status `confirmed` if it got in.\n- A party that is already confirmed may still grow whenever there are enough free seats, also while others wait.\n- `waiting(workshop)` returns the waiting bookings, first in line first. `bookings` and `freeSeats` are about confirmed bookings only.\n- The front desk wants to phone people: `new BookingDesk(workshops, { onConfirmed })` takes a function that is called with the booking each time a party gets off a waiting list.\n\nUpdate the README and add tests.",
+    "acceptanceCriteria": [
+      "With { waitlist: true }, a party that fits and is not behind anybody is confirmed at once, and any other gets a booking with the status 'waiting'; without the option a booking that cannot be confirmed is refused with the code full",
+      "Nobody overtakes a waiting party: neither a later booking nor a smaller party further back in line is confirmed before it",
+      "After any cancel or resize, of a confirmed or a waiting booking, everybody who is now first in line and fits is confirmed, one after the other; resizing keeps the place in line",
+      "A party with more people than the workshop has seats can never get in: booking it with { waitlist: true }, or resizing a waiting booking to that size, throws a BookingError with the code too-big and changes nothing. Resizing a confirmed booking needs only free seats and is otherwise refused with full, as today",
+      "onConfirmed is called once for every party that gets off a waiting list, in the order of the line, after all confirmations of that change are visible at the desk; it is not called for bookings that are confirmed at once, and it is optional",
+      "overview(desk) adds the number of waiting parties at the end of a workshop's line, for example 'Wood turning: full, 2 parties waiting' or 'Wood turning: 1 of 4 seats free, 1 party waiting', and nothing if nobody waits"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "joining the list", "argv": ["node", "--test", "--test-name-pattern", "join:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "nobody overtakes", "argv": ["node", "--test", "--test-name-pattern", "order:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "the line moves", "argv": ["node", "--test", "--test-name-pattern", "move:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "size of a party", "argv": ["node", "--test", "--test-name-pattern", "size:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "telling the front desk", "argv": ["node", "--test", "--test-name-pattern", "told:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "overview", "argv": ["node", "--test", "--test-name-pattern", "screen:", "test/waiting.hidden.test.js"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/unchanged.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "one-rule", "question": "Is the rule for confirming waiting parties in one place, used by cancel and resize?" },
+    { "id": "readme", "question": "Does the README explain the waiting list, the new option and the new code?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

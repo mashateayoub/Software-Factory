@@ -1,0 +1,46 @@
+{
+  "id": "invoices-in-other-currencies",
+  "title": "Invoices in dollars, yen and dinars",
+  "category": "multi-file-change",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The workshop now also has customers abroad. Let every invoice have its own currency, and carry it through the file, the rules, the command line and the CSV export. Amounts in different currencies are never added together.",
+    "description": "Currencies and their decimals: EUR 2, USD 2, JPY 0 (there is no smaller unit than one yen), KWD 3. Amounts stay whole numbers of the smallest unit in the code and in the file: 1.250 KWD is 1250, 1200 JPY is 1200.\n\nCommand line:\n- `add ... [--currency CODE]`, EUR when it is left out\n- `pay NUMBER AMOUNT [--on DAY] [--currency CODE]`\n- wherever an amount is printed today with ` EUR` behind it, it gets the decimals and the code of its own currency: `1200 JPY`, `1.250 KWD`, `0.050 KWD`\n- `customers` prints one line for each customer and currency with something open, in the form it has today, sorted by customer and then by currency code\n- `summary` prints one line for each currency with something open, in the form it has today, sorted by currency code; still `nothing open` when there is nothing\n\n`export` gets one more column at the end, `currency`, with the code. Its amounts keep having no code behind them, but have the decimals of the currency.\n\nThe book files that exist today have no currency in them. They must keep working without a manual step. Update the README and add tests.",
+    "acceptanceCriteria": [
+      "add takes --currency with EUR, USD, JPY or KWD, in capital or small letters, and shows it in capitals. Without it the invoice is in EUR. Any other code is refused as an error and nothing is stored",
+      "Amounts are typed and printed with the decimals of their currency. Fewer decimals are fine when typing (1.5 is 1.500 KWD); more decimals than the currency has are refused, for invoice lines and for payments",
+      "A book file made before this change opens without a manual step. Its invoices are in EUR, can be shown, paid, repeated and exported, and can be in one file with invoices in other currencies",
+      "repeat keeps the currency of the invoice it copies",
+      "A payment is in the currency of its invoice. pay with --currency is refused when the code is not that of the invoice, and changes nothing; with the right code it works as without it",
+      "customers and summary keep currencies apart and print one line for each, in the order given in the description. In summary, open and overdue are both of that currency",
+      "export has the new last column currency, and amounts with the decimals of their currency"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "currency of an invoice", "argv": ["node", "--test", "--test-name-pattern", "^add:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "decimals", "argv": ["node", "--test", "--test-name-pattern", "^decimals:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "older books", "argv": ["node", "--test", "--test-name-pattern", "^older book:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "repeat", "argv": ["node", "--test", "--test-name-pattern", "^repeat:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "payments", "argv": ["node", "--test", "--test-name-pattern", "^pay:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "sums", "argv": ["node", "--test", "--test-name-pattern", "^sums:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "export", "argv": ["node", "--test", "--test-name-pattern", "^export:", "test/currency.hidden.test.js"], "timeoutMs": 60000, "criteria": [7] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "--test-name-pattern", "^keeps:", "test/currency.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "one-place", "question": "Are the currencies and their decimals defined in one place that the other files use?" },
+    { "id": "old-files", "question": "Is the default for books without a currency applied in one place instead of in every reader?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

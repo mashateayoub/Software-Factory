@@ -1,0 +1,43 @@
+{
+  "id": "layer-rules-tool-rental",
+  "title": "List what breaks the layer rules of the tool rental service",
+  "category": "architecture-analysis",
+  "split": "dev",
+  "task": {
+    "kind": "docs",
+    "role": "solution-architect",
+    "risk": "low",
+    "objective": "Compare the code below src/ with the rules in docs/architecture.md and write down what does not fit: every import that breaks a rule, every import cycle, and the domain files that cannot move to a package of their own yet. Write analysis/architecture.json for our tooling and analysis/report.md for the team. Do not change the code.",
+    "description": "We want to move src/domain and src/shared into a package that a second shop can use. Before we plan the work we need a complete list; one missing entry costs us more than the whole analysis.\n\nanalysis/architecture.json has exactly this shape. All paths start at the root of the repository (\"src/...\"), the order of the lists does not matter:\n\n{\n  \"violations\": [{ \"rule\": \"R2\", \"from\": \"src/app/x.js\", \"to\": \"src/infra/y.js\" }],\n  \"cycles\": [{ \"files\": [\"src/a.js\", \"src/b.js\"], \"cut\": { \"from\": \"src/a.js\", \"to\": \"src/b.js\" } }],\n  \"domainNotReady\": [\"src/domain/z.js\"]\n}\n\n- violations: one entry for each pair of importing file and imported file (or Node module, such as \"node:fs\") that breaks a rule. docs/architecture.md says what counts as an import.\n- cycles: one entry for each largest group of files in which every file reaches every other one through imports. Two loops that share a file are one group. \"files\" lists the whole group.\n- cut: one import within the group (importing file and imported file) such that the group has no cycle at all any more once this one import is gone. If there are several, choose one.\n- domainNotReady: the files in src/domain that import, directly or through other files, any file outside src/domain and src/shared.",
+    "acceptanceCriteria": [
+      "\"violations\" lists every import that breaks a rule in docs/architecture.md, with the right rule, and nothing else",
+      "\"cycles\" lists every group of files that import each other in a circle, each group once and complete",
+      "For each group, removing the import named in \"cut\" leaves no cycle in that group",
+      "\"domainNotReady\" lists exactly the files in src/domain that depend, directly or indirectly, on a file outside src/domain and src/shared",
+      "analysis/report.md has the headings \"## Rule violations\", \"## Import cycles\" and \"## Moving the domain\"; the first section names the rule and the importing file of every violation, the second every file that is part of a cycle, the third every file that is not ready",
+      "Nothing below src/ is changed"
+    ],
+    "allowedPaths": ["analysis/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "violations", "argv": ["node", "--test", "--test-name-pattern", "violations", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "cycles", "argv": ["node", "--test", "--test-name-pattern", "cycles", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "cuts", "argv": ["node", "--test", "--test-name-pattern", "cuts", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "domain", "argv": ["node", "--test", "--test-name-pattern", "domain", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "report", "argv": ["node", "--test", "--test-name-pattern", "report", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "code untouched", "argv": ["node", "--test", "--test-name-pattern", "source", "test/analysis.hidden.test.js"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/rentals.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "useful-report", "question": "Could the team plan the work from report.md: does it say why each entry is a problem and suggest a sensible way to solve it?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}
