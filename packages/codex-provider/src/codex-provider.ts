@@ -84,6 +84,24 @@ export async function readCodexModelDefaults(
   return { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
+const denyTable = (paths: readonly string[]) => paths.map((p) => `${JSON.stringify(p)}="deny"`).join(',');
+
+/** On the host, the built-in sandbox with these folders taken away. A profile replaces `--sandbox`. */
+export function codexDeniedPermissions(
+  deniedPaths: readonly string[],
+  sandbox: 'read-only' | 'workspace-write',
+  network: boolean,
+): string[] {
+  const base = sandbox === 'workspace-write' ? ':workspace' : ':read-only';
+  const net = sandbox === 'workspace-write' && network ? ',network={enabled=true}' : '';
+  return [
+    ...['-c', 'default_permissions="factory"'],
+    ...['-c', 'approval_policy="never"'],
+    '-c',
+    `permissions.factory={extends="${base}",filesystem={${denyTable(deniedPaths)}}${net}}`,
+  ];
+}
+
 /**
  * In a container of its own, Codex's built-in sandbox plus one rule: commands cannot read the sign-in,
  * neither the file nor an API key in their environment. Only a permissions profile can say that, and it
@@ -93,6 +111,7 @@ export function codexContainerPermissions(
   signInFolder: string,
   sandbox: 'read-only' | 'workspace-write',
   network: boolean,
+  deniedPaths: readonly string[] = [],
 ): string[] {
   const base = sandbox === 'workspace-write' ? ':workspace' : ':read-only';
   const net = sandbox === 'workspace-write' && network ? ',network={enabled=true}' : '';
@@ -101,7 +120,7 @@ export function codexContainerPermissions(
     // Nobody is there to ask: what the sandbox refuses stays refused.
     ...['-c', 'approval_policy="never"'],
     '-c',
-    `permissions.factory={extends="${base}",filesystem={"${signInFolder}/auth.json"="deny"}${net}}`,
+    `permissions.factory={extends="${base}",filesystem={${denyTable([`${signInFolder}/auth.json`, ...deniedPaths])}}${net}}`,
     ...['-c', 'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY"]'],
   ];
 }
@@ -255,18 +274,26 @@ export class CodexProvider implements AgentProvider {
     const state = newCodexState();
     try {
       const sandbox = req.mode === 'implement' ? req.policy.sandbox : 'read-only';
+      const denied = req.policy.deniedPaths ?? [];
       const argv = [
         this.binary,
         'exec',
         '--json',
         ...(this.opts.launcher
-          ? codexContainerPermissions(this.opts.launcher.signInFolder, sandbox, req.policy.networkAccess)
-          : ['--sandbox', sandbox]),
+          ? codexContainerPermissions(
+              this.opts.launcher.signInFolder,
+              sandbox,
+              req.policy.networkAccess,
+              denied,
+            )
+          : denied.length
+            ? codexDeniedPermissions(denied, sandbox, req.policy.networkAccess)
+            : ['--sandbox', sandbox]),
         '--cd',
         req.workspacePath,
         '--ephemeral',
       ];
-      if (!this.opts.launcher && sandbox === 'workspace-write')
+      if (!this.opts.launcher && !denied.length && sandbox === 'workspace-write')
         argv.push('-c', `sandbox_workspace_write.network_access=${req.policy.networkAccess}`);
       argv.push(...this.isolation.args);
       const model = req.model ?? this.isolation.model;

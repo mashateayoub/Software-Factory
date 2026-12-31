@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 import { resolve } from 'node:path';
 import { Argument, Command, Option } from 'commander';
 import { lineDiff } from './line-diff.js';
@@ -1779,6 +1780,127 @@ evaluations
       console.log(total ? `${total - invalid} of ${total} cases are valid` : 'the dataset has no cases'),
     );
     if (invalid || !total) process.exitCode = EXIT.VALIDATION;
+  });
+
+const runPath = (id: string) => `/evaluations/runs/${encodeURIComponent(id)}`;
+const rangeText = (r: Json | null, unit = '') =>
+  r
+    ? `${unit}${+r.low.toFixed(2)} – ${unit}${+r.high.toFixed(2)} (likely ${unit}${+r.expected.toFixed(2)})`
+    : 'unknown';
+const printEstimate = (e: Json) => {
+  console.log(`Attempts: ${e.attempts}, executions: ${rangeText(e.executions as Json)}`);
+  for (const [provider, r] of Object.entries(e.tokens))
+    console.log(`${provider} tokens: ${rangeText(r as Json | null)}`);
+  console.log(
+    `Money: ${rangeText(e.usd, '$')}; time: ${e.minutes ? `${rangeText(e.minutes)} minutes` : 'unknown'}`,
+  );
+  for (const note of e.notes) console.log(`Note: ${note}`);
+};
+/** `name=implementer[/reviewer]`, with optional `:model` after each provider. */
+const parseVariant = (text: string) => {
+  const m = /^([a-z0-9-]+)=([\w-]+)(?::([^/@]+))?(?:\/([\w-]+)(?::([^@]+))?)?$/.exec(text);
+  if (!m) throw new Error(`--variant ${text}: use name=implementer[:model][/reviewer[:model]]`);
+  const [, name, implementer, model, reviewer, reviewModel] = m;
+  const models = {
+    ...(model ? { [implementer!]: { model } } : {}),
+    ...(reviewer && reviewModel ? { [reviewer]: { model: reviewModel } } : {}),
+  };
+  return { name, implementer, ...(reviewer ? { reviewer } : {}), models };
+};
+
+evaluations
+  .command('run <dataset>')
+  .description('Show the estimate, ask, then start a run. Uses quota unless every variant is the mock.')
+  .requiredOption('--variant <spec>', 'name=implementer[:model][/reviewer[:model]] (repeatable)', collect, [])
+  .requiredOption('--usd <amount>', 'money limit; Codex reports none, its tokens limit it')
+  .requiredOption('--tokens <provider=count>', 'token limit per provider (repeatable)', collect, [])
+  .requiredOption('--executions <count>', 'limit of agent executions')
+  .requiredOption('--minutes <count>', 'limit of agent and check time')
+  .option('--repetitions <n>', 'attempts per case and variant', '1')
+  .option('--split <split>', 'dev or held-out')
+  .option('--case <id>', 'only this case (repeatable)', collect, [])
+  .option('--judge <provider>', 'also ask an AI about each case rubric; reported apart, never scored')
+  .option('--yes', 'start without asking')
+  .action(async (ref: string, o: Json) => {
+    datasetRef(ref);
+    const [dataset, version] = ref.split('@');
+    const body = {
+      dataset,
+      version,
+      variants: (o.variant as string[]).map(parseVariant),
+      repetitions: Number(o.repetitions),
+      ...(o.split ? { split: o.split } : {}),
+      ...(o.case.length ? { cases: o.case } : {}),
+      ...(o.judge ? { judge: o.judge } : {}),
+      budget: {
+        usd: Number(o.usd),
+        tokens: Object.fromEntries(
+          (o.tokens as string[]).map((t) => [t.split('=')[0], Number(t.split('=')[1])]),
+        ),
+        executions: Number(o.executions),
+        minutes: Number(o.minutes),
+      },
+    };
+    const estimate = await client().post<Json>('/evaluations/estimate', body);
+    if (!o.yes) {
+      printEstimate(estimate);
+      console.log(
+        `Limits: $${o.usd}, ${(o.tokens as string[]).join(', ')}, ${o.executions} executions, ${o.minutes} minutes`,
+      );
+      if (!process.stdin.isTTY) throw new Error('not started: pass --yes to start without a question');
+      const rl = createInterface({ input: process.stdin, output: process.stderr });
+      const answer = await rl.question('Start this run? [y/N] ');
+      rl.close();
+      if (!/^y(es)?$/i.test(answer.trim())) return void console.log('Not started.');
+    }
+    const run = await client().post<Json>('/evaluations/runs', body);
+    out(run, () => console.log(`Started ${run.id}. Follow it with: factory eval status ${run.id}`));
+  });
+evaluations
+  .command('runs')
+  .description('Benchmark runs, newest first')
+  .action(async () => {
+    const runs = await client().get<Json>('/evaluations/runs');
+    out(runs, () =>
+      table(
+        runs.map((r: Json) => ({
+          id: r.id,
+          dataset: `${r.dataset}@${r.version}`,
+          status: r.status,
+          started: r.createdAt,
+          reason: r.stopReason ?? '',
+        })),
+      ),
+    );
+  });
+evaluations
+  .command('status <id>')
+  .description('Where a run stands and what it has used')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(runPath(id));
+    out(r, () => {
+      console.log(`${r.run.status}${r.run.stopReason ? ` (${r.run.stopReason})` : ''}`);
+      console.log(
+        `scored ${r.progress.scored}, not scored ${r.progress.notScored}, pending ${r.progress.pending}`,
+      );
+      console.log(
+        `used $${r.used.usd.toFixed(2)}, ${r.used.executions} executions, ${JSON.stringify(r.used.tokens)} tokens`,
+      );
+    });
+  });
+evaluations
+  .command('cancel <id>')
+  .description('Stop a run; what was scored stays')
+  .action(async (id: string) => {
+    const run = await client().post<Json>(`${runPath(id)}/cancel`);
+    out(run, () => console.log('cancelled'));
+  });
+evaluations
+  .command('report <id>')
+  .description('The report as Markdown (or JSON with --json)')
+  .action(async (id: string) => {
+    const r = await client().get<Json>(`${runPath(id)}/report${asJson() ? '' : '?format=markdown'}`);
+    out(r, () => console.log(r.markdown));
   });
 
 // ---------- logs ----------

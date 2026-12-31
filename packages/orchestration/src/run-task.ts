@@ -92,6 +92,8 @@ export interface OrchestratorConfig {
    * saved in the factory (dashboard or API) are overlaid on these at every execution.
    */
   modelSettings?: ModelSettings;
+  /** Folders no execution may read. */
+  deniedPaths?: string[];
   /** Independently verify blocking review findings before a repair (default true). */
   verifyFindings?: boolean;
 }
@@ -778,6 +780,7 @@ class TaskRun {
         sandbox: readOnly ? 'read-only' : 'workspace-write',
         networkAccess: false,
         autonomyLevel: this.deps.config.autonomyLevel,
+        ...(this.deps.config.deniedPaths ? { deniedPaths: this.deps.config.deniedPaths } : {}),
       },
       timeoutMs: this.deps.config.executionTimeoutMs,
       ...(caps.length ? { maxBudgetUsd: Math.max(0.01, Math.min(...caps)) } : {}),

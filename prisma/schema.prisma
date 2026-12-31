@@ -429,6 +429,8 @@ model Job {
   /// a release or a deployment, by job type
   subjectId       String?   @db.Uuid
   status          JobStatus @default(queued)
+  /// higher is claimed first; evaluation work is below zero
+  priority        Int       @default(0)
   attempts        Int       @default(0)
   maxAttempts     Int       @default(3)
   runAfter        DateTime  @default(now())
@@ -592,4 +594,40 @@ model Deployment {
   previous Release? @relation("previous", fields: [previousReleaseId], references: [id], onDelete: Restrict)
 
   @@index([projectId, environment, createdAt])
+}
+
+/// a benchmark run (ADR 0031)
+model EvaluationRun {
+  id          String    @id @db.Uuid
+  dataset     String
+  version     String
+  checksum    String?
+  request     Json
+  cases       Json
+  status      String
+  stopReason  String?
+  pausedUntil DateTime?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  finishedAt  DateTime?
+
+  results EvaluationResult[]
+}
+
+model EvaluationResult {
+  id         String @id @db.Uuid
+  runId      String @db.Uuid
+  caseId     String
+  variant    String
+  repetition Int
+  position   Int
+  status     String
+  tries      Json
+  spent      Json
+  evidence   Json?
+
+  run EvaluationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, position])
 }

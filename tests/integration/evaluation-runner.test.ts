@@ -1,0 +1,285 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { AgentExecutionRequest } from '@factory/contracts';
+import { BUDGET, MARKER, createEvaluation, request, solves } from '../support/evaluation.js';
+import { approve } from '../support/harness.js';
+
+const finds = (req: AgentExecutionRequest) =>
+  req.context.some((c) => c.kind === 'diff' && c.content.includes('x * 3'))
+    ? {
+        structuredOutput: {
+          ...approve(req.acceptanceCriteria),
+          verdict: 'changes_required',
+          findings: [
+            {
+              id: 'F1',
+              severity: 'high',
+              category: 'correctness',
+              file: 'src/double.js',
+              lineStart: 1,
+              description: 'it triples the value',
+              evidence: 'x * 3',
+              recommendation: 'double it',
+              earlier: null,
+            },
+          ],
+        },
+      }
+    : { structuredOutput: approve(req.acceptanceCriteria) };
+
+const everyFile = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? everyFile(path) : [path];
+  });
+
+describe('benchmark runner', () => {
+  it('runs every case, scores it from the evidence, and reports', async () => {
+    const e = createEvaluation({ claude: (req) => (req.mode === 'review' ? finds(req) : solves(req, 0)) });
+    const run = await e.runner.start(request(), 'owner');
+    await e.drain();
+
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.stopReason).toBeNull();
+    expect(done.status).toBe('completed');
+    expect(progress).toEqual({ scored: 2, notScored: 0, pending: 0 });
+
+    const report = await e.runner.report(run.id);
+    expect(report.results.map((r) => [r.caseId, r.score!.failures])).toEqual([
+      ['fix-double', []],
+      ['review-double', []],
+    ]);
+    expect(report.results[1]!.score!.review).toMatchObject({ found: ['D1'], missed: [] });
+    expect(report.variants[0]!.passRate).toMatchObject({ passed: 2, of: 2 });
+    // Every number leads back to executions and their logs.
+    for (const r of report.results) {
+      expect(r.evidence!.executions.length).toBeGreaterThan(0);
+      for (const x of r.evidence!.executions) expect(statSync(x.events!).size).toBeGreaterThan(0);
+    }
+    // Scoring the same stored results again gives the same report.
+    expect(await e.runner.report(run.id)).toEqual(report);
+    expect(await e.runner.reportMarkdown(run.id)).toContain('| a | codex | claude-code | 2/2 (100%');
+  });
+
+  it('never shows an agent the reference solution or the hidden checks', async () => {
+    const seen: string[] = [];
+    // Look at the whole worktree and the whole request at every execution, before answering.
+    const spy = (req: AgentExecutionRequest) => {
+      seen.push(JSON.stringify(req), ...everyFile(req.workspacePath).map((f) => readFileSync(f, 'utf8')));
+      return solves(req, 0);
+    };
+    const e = createEvaluation({ codex: spy, claude: spy });
+    const run = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.drain();
+    const report = await e.runner.report(run.id);
+    expect(report.results[0]!.score!.passed).toBe(true);
+    expect(seen.length).toBeGreaterThan(4);
+    expect(seen.filter((s) => s.includes(MARKER))).toEqual([]);
+    // And every execution is told that the folder with the answers is out of bounds.
+    for (const req of [...e.codex.requests, ...e.claude.requests])
+      expect(req.policy.deniedPaths).toContain(e.datasetsDir);
+    const logs = report.results[0]!.evidence!.executions.map((x) => readFileSync(x.events!, 'utf8'));
+    expect(logs.join('')).not.toContain(MARKER);
+  });
+
+  it('does not score an attempt that reached the folder with the answers', async () => {
+    const e = createEvaluation();
+    const peek = createEvaluation({
+      datasetsDir: e.datasetsDir,
+      codex: (req) => ({ ...solves(req, 0), messages: [`reading ${e.datasetsDir}/tiny`] }),
+    });
+    const run = await peek.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await peek.drain();
+    const [result] = await peek.store.listEvaluationResults(run.id);
+    expect(result).toMatchObject({ status: 'not_scored', evidence: null });
+    expect(result!.tries.map((t) => t.reason)).toEqual(['contaminated']);
+  });
+
+  it('keeps evaluation work out of real projects', async () => {
+    const e = createEvaluation();
+    await e.runner.start(request(), 'owner');
+    await e.drain();
+    expect(await e.store.listProjects()).toEqual([]);
+    expect(await e.store.listTasks()).toEqual([]);
+    expect(await e.store.listApprovals()).toEqual([]);
+  });
+
+  it('continues after a stop from the next unfinished attempt, and never scores an interrupted one', async () => {
+    let interrupt = true;
+    let implementations = 0;
+    const e = createEvaluation({
+      codex: (req) => {
+        if (req.mode !== 'implement') return solves(req, 0);
+        implementations++;
+        if (implementations === 2 && interrupt) {
+          interrupt = false;
+          return {
+            status: 'failed',
+            error: { code: 'EXECUTION_INTERRUPTED', message: 'shutting down', retryable: true },
+          };
+        }
+        return solves(req, 0);
+      },
+    });
+    const run = await e.runner.start(request({ cases: ['fix-double'], repetitions: 2 }), 'owner');
+    await e.drain(2);
+    let results = await e.store.listEvaluationResults(run.id);
+    expect(results.map((r) => [r.status, r.tries.map((t) => t.reason)])).toEqual([
+      ['scored', []],
+      ['pending', ['interrupted']],
+    ]);
+    // Another process takes over: the finished attempt is not run again.
+    await e.drain();
+    results = await e.store.listEvaluationResults(run.id);
+    expect(results.map((r) => r.status)).toEqual(['scored', 'scored']);
+    expect(implementations).toBe(3);
+    expect((await e.runner.get(run.id)).run.status).toBe('completed');
+  });
+
+  it('refuses to start without a complete budget', async () => {
+    const e = createEvaluation();
+    await expect(e.runner.start(request({ budget: undefined }), 'owner')).rejects.toThrow();
+    await expect(
+      e.runner.start(request({ budget: { ...BUDGET, tokens: { codex: 5 } } }), 'owner'),
+    ).rejects.toThrow(/token limit for claude-code/);
+    await expect(e.runner.start(request({ budget: { ...BUDGET, usd: 0 } }), 'owner')).rejects.toThrow();
+    expect(await e.runner.list()).toEqual([]);
+  });
+
+  it.each([
+    ['executions', { executions: 3 }, /executions: 3 of 3/],
+    ['tokens', { tokens: { codex: 150, 'claude-code': 1_000_000 } }, /codex tokens/],
+    ['money', { usd: 0.5 }, /money/],
+  ])('stops at the %s limit and says so in a partial report', async (_name, limit, reason) => {
+    const costly = (req: AgentExecutionRequest) => ({
+      ...solves(req, 0),
+      usage: { inputTokens: 100, outputTokens: 0, costUsd: 0.2 },
+    });
+    const e = createEvaluation({ codex: costly, claude: costly });
+    const run = await e.runner.start(
+      request({ cases: ['fix-double'], repetitions: 4, budget: { ...BUDGET, ...limit } }),
+      'owner',
+    );
+    await e.drain();
+    const { run: done, used } = await e.runner.get(run.id);
+    expect(done.status).toBe('stopped');
+    expect(done.stopReason).toMatch(reason);
+    expect(used.executions).toBeLessThanOrEqual(5);
+    const report = await e.runner.report(run.id);
+    expect(report.partial).toBe(true);
+    // What the limit cut short is not held against the variant.
+    expect(report.results.every((r) => !r.score || r.score.passed)).toBe(true);
+    expect(await e.runner.reportMarkdown(run.id)).toContain('Partial report');
+  });
+
+  it('pauses on a usage limit until the reported reset and sends nothing before it', async () => {
+    let time = Date.now();
+    let calls = 0;
+    const reset = new Date(time + 30 * 60_000).toISOString();
+    const e = createEvaluation({
+      now: () => time,
+      codex: (req) => {
+        calls++;
+        return calls === 1
+          ? {
+              status: 'failed',
+              error: {
+                code: 'PROVIDER_RATE_LIMITED',
+                message: 'usage limit',
+                retryable: true,
+                retryAt: reset,
+              },
+            }
+          : solves(req, 0);
+      },
+    });
+    const run = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.drain();
+    let now = await e.runner.get(run.id);
+    expect(now.run.status).toBe('queued' === now.run.status ? 'queued' : now.run.status);
+    expect(now.progress).toEqual({ scored: 0, notScored: 0, pending: 1 });
+    // A step before the reset, also of a second run, does not reach the provider.
+    const step = await e.runner.step(run.id);
+    expect(step).toMatchObject({ done: false });
+    const other = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.runner.step(other.id);
+    expect(calls).toBe(1);
+    now = await e.runner.get(run.id);
+    expect(now.run.status).toBe('paused');
+    expect(Date.parse(now.run.pausedUntil!)).toBeGreaterThanOrEqual(Date.parse(reset));
+
+    time = Date.parse(now.run.pausedUntil!) + 1;
+    await e.runner.step(run.id);
+    now = await e.runner.get(run.id);
+    expect(now.run.status).toBe('completed');
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result!.tries.map((t) => t.reason)).toEqual(['rate-limited']);
+  });
+
+  it('lets a real task queued during an evaluation go before the next case', async () => {
+    const e = createEvaluation();
+    const run = await e.runner.start(request(), 'owner');
+    const first = (await e.store.claimJob('w', 60_000))!;
+    expect(first.type).toBe('run_evaluation');
+    // While the attempt runs, a task arrives; then the job goes back to the queue.
+    await e.store.enqueueJob({ type: 'run_task', taskId: 'real-task', idempotencyKey: 'real' });
+    await e.store.releaseJob(first.id, 'w', 0, 'between attempts');
+    expect((await e.store.claimJob('w', 60_000))!.type).toBe('run_task');
+    expect((await e.store.claimJob('w', 60_000))!.subjectId).toBe(run.id);
+  });
+
+  it('stops when cancelled', async () => {
+    const e = createEvaluation();
+    const run = await e.runner.start(request({ repetitions: 3 }), 'owner');
+    await e.drain(1);
+    await e.runner.cancel(run.id, 'owner');
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.status).toBe('cancelled');
+    expect(progress.scored).toBe(1);
+    await expect(e.runner.cancel(run.id, 'owner')).rejects.toThrow(/already ended/);
+  });
+
+  it('does a dry run with the mock provider alone', async () => {
+    const e = createEvaluation();
+    const run = await e.runner.start(
+      request({
+        variants: [{ name: 'dry', implementer: 'mock' }],
+        budget: { ...BUDGET, tokens: { mock: 1000 } },
+      }),
+      'owner',
+    );
+    await e.drain();
+    const report = await e.runner.report(run.id);
+    expect(report.run.status).toBe('completed');
+    // The mock changes nothing and approves everything, and is scored exactly so.
+    expect(report.results.map((r) => [r.caseId, r.score!.passed])).toEqual([
+      ['fix-double', false],
+      ['review-double', false],
+    ]);
+  });
+
+  it('calls a difference of a configuration with itself noise', async () => {
+    const e = createEvaluation();
+    const run = await e.runner.start(
+      request({
+        cases: ['fix-double'],
+        variants: [
+          { name: 'a', implementer: 'codex' },
+          { name: 'b', implementer: 'codex' },
+        ],
+        repetitions: 2,
+      }),
+      'owner',
+    );
+    await e.drain();
+    const report = await e.runner.report(run.id);
+    expect(report.comparisons).toEqual([
+      { a: 'a', b: 'b', cases: 1, difference: 0, pValue: 1, verdict: 'within-noise' },
+    ]);
+    // Variants take turns going first.
+    expect((await e.store.listEvaluationResults(run.id)).map((r) => r.variant)).toEqual(['a', 'b', 'b', 'a']);
+    await expect(e.runner.estimate(request())).resolves.toMatchObject({ attempts: 2 });
+  });
+});

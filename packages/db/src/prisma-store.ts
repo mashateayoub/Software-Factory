@@ -11,6 +11,8 @@ import {
   SchedulingSchema,
   type AcceptedFinding,
   type CauseLabel,
+  type ExecutionMode,
+  type ProviderId,
   type AgentExecutionResult,
   type Deployment,
   type DeploymentState,
@@ -30,6 +32,7 @@ import {
 } from '@factory/contracts';
 import {
   OUTCOME_EVENTS,
+  inputTokensOf,
   REPOSITORY_AUTHOR,
   reviewFact,
   seedAction,
@@ -59,6 +62,8 @@ import type {
   KnowledgeVersionRecord,
   NewKnowledge,
   JobType,
+  EvaluationResultRecord,
+  EvaluationRunRecord,
   NewSpecification,
   NewTask,
   ProjectPatch,
@@ -77,6 +82,19 @@ import type {
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
+
+function toEvaluationRun(r: Prisma.EvaluationRunGetPayload<object>): EvaluationRunRecord {
+  return {
+    ...r,
+    request: r.request as unknown as EvaluationRunRecord['request'],
+    cases: r.cases as string[],
+    status: r.status as EvaluationRunRecord['status'],
+    pausedUntil: iso(r.pausedUntil),
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+    finishedAt: iso(r.finishedAt),
+  };
+}
 
 function toTask(r: TaskRow & { dependsOn?: { dependsOnId: string }[] }): TaskRecord {
   return {
@@ -1390,6 +1408,7 @@ export class PrismaFactoryStore implements FactoryStore {
     subjectId?: string;
     idempotencyKey: string;
     maxAttempts?: number;
+    priority?: number;
   }) {
     if ([j.taskId, j.specificationId, j.subjectId].filter((x) => x !== undefined).length !== 1)
       throw new FactoryError(
@@ -1406,10 +1425,119 @@ export class PrismaFactoryStore implements FactoryStore {
         subjectId: j.subjectId ?? null,
         idempotencyKey: j.idempotencyKey,
         maxAttempts: j.maxAttempts ?? 3,
+        priority: j.priority ?? 0,
       },
       update: {},
     });
     return toJob(r);
+  }
+  async createEvaluationRun(
+    run: EvaluationRunRecord,
+    results: EvaluationResultRecord[],
+    audit: FactoryEvent,
+  ) {
+    await this.prisma.$transaction([
+      this.prisma.evaluationRun.create({
+        data: {
+          id: run.id,
+          dataset: run.dataset,
+          version: run.version,
+          checksum: run.checksum,
+          request: json(run.request),
+          cases: json(run.cases),
+          status: run.status,
+          createdBy: run.createdBy,
+          createdAt: new Date(run.createdAt),
+        },
+      }),
+      this.prisma.evaluationResult.createMany({
+        data: results.map(({ evidence: _none, tries, spent, ...r }) => ({
+          ...r,
+          tries: json(tries),
+          spent: json(spent),
+        })),
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+    return (await this.getEvaluationRun(run.id))!;
+  }
+  async getEvaluationRun(id: string) {
+    const r = await this.prisma.evaluationRun.findUnique({ where: { id } });
+    return r ? toEvaluationRun(r) : null;
+  }
+  async listEvaluationRuns() {
+    const rows = await this.prisma.evaluationRun.findMany({ orderBy: { createdAt: 'desc' } });
+    return rows.map(toEvaluationRun);
+  }
+  async updateEvaluationRun(
+    id: string,
+    from: readonly EvaluationRunRecord['status'][],
+    patch: Partial<Pick<EvaluationRunRecord, 'status' | 'stopReason' | 'pausedUntil' | 'finishedAt'>>,
+    audit?: FactoryEvent,
+  ) {
+    const { pausedUntil, finishedAt, ...rest } = patch;
+    const date = (v: string | null) => (v === null ? null : new Date(v));
+    const changed = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.evaluationRun.updateMany({
+        where: { id, status: { in: [...from] } },
+        data: {
+          ...rest,
+          ...(pausedUntil !== undefined ? { pausedUntil: date(pausedUntil) } : {}),
+          ...(finishedAt !== undefined ? { finishedAt: date(finishedAt) } : {}),
+        },
+      });
+      if (res.count && audit) await tx.auditEvent.create({ data: auditData(audit) });
+      return res.count;
+    });
+    return changed ? this.getEvaluationRun(id) : null;
+  }
+  async listEvaluationResults(runId: string) {
+    const rows = await this.prisma.evaluationResult.findMany({
+      where: { runId },
+      orderBy: { position: 'asc' },
+    });
+    return rows.map((r): EvaluationResultRecord => ({
+      ...r,
+      status: r.status as EvaluationResultRecord['status'],
+      tries: r.tries as unknown as EvaluationResultRecord['tries'],
+      spent: r.spent as unknown as EvaluationResultRecord['spent'],
+      evidence: r.evidence as unknown as EvaluationResultRecord['evidence'],
+    }));
+  }
+  async updateEvaluationResult(
+    id: string,
+    patch: Partial<Pick<EvaluationResultRecord, 'status' | 'tries' | 'spent' | 'evidence'>>,
+  ) {
+    const { status, tries, spent, evidence } = patch;
+    await this.prisma.evaluationResult.update({
+      where: { id },
+      data: {
+        ...(status ? { status } : {}),
+        ...(tries ? { tries: json(tries) } : {}),
+        ...(spent ? { spent: json(spent) } : {}),
+        ...(evidence ? { evidence: json(evidence) } : {}),
+      },
+    });
+  }
+  async pastUsage(provider: ProviderId, mode: ExecutionMode, limit: number) {
+    const rows = await this.prisma.agentExecution.findMany({
+      where: { provider, mode, status: 'succeeded' },
+      orderBy: { startedAt: 'desc' },
+      take: limit,
+      select: { result: true },
+    });
+    return rows.flatMap((r) => {
+      const u = (r.result as unknown as AgentExecutionResult | null)?.usage;
+      return u
+        ? [
+            {
+              costUsd: u.costUsd ?? null,
+              tokens: inputTokensOf(provider, u) + (u.outputTokens ?? 0),
+              ms: u.durationMs ?? 0,
+            },
+          ]
+        : [];
+    });
   }
   async claimJob(owner: string, leaseMs: number) {
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
@@ -1418,7 +1546,7 @@ export class PrismaFactoryStore implements FactoryStore {
       WHERE id = (
         SELECT id FROM "Job"
         WHERE (status = 'queued' AND "runAfter" <= now()) OR (status = 'running' AND "leaseExpiresAt" < now())
-        ORDER BY "createdAt" ASC
+        ORDER BY priority DESC, "createdAt" ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
       )

@@ -34,6 +34,7 @@ import {
   TaskPlanningSchema,
   TaskStateSchema,
   CauseCorrectionSchema,
+  EvaluationRunRequestSchema,
   MetricFilterSchema,
   MetricIdSchema,
   MetricTasksSchema,
@@ -436,6 +437,36 @@ export function openApiDocument() {
     responses: taskCauses,
   });
   const dataset = z.object({ name: z.string(), version: z.string() });
+  const benchmark = json(EvaluationRunRequestSchema.meta({ id: 'EvaluationRunRequest' }));
+  r.registerPath({
+    method: 'post',
+    path: '/evaluations/estimate',
+    description: 'What a benchmark run would be likely to use, from past executions; starts nothing',
+    request: { body: benchmark },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/evaluations/runs',
+    description: 'Start a benchmark run (uses quota unless every variant is the mock)',
+    request: { body: benchmark },
+    responses: ok,
+  });
+  r.registerPath({ method: 'get', path: '/evaluations/runs', responses: ok });
+  r.registerPath({ method: 'get', path: '/evaluations/runs/{id}', request: { params: id }, responses: ok });
+  r.registerPath({
+    method: 'post',
+    path: '/evaluations/runs/{id}/cancel',
+    request: { params: id },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/evaluations/runs/{id}/report',
+    description: 'Scores and comparison with their uncertainty; ?format=markdown for a document',
+    request: { params: id, query: z.object({ format: z.enum(['json', 'markdown']).optional() }) },
+    responses: ok,
+  });
   r.registerPath({
     method: 'get',
     path: '/evaluations/datasets',

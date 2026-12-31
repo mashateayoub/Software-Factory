@@ -230,3 +230,17 @@ describe('CodexProvider (fake binary)', () => {
     expect((await p.healthCheck()).status).toBe('unavailable');
   });
 });
+
+describe('folders the agent may not read', () => {
+  it('replaces --sandbox with a permission profile that denies them, on the host', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'codex-deny-'));
+    const argvOut = join(dir, 'argv.json');
+    const p = provider({ FAKE_FIXTURE: fixture('jsonl/codex-implement.jsonl'), FAKE_ARGV_OUT: argvOut });
+    const base = makeRequest({ workspacePath: dir });
+    await runToCompletion(p, { ...base, policy: { ...base.policy, deniedPaths: ['/data/answers'] } });
+    const argv = JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    expect(argv).not.toContain('--sandbox');
+    expect(argv).toContain('default_permissions="factory"');
+    expect(argv).toContain('permissions.factory={extends=":workspace",filesystem={"/data/answers"="deny"}}');
+  });
+});

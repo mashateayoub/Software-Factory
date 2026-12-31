@@ -78,6 +78,13 @@ export const FACTORY_EVENT_TYPES = [
   'housekeeping.cleaned',
   'workflow.completed',
   'cause.labelled',
+  'evaluation.started',
+  'evaluation.configured',
+  'evaluation.cancelled',
+  'evaluation.rate_limited',
+  'evaluation.completed',
+  'evaluation.stopped',
+  'evaluation.failed',
 ] as const;
 export const FactoryEventTypeSchema = z.enum(FACTORY_EVENT_TYPES);
 export type FactoryEventType = z.infer<typeof FactoryEventTypeSchema>;

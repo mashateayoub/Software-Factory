@@ -1,3 +1,4 @@
+import { inputTokensOf } from '@factory/domain';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   FactoryError,
@@ -16,6 +17,8 @@ import {
   type SpecificationState,
   type TaskState,
   type Waiting,
+  type ExecutionMode,
+  type ProviderId,
 } from '@factory/contracts';
 import type {
   SpecificationVersion,
@@ -30,6 +33,8 @@ import type {
   KnowledgeVersionRecord,
   NewKnowledge,
   JobType,
+  EvaluationResultRecord,
+  EvaluationRunRecord,
   NewSpecification,
   NewTask,
   ProjectPatch,
@@ -83,6 +88,9 @@ export class InMemoryFactoryStore implements FactoryStore {
   private readonly deployments = new Map<string, Deployment>();
   private readonly promptPins = new Map<string, PromptPins>();
   private readonly settings = new Map<string, SettingRecord>();
+  private readonly priorities = new Map<string, number>();
+  private readonly evaluationRuns = new Map<string, EvaluationRunRecord>();
+  private readonly evaluationResults = new Map<string, EvaluationResultRecord>();
   jobs = new Map<string, JobRecord>();
   specifications = new Map<string, SpecificationRecord>();
 
@@ -766,6 +774,7 @@ export class InMemoryFactoryStore implements FactoryStore {
     subjectId?: string;
     idempotencyKey: string;
     maxAttempts?: number;
+    priority?: number;
   }) {
     if ([j.taskId, j.specificationId, j.subjectId].filter((x) => x !== undefined).length !== 1)
       throw new FactoryError(
@@ -792,7 +801,59 @@ export class InMemoryFactoryStore implements FactoryStore {
       updatedAt: iso(),
     };
     this.jobs.set(rec.id, rec);
+    this.priorities.set(rec.id, j.priority ?? 0);
     return clone(rec);
+  }
+  async createEvaluationRun(
+    run: EvaluationRunRecord,
+    results: EvaluationResultRecord[],
+    audit: FactoryEvent,
+  ) {
+    this.evaluationRuns.set(run.id, clone(run));
+    for (const r of results) this.evaluationResults.set(r.id, clone(r));
+    this.audit.push(clone(audit));
+    return clone(run);
+  }
+  async getEvaluationRun(id: string) {
+    return clone(this.evaluationRuns.get(id) ?? null);
+  }
+  async listEvaluationRuns() {
+    return clone([...this.evaluationRuns.values()].reverse());
+  }
+  async updateEvaluationRun(
+    id: string,
+    from: readonly EvaluationRunRecord['status'][],
+    patch: Partial<EvaluationRunRecord>,
+    audit?: FactoryEvent,
+  ) {
+    const r = this.evaluationRuns.get(id);
+    if (!r || !from.includes(r.status)) return null;
+    Object.assign(r, clone(patch), { updatedAt: iso() });
+    if (audit) this.audit.push(clone(audit));
+    return clone(r);
+  }
+  async listEvaluationResults(runId: string) {
+    return clone(
+      [...this.evaluationResults.values()]
+        .filter((r) => r.runId === runId)
+        .sort((a, b) => a.position - b.position),
+    );
+  }
+  async updateEvaluationResult(id: string, patch: Partial<EvaluationResultRecord>) {
+    const r = this.evaluationResults.get(id);
+    if (!r) throw new FactoryError('NOT_FOUND', `evaluation result ${id}`);
+    Object.assign(r, clone(patch));
+  }
+  async pastUsage(provider: ProviderId, mode: ExecutionMode, limit: number) {
+    return [...this.executions.values()]
+      .filter((e) => e.provider === provider && e.mode === mode && e.status === 'succeeded')
+      .reverse()
+      .slice(0, limit)
+      .map((e) => ({
+        costUsd: e.result?.usage.costUsd ?? null,
+        tokens: inputTokensOf(e.provider, e.result!.usage) + (e.result!.usage.outputTokens ?? 0),
+        ms: e.result?.usage.durationMs ?? 0,
+      }));
   }
   async claimJob(owner: string, leaseMs: number) {
     const now = Date.now();
@@ -802,7 +863,11 @@ export class InMemoryFactoryStore implements FactoryStore {
           (j.status === 'queued' && Date.parse(j.runAfter) <= now) ||
           (j.status === 'running' && j.leaseExpiresAt && Date.parse(j.leaseExpiresAt) < now),
       )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+      .sort(
+        (a, b) =>
+          (this.priorities.get(b.id) ?? 0) - (this.priorities.get(a.id) ?? 0) ||
+          a.createdAt.localeCompare(b.createdAt),
+      )[0];
     if (!due) return null;
     Object.assign(due, {
       status: 'running',

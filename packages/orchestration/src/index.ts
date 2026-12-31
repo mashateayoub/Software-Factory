@@ -26,3 +26,4 @@ export * from './report.js';
 export { nextWait } from './waiting.js';
 export * from './analyst.js';
 export * from './insights.js';
+export * from './evaluation-runner.js';

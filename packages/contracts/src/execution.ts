@@ -17,6 +17,8 @@ export const ExecutionPolicySchema = z.object({
   sandbox: z.enum(['read-only', 'workspace-write']),
   networkAccess: z.boolean().default(false),
   autonomyLevel: z.number().int().min(0).max(4).default(2),
+  /** Folders the agent must not read, such as where a benchmark keeps its answers. */
+  deniedPaths: z.array(z.string().min(1)).optional(),
 });
 export type ExecutionPolicy = z.infer<typeof ExecutionPolicySchema>;
 
