@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from '@factory/provider-sdk';
 import { loadDataset } from '../src/index.js';
 
 /** What issue #19 asks of the starter dataset, so that it cannot shrink unnoticed. */
@@ -28,5 +29,11 @@ describe('factory-core@v1', async () => {
     for (const c of cases) per.set(c.definition.category, (per.get(c.definition.category) ?? 0) + 1);
     expect([...per].filter(([, n]) => n < 2)).toEqual([]);
     expect(per.size).toBeGreaterThanOrEqual(12);
+  });
+  it('has no file that Git would leave behind', async () => {
+    const left = await runProcess(['git', 'ls-files', '--others', '--ignored', '--exclude-standard', '.'], {
+      cwd: root,
+    });
+    expect(left).toMatchObject({ exitCode: 0, stdout: '' });
   });
 });
