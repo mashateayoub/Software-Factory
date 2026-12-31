@@ -127,10 +127,10 @@ export const ROLES: Readonly<Record<AgentRole, RoleDefinition>> = {
   'technical-lead': {
     id: 'technical-lead',
     title: 'Technical lead',
-    description: 'Plans the implementation of one task before it is implemented.',
+    description: 'Plans the implementation of one task before it is implemented, and analyses recorded work.',
     responsibilities: ['Propose implementation steps, files to change, test strategy and risks'],
     nonResponsibilities: ['Changing files'],
-    modes: ['plan'],
+    modes: ['plan', 'analyze'],
     sandbox: 'read-only',
     output: 'ImplementationPlanSchema',
     preferredProviders: CLAUDE_FIRST,

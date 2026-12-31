@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   FactoryError,
   type AcceptedFinding,
+  type CauseLabel,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
@@ -43,7 +44,13 @@ import type {
   SubjectJob,
   TaskRecord,
 } from './store.js';
-import { REPOSITORY_AUTHOR, seedAction } from '@factory/domain';
+import {
+  OUTCOME_EVENTS,
+  REPOSITORY_AUTHOR,
+  reviewFact,
+  seedAction,
+  type OutcomeFacts,
+} from '@factory/domain';
 import {
   assertChangeable,
   editedRelease,
@@ -71,6 +78,7 @@ export class InMemoryFactoryStore implements FactoryStore {
   audit: FactoryEvent[] = [];
   prompts: PromptVersion[] = [];
   private accepted: AcceptedFinding[] = [];
+  private readonly causeLabels: CauseLabel[] = [];
   private readonly releases = new Map<string, Release>();
   private readonly deployments = new Map<string, Deployment>();
   private readonly promptPins = new Map<string, PromptPins>();
@@ -108,6 +116,94 @@ export class InMemoryFactoryStore implements FactoryStore {
   }
   async listProjects() {
     return clone([...this.projects.values()]);
+  }
+
+  async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {
+    this.causeLabels.push(...clone(labels));
+    await this.appendAudit(audit);
+  }
+  async listCauseLabels(taskId: string) {
+    return clone(this.causeLabels.filter((l) => l.taskId === taskId));
+  }
+
+  async outcomeFacts(filter: { projectId?: string } = {}): Promise<OutcomeFacts> {
+    const tasks = [...this.tasks.values()].filter(
+      (t) => !filter.projectId || t.projectId === filter.projectId,
+    );
+    const ids = new Set(tasks.map((t) => t.id));
+    const audit = this.audit.filter((e) => e.taskId && ids.has(e.taskId));
+    const started = new Map(
+      audit.filter((e) => e.type === 'agent.execution.started').map((e) => [e.executionId, e.payload]),
+    );
+    const text = (v: unknown) => (typeof v === 'string' ? v : null);
+    const types: ReadonlySet<string> = new Set(OUTCOME_EVENTS);
+    return {
+      tasks: tasks.map((t) => ({
+        id: t.id,
+        projectId: t.projectId,
+        key: t.key,
+        title: t.title,
+        kind: t.kind,
+        risk: t.risk,
+        role: t.role,
+        state: t.state,
+        createdAt: t.createdAt,
+        generated: t.generated !== null,
+      })),
+      executions: [...this.executions.values()]
+        .filter((e) => e.taskId && ids.has(e.taskId))
+        .map((e) => {
+          const u = e.result?.usage;
+          const tokens =
+            u?.inputTokens === undefined && u?.outputTokens === undefined
+              ? null
+              : (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+          return {
+            id: e.id,
+            taskId: e.taskId!,
+            provider: e.provider,
+            version: e.providerVersion,
+            mode: e.mode,
+            runNumber: e.runNumber,
+            cycle: e.cycle,
+            status: e.status,
+            errorCode: e.result?.error?.code ?? null,
+            startedAt: e.startedAt,
+            costUsd: u?.costUsd ?? null,
+            tokens,
+            model: text(started.get(e.id)?.model) ?? u?.model ?? null,
+            effort: text(started.get(e.id)?.effort),
+            prompts: (e.prompts ?? []).flatMap((p) =>
+              p.version === null ? [] : [`${p.template}@${p.version}`],
+            ),
+          };
+        }),
+      reviews: this.reviews
+        .filter((r) => ids.has(r.taskId))
+        .map((r) =>
+          reviewFact(
+            {
+              taskId: r.taskId,
+              executionId: r.executionId,
+              runNumber: r.runNumber,
+              cycle: r.cycle,
+              at: r.createdAt,
+            },
+            r.review.findings,
+            r.verification,
+          ),
+        ),
+      events: audit
+        .filter((e) => types.has(e.type))
+        .map((e) => ({
+          taskId: e.taskId!,
+          type: e.type,
+          at: e.at,
+          actor: e.actor,
+          to: text(e.payload.to),
+          newRun: typeof e.payload.newRun === 'number' ? e.payload.newRun : null,
+        })),
+    };
   }
 
   async createTask(t: NewTask, initialAudit: FactoryEvent) {

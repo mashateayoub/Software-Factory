@@ -218,10 +218,29 @@ model Task {
   reviews       Review[]
   approvals     Approval[]
   jobs          Job[]
+  causeLabels   CauseLabel[]
 
   @@unique([projectId, key])
   @@index([projectId, state])
   @@index([state])
+}
+
+/// A person's correction or an agent's suggestion about why something failed (ADR 0030). Only added, never changed.
+model CauseLabel {
+  id        String   @id @db.Uuid
+  projectId String   @db.Uuid
+  taskId    String   @db.Uuid
+  itemId    String
+  cause     String
+  previous  String
+  source    String
+  author    String
+  note      String?
+  createdAt DateTime
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
 }
 
 model TaskDependency {
@@ -249,7 +268,7 @@ model WorkflowStep {
   @@id([taskId, runNumber, name, cycle])
 }
 
-/// Exactly one of taskId and specificationId is set (database check constraint).
+/// Exactly one of taskId and specificationId is set, none for an analysis (database check constraint).
 model AgentExecution {
   id              String    @id @db.Uuid
   projectId       String    @db.Uuid
@@ -387,6 +406,7 @@ model AuditEvent {
   @@index([taskId, seq])
   @@index([projectId, seq])
   @@index([type])
+  @@index([executionId])
 }
 
 /// Factory-wide settings (e.g. model and effort per provider), edited from the dashboard or API.

@@ -126,6 +126,8 @@ $F project instructions $P --propose                       # AGENTS.md and CLAUD
 ### Measure how well the factory works
 
 ```bash
+$F metrics --by provider                                   # outcomes with sample sizes (docs/metrics.md)
+$F causes show <task-id>                                   # why it failed or was sent back
 $F eval datasets                                           # benchmark cases (evaluations/)
 $F eval validate factory-core@v1                           # their hidden checks fail before the work and pass after it
 ```

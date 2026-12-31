@@ -1,6 +1,6 @@
 import type { FactoryEvent, ProviderId, TaskState } from '@factory/contracts';
 import { FactoryError } from '@factory/contracts';
-import { ACTIVE_STATES } from '@factory/domain';
+import { ACTIVE_STATES, FACTORY_ACTORS } from '@factory/domain';
 import { currentSpecification } from './specification-view.js';
 import type { ExecutionRecord, FactoryStore } from './store.js';
 
@@ -77,14 +77,6 @@ export interface ExecutionReport {
   auditTruncated: boolean;
 }
 
-/** Actors of steps the factory takes by itself. */
-const FACTORY_ACTORS: ReadonlySet<string> = new Set([
-  'orchestrator',
-  'factory',
-  'job-worker',
-  'scheduler',
-  'pr-sync',
-]);
 const DECISIONS: Readonly<Record<string, string>> = {
   'approval.granted': 'approved a change',
   'approval.rejected': 'rejected a change',
