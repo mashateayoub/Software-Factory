@@ -606,6 +606,34 @@ export class EvaluationsController {
   }
 }
 
+/** Outcome metrics and why tasks failed (ADR 0030). */
+@Controller()
+export class InsightsController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('metrics/outcomes')
+  outcomes(@Query() query: unknown) {
+    return this.c.insights.outcomes(query);
+  }
+  /** The tasks behind one value, for the same filter. */
+  @Get('metrics/outcomes/:metric/tasks')
+  outcomeTasks(@Param('metric') metric: string, @Query() query: unknown) {
+    return this.c.insights.outcomeTasks(metric, query);
+  }
+  @Get('tasks/:id/causes')
+  causes(@Param('id') id: string) {
+    return this.c.insights.causes(id);
+  }
+  @Post('tasks/:id/causes')
+  correct(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.insights.correctCause(id, body, actorOf(h));
+  }
+  /** Ask an agent about the items no rule covers. Uses quota; its answers are marked as suggestions. */
+  @Post('tasks/:id/causes/suggest')
+  suggest(@Param('id') id: string, @Headers() h: H) {
+    return this.c.insights.suggestCauses(id, actorOf(h));
+  }
+}
+
 export const CONTROLLERS = [
   SystemController,
   ProvidersController,
@@ -625,4 +653,5 @@ export const CONTROLLERS = [
   MemoryController,
   EventsController,
   EvaluationsController,
+  InsightsController,
 ];

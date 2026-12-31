@@ -169,7 +169,7 @@ export class CodexProvider implements AgentProvider {
       budgetLimit: false,
       toolAllowlist: false,
       mcp: true,
-      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify'],
+      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify', 'analyze'],
     };
     return this.capabilities;
   }

@@ -200,7 +200,7 @@ export class MockAgentProvider implements AgentProvider {
       budgetLimit: true,
       toolAllowlist: true,
       mcp: false,
-      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify'],
+      supportsModes: ['implement', 'review', 'plan', 'verify', 'specify', 'analyze'],
     };
   }
 

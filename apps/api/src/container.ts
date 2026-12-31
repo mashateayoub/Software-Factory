@@ -15,6 +15,8 @@ import {
   JobWorker,
   Orchestrator,
   ProviderRegistry,
+  Analyst,
+  Insights,
   DeliveryWorkflow,
   MaintenanceWorkflow,
   IntakeWorkflow,
@@ -44,6 +46,7 @@ export interface Container {
   memory: ProjectMemory;
   housekeeping: Housekeeping;
   evaluations: EvaluationService;
+  insights: Insights;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -209,6 +212,11 @@ export function createContainer(
     ),
     scratchDir: join(workspaces.root, '.evaluations'),
   });
+  const insights = new Insights({
+    store,
+    bus,
+    analyst: new Analyst({ store, providers, bus, artifactRoot, config }),
+  });
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -230,6 +238,7 @@ export function createContainer(
     memory,
     housekeeping,
     evaluations,
+    insights,
     worker,
     async close() {
       await worker.stop();

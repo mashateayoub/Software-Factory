@@ -33,6 +33,13 @@ import {
   TaskCriterionSchema,
   TaskPlanningSchema,
   TaskStateSchema,
+  CauseCorrectionSchema,
+  MetricFilterSchema,
+  MetricIdSchema,
+  MetricTasksSchema,
+  OutcomeQuerySchema,
+  OutcomeReportSchema,
+  TaskCausesSchema,
 } from '@factory/contracts';
 
 let cached: unknown;
@@ -392,6 +399,42 @@ export function openApiDocument() {
       },
       responses: ok,
     });
+  r.registerPath({
+    method: 'get',
+    path: '/metrics/outcomes',
+    description: 'Outcome metrics with sample sizes; docs/metrics.md defines each one',
+    request: { query: OutcomeQuerySchema },
+    responses: returns(OutcomeReportSchema.meta({ id: 'OutcomeReport' })),
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/metrics/outcomes/{metric}/tasks',
+    description: 'The tasks behind one metric value',
+    request: { params: z.object({ metric: MetricIdSchema }), query: MetricFilterSchema },
+    responses: returns(MetricTasksSchema.meta({ id: 'MetricTasks' })),
+  });
+  const taskCauses = returns(TaskCausesSchema.meta({ id: 'TaskCauses' }));
+  r.registerPath({
+    method: 'get',
+    path: '/tasks/{id}/causes',
+    description: 'Why the task failed or was sent back, and what keeps coming back',
+    request: { params: id },
+    responses: taskCauses,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/tasks/{id}/causes',
+    description: "Correct one cause; the rule's answer stays on record",
+    request: { params: id, body: json(CauseCorrectionSchema.meta({ id: 'CauseCorrection' })) },
+    responses: taskCauses,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/tasks/{id}/causes/suggest',
+    description: 'Ask an agent about the items no rule covers (uses quota)',
+    request: { params: id },
+    responses: taskCauses,
+  });
   const dataset = z.object({ name: z.string(), version: z.string() });
   r.registerPath({
     method: 'get',

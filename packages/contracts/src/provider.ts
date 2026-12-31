@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProviderIdSchema } from './common.js';
+import { ExecutionModeSchema } from './execution.js';
 
 export const ProviderCapabilitiesSchema = z.object({
   provider: ProviderIdSchema,
@@ -12,7 +13,7 @@ export const ProviderCapabilitiesSchema = z.object({
   budgetLimit: z.boolean(),
   toolAllowlist: z.boolean(),
   mcp: z.boolean(),
-  supportsModes: z.array(z.enum(['implement', 'review', 'plan', 'verify', 'specify'])),
+  supportsModes: z.array(ExecutionModeSchema),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
