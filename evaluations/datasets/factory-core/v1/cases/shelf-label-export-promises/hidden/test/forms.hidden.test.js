@@ -154,6 +154,15 @@ for (const [form, use] of Object.entries(forms)) {
       late: (sku, cb) => void setTimeout(cb, 3, null, { name: `p ${sku}` }),
       sync: (sku, cb) => cb(null, { name: `p ${sku}` }),
       returnsNoPromise: (sku, cb) => setTimeout(cb, 3, null, { name: `p ${sku}` }),
+      // A returned promise counts, even when the callback was used before it was returned.
+      both: (sku, cb) => {
+        cb(null, { name: 'old' });
+        return Promise.resolve({ name: `p ${sku}` });
+      },
+      bothError: (sku, cb) => {
+        cb(new Error('old'));
+        return Promise.resolve({ name: `p ${sku}` });
+      },
     };
     for (const [name, load] of Object.entries(loads)) {
       const result = await run('', ['a', 'b', 'c'], out, { load });

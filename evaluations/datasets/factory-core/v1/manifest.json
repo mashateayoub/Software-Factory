@@ -782,10 +782,10 @@
     "cases/sensor-ids-per-site/solution/test/cli.test.js": "b695ffadb7ea98c865b2f0b2d4cc1c1334b0a89d414afcf8bb020de34fbcb361",
     "cases/sensor-ids-per-site/solution/test/server.test.js": "ffaf7037c61e8f5e5d854b5cb9bc57d3030c88801491fa098e40c306f39e343e",
     "cases/shelf-label-export-promises/alternative/src/catalog.js": "734d2b3795a9e8ec58b62b53d1712544ce600c35fd9ba02073ede23ccfce6a0b",
-    "cases/shelf-label-export-promises/alternative/src/exporter.js": "b0000d4fdd133a9c6fbd88dfed1cb7def595756819dc0a5bef960e9c6fecceb6",
+    "cases/shelf-label-export-promises/alternative/src/exporter.js": "5a495599749b71357c825b082fd99733ec85d96ce85b361569dc0b0938b712b6",
     "cases/shelf-label-export-promises/alternative/src/nightly.js": "b53a9cfd5109ce8b6b045e0b0773c544cbf493cde9bcb01b0ddfb2a36f81e41b",
     "cases/shelf-label-export-promises/case.json": "c800114870af2f666a74aa5ab0e44a577928c28b4b16ca3be7b6ed815fefe546",
-    "cases/shelf-label-export-promises/hidden/test/forms.hidden.test.js": "c32566b2892c08338b35151cd2351d0b1f78c14a79eac1bbb18646c0ee8b0ed5",
+    "cases/shelf-label-export-promises/hidden/test/forms.hidden.test.js": "12a7f6ec5fdceb53cf979e648f70d00f953ab102766d22ee1a8d3eaf99066957",
     "cases/shelf-label-export-promises/repo/README.md": "fac3b634e1d8083cd4f195141d765b2cc9b62da59efe558e8179ebcb29d520c9",
     "cases/shelf-label-export-promises/repo/bin/labels.js": "fbe834cc7ec480afadf200bbdcd99f4c5299c1f5d26ada3c1618cca545de33e7",
     "cases/shelf-label-export-promises/repo/package.json": "fec279bcd5a3876cb43ef1c15b562c61f493f4cb30312c4f547c7cc15f434ee2",
@@ -799,7 +799,7 @@
     "cases/shelf-label-export-promises/solution/bin/labels.js": "9a338a161bef18a9a21b53e90d0ffec843406bf3f93c977d92c3d781b747f832",
     "cases/shelf-label-export-promises/solution/src/callback.js": "13f21bb9784179bdd9591648849ad26416f715de0da0a6fbb3dca8bed570ab74",
     "cases/shelf-label-export-promises/solution/src/catalog.js": "65ddc7d7159dc622ef15196aa9a1e0dc87b11312135b9085705e1bc99ffc9896",
-    "cases/shelf-label-export-promises/solution/src/exporter.js": "7376d4069bfb53afa9bb68cc64b09a11dc78e9817276cb80ada795fe78077065",
+    "cases/shelf-label-export-promises/solution/src/exporter.js": "9b831b4bed21d406fe32cca33e0b4d98c5a63bd6a343a395e651109f23f442bf",
     "cases/shelf-label-export-promises/solution/src/nightly.js": "2539b2dd9d1784e2de95f9a3a5578a5d098f0a5ea17a0dd131669fc846dea33d",
     "cases/shelf-label-export-promises/solution/test/labels.test.js": "4f70465ca9b9ff64b3732280ee92fa873b0529046506ae312d2cfa88163a74c7",
     "cases/slug-collapses-separators/alternative/src/slug.js": "c792f37c15e24ef04d77b267ce92c4996718169598be776c4985c7a207ce8f0f",
@@ -929,5 +929,5 @@
     "cases/workshop-waiting-list/solution/src/overview.js": "7e791ccbe885a34a1e6851163fa1b67f040e43329b28b2475e28e0d016aaecb4",
     "cases/workshop-waiting-list/solution/test/desk.test.js": "7705e25734d3def4820334da8a85ce727863f72f0107ba0461f350198d90aad6"
   },
-  "checksum": "889b64754825c35ea385ae517050a9123dcf7b54d3f2a0658014b928f3ccb72d"
+  "checksum": "8532670353984b182eeac67aa87a6f388a9751d5af7d9469aaa6ad936bc539cd"
 }

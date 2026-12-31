@@ -6,8 +6,19 @@ import { renderLabel } from './render.js';
 /** `load` answers with a promise or, the old way, through its callback. */
 function callLoad(load, sku) {
   return new Promise((resolve, reject) => {
-    const answer = load(sku, (err, item) => (err ? reject(err) : resolve(item)));
-    if (typeof answer?.then === 'function') answer.then(resolve, reject);
+    const settle = (err, item) => (err ? reject(err) : resolve(item));
+    // Which of the two counts is only known once load has returned, so an answer given before that waits.
+    let returned = false;
+    let promised = false;
+    let early;
+    const answer = load(sku, (...args) => {
+      if (!returned) early = args;
+      else if (!promised) settle(...args);
+    });
+    returned = true;
+    promised = typeof answer?.then === 'function';
+    if (promised) answer.then(resolve, reject);
+    else if (early) settle(...early);
   });
 }
 

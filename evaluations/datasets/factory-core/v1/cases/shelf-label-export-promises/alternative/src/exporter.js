@@ -10,8 +10,16 @@ function check(skus, outFile) {
 
 const viaCallback = (load) =>
   promisify((sku, callback) => {
-    const returned = load(sku, callback);
-    if (returned instanceof Promise) returned.then((item) => callback(null, item), callback);
+    const calls = [];
+    let deliver = (args) => calls.push(args);
+    const returned = load(sku, (...args) => deliver(args));
+    if (returned instanceof Promise) {
+      deliver = () => {};
+      returned.then((item) => callback(null, item), callback);
+    } else {
+      deliver = (args) => callback(...args);
+      if (calls.length) callback(...calls[0]);
+    }
   });
 
 async function run(dir, skus, outFile, options) {
