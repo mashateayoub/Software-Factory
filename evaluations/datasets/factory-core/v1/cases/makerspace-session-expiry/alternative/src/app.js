@@ -5,7 +5,7 @@ export function createApp({ members, doors = [], now = Date.now }) {
   const auth = createAuth({ members, now });
   const opened = [];
 
-  return ({ method, path, headers = {}, body = {} }) => {
+  const answer = ({ method, path, headers = {}, body = {} }) => {
     if (method === 'POST' && path === '/login') {
       const token = auth.login(body.name, body.pin);
       return token ? { status: 200, body: { token } } : { status: 401, body: { error: 'wrong name or PIN' } };
@@ -27,5 +27,12 @@ export function createApp({ members, doors = [], now = Date.now }) {
       return { status: 200, body: { items: opened } };
     }
     return { status: 404, body: { error: 'not found' } };
+  };
+
+  return (request) => {
+    const response = answer(request);
+    // Only a request that was accepted starts the idle time again.
+    if (response.status < 400) auth.touch(request.headers ?? {});
+    return response;
   };
 }

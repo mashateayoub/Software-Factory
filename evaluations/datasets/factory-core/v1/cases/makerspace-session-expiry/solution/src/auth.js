@@ -27,8 +27,12 @@ export function createAuth({ members, now = Date.now }) {
         sessions.delete(token);
         return null;
       }
-      session.used = now();
       return { name: session.name, role: session.role };
+    },
+    /** Starts the idle time of the session again. */
+    touch(headers) {
+      const session = sessions.get(/^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1]);
+      if (session) session.used = now();
     },
     logout(headers) {
       sessions.delete(/^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1]);

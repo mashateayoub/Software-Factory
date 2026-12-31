@@ -7,5 +7,5 @@ const slashed = (site) => (site.endsWith('/') ? site : `${site}/`);
 export function returnAddress(next, { siteUrl, trustedSites }) {
   if (!next || !URL.canParse(next, siteUrl)) return '/home';
   const { href } = new URL(next, siteUrl);
-  return [siteUrl, ...trustedSites].some((site) => href.startsWith(slashed(site))) ? href : '/home';
+  return [siteUrl, ...trustedSites].some((site) => href.startsWith(slashed(new URL(site).href))) ? href : '/home';
 }

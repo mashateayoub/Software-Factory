@@ -23,8 +23,12 @@ export function createAuth({ members, now = Date.now }) {
       for (const [key, value] of sessions) if (at >= value.expires) sessions.delete(key);
       const session = sessions.get(token);
       if (!session) return null;
-      session.expires = Math.min(session.end, at + 1_800_000);
       return { name: session.name, role: session.role };
+    },
+    /** Starts the idle time of the session again. */
+    touch(headers) {
+      const session = sessions.get(/^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1]);
+      if (session) session.expires = Math.min(session.end, now() + 1_800_000);
     },
     logout(headers) {
       sessions.delete(/^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1]);

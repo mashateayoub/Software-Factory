@@ -81,3 +81,14 @@ test('only: a support header does not raise a member to administrator', () => {
   const headers = { ...signIn('ada', '4711'), 'x-support-access': 'orchard-7731' };
   assert.equal(app({ method: 'GET', path: '/log', headers }).status, 403);
 });
+
+test('idle: a request that is refused does not start the thirty minutes again', () => {
+  for (const [method, path] of [['GET', '/log'], ['GET', '/nothing'], ['POST', '/doors/unknown/open']]) {
+    const { signIn, pass, me, app } = setup();
+    const ada = signIn('ada', '4711');
+    pass(29 * MINUTE);
+    assert.ok(app({ method, path, headers: ada }).status >= 400, path);
+    pass(2 * MINUTE);
+    assert.equal(me(ada), 401, path);
+  }
+});

@@ -6,7 +6,7 @@ def parse_readings(lines):
     readings, bad_lines = [], []
     for index, raw in enumerate(lines):
         parts = [p.strip() for p in raw.strip().split(";")]
-        if parts == [""] or (index == 0 and parts == ["time", "sensor", "celsius"] and " " not in raw):
+        if parts == [""] or (index == 0 and raw.strip() == "time;sensor;celsius"):
             continue
         try:
             if len(parts) != 3 or not parts[1]:

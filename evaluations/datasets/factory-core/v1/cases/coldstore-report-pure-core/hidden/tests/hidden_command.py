@@ -118,6 +118,10 @@ class SameAsBefore(InFolder):
                 lines = "".join(f"2026-04-11T11:{30 + 10 * i:02};a;{v}\n" for i, v in enumerate(values))
                 self.same(lines, {"a": {"max": 5}}, None, "2026-04-11T12:00", f"{values}")
 
+    def test_first_line_with_blanks(self):
+        for first in ("  time;sensor;celsius  ", "time ; sensor ; celsius", "\ttime;sensor;celsius"):
+            self.same(f"{first}\n2026-04-11T11:50;a;1\n", {}, None, "2026-04-11T12:00", first)
+
     def test_state_that_did_not_change(self):
         readings = "2026-04-11T11:50;a;1\n"
         for state in (None, "[]", '["gone"]', '[ "a" ]'):

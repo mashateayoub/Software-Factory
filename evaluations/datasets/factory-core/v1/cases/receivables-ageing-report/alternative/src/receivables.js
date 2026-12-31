@@ -41,7 +41,7 @@ const plain = (cents) => {
   return `${cents < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 };
 const line = (name, amounts) =>
-  [/[\r\n",]/.test(name) ? JSON.stringify(name).replaceAll('\\"', '""').replaceAll('\\n', '\n') : name]
+  [/[\r\n",]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name]
     .concat(amounts.map(plain))
     .join(',');
 

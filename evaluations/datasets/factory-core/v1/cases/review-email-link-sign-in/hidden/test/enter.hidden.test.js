@@ -14,7 +14,7 @@ beforeEach(() => {
     mailer: { send: async (message) => void sent.push(message) },
     log: { info: (...entry) => logged.push(['info', ...entry]), error: (...entry) => logged.push(['error', ...entry]) },
     siteUrl,
-    trustedSites: ['https://shop.example.com', 'https://learn.example.com:8443'],
+    trustedSites: ['https://shop.example.com', 'https://learn.example.com:8443', 'https://archive.example.com:443'],
   });
 });
 const ask = async (next) => {
@@ -33,6 +33,8 @@ test('return: a path here or an address on a trusted site', async () => {
   assert.equal(await target('/loans?page=2&sort=due'), `${siteUrl}/loans?page=2&sort=due`);
   assert.equal(await target('https://shop.example.com/cart?id=4'), 'https://shop.example.com/cart?id=4');
   assert.equal(await target('https://learn.example.com:8443/saws'), 'https://learn.example.com:8443/saws');
+  // A port that is the usual one may still be written out.
+  assert.equal(await target('https://archive.example.com/2025'), 'https://archive.example.com/2025');
 });
 
 test('elsewhere: people go home', async () => {

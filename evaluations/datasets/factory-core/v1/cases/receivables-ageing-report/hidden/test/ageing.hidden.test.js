@@ -143,10 +143,12 @@ test('rows: names with a comma or a quote are quoted, large amounts have no sepa
   const entries = [
     inv('R-1', '2026-01-01', '2026-01-31', 123456789, 'Ahorn, Birke und Co'),
     inv('R-2', '2026-01-01', '2026-01-31', 100, 'Gasthof "Zur Linde"'),
+    inv('R-3', '2026-01-01', '2026-01-31', 200, 'Nord\\Sud, Ltd'),
   ];
-  assert.deepEqual(report(entries, '2026-01-31').slice(1, 3), [
+  assert.deepEqual(report(entries, '2026-01-31').slice(1, 4), [
     '"Ahorn, Birke und Co",1234567.89,0.00,0.00,0.00,0.00,1234567.89',
     '"Gasthof ""Zur Linde""",1.00,0.00,0.00,0.00,0.00,1.00',
+    '"Nord\\Sud, Ltd",2.00,0.00,0.00,0.00,0.00,2.00',
   ]);
 });
 
