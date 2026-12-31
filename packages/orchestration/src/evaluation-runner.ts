@@ -18,6 +18,7 @@ import {
   type ModelSettings,
   type ProviderId,
   type UnscoredTry,
+  DEFAULT_QUALITY,
 } from '@factory/contracts';
 import {
   buildReport,
@@ -648,7 +649,14 @@ export class EvaluationRunner {
     const service = new FactoryService(store, orchestrator, providers, bus);
     const sandbox = { ...d.sandbox, mode: this.deps.sandbox ?? ('container' as const) };
     const project = await service.createProject(
-      { name: 'benchmark', repositoryPath: repo, gates: d.gates, sandbox },
+      {
+        name: 'benchmark',
+        repositoryPath: repo,
+        gates: d.gates,
+        sandbox,
+        // A case brings its own checks; the scanners a real high-risk project needs are not under test.
+        quality: { ...DEFAULT_QUALITY, risk: { ...DEFAULT_QUALITY.risk, mode: 'advise' } },
+      },
       ACTOR,
     );
     const task = await service.createTask(

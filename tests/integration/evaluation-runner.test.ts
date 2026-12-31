@@ -1,8 +1,16 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentExecutionRequest } from '@factory/contracts';
-import { BUDGET, MARKER, createEvaluation, request, solves } from '../support/evaluation.js';
+import {
+  BUDGET,
+  CASE_IDS,
+  MARKER,
+  createEvaluation,
+  createDataset,
+  request,
+  solves,
+} from '../support/evaluation.js';
 import { approve } from '../support/harness.js';
 
 const finds = (req: AgentExecutionRequest) =>
@@ -60,6 +68,27 @@ describe('benchmark runner', () => {
     // Scoring the same stored results again gives the same report.
     expect(await e.runner.report(run.id)).toEqual(report);
     expect(await e.runner.reportMarkdown(run.id)).toContain('| a | codex | claude-code | 2/2 (100%');
+  });
+
+  it('runs a high-risk case: a benchmark project has no scanners to satisfy the policy with', async () => {
+    const datasetsDir = createDataset();
+    for (const id of CASE_IDS) {
+      const file = join(datasetsDir, 'tiny', 'v1', 'cases', id, 'case.json');
+      const c = JSON.parse(readFileSync(file, 'utf8'));
+      writeFileSync(file, JSON.stringify({ ...c, task: { ...c.task, risk: 'high' } }));
+    }
+    const e = createEvaluation({
+      datasetsDir,
+      claude: (req) => (req.mode === 'review' ? finds(req) : solves(req, 0)),
+    });
+    const run = await e.runner.start(request(), 'owner');
+    await e.drain();
+
+    const report = await e.runner.report(run.id);
+    expect(report.results.map((r) => [r.caseId, r.score!.failures])).toEqual([
+      ['fix-double', []],
+      ['review-double', []],
+    ]);
   });
 
   it('never shows an agent the reference solution or the hidden checks', async () => {

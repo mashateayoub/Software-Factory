@@ -20,6 +20,8 @@ A dataset (ADR 0029) is only useful if a configuration can be run on it safely, 
 
 **Scores are computed, never stored.** They are pure functions of the stored evidence and the case. Pass rates carry a 95% Wilson interval. Two configurations are compared case by case with a sign-flip test; at p ≥ 0.05 the report says the difference is within noise. With fewer than six differing cases that test cannot say anything else, and the report does not pretend it can. An optional AI judgement of a rubric is shown apart and labelled subjective.
 
+**The risk policy.** The project made for a case runs the risk policy in `advise` mode. A case brings its own checks; with the default `enforce` every high-risk case was blocked before any work, for want of the scanners and integration tests a real project would have, and then scored as a failure (found in the first live calibration, ADR 0032). Scanners and risk policy are not what a benchmark measures.
+
 ## Consequences
 
 - The evidence of a run is only as durable as the artifact folder; housekeeping does not remove it yet.
