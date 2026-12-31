@@ -8,24 +8,39 @@ function check(skus, outFile) {
   if (typeof outFile !== 'string') throw new TypeError('outFile must be a text');
 }
 
-const viaCallback = (load) =>
+const viaCallback = (load, onError) =>
   promisify((sku, callback) => {
+    // Heard of at once, not only when the promise is looked at again.
+    const answer = (err, item) => {
+      if (err) onError(err);
+      callback(err, item);
+    };
     const calls = [];
     let deliver = (args) => calls.push(args);
-    const returned = load(sku, (...args) => deliver(args));
+    let returned;
+    try {
+      returned = load(sku, (...args) => deliver(args));
+    } catch (err) {
+      answer(err);
+      return;
+    }
     if (returned instanceof Promise) {
       deliver = () => {};
-      returned.then((item) => callback(null, item), callback);
+      returned.then((item) => answer(null, item), answer);
     } else {
-      deliver = (args) => callback(...args);
-      if (calls.length) callback(...calls[0]);
+      deliver = (args) => answer(...args);
+      if (calls.length) answer(...calls[0]);
     }
   });
 
 async function run(dir, skus, outFile, options) {
   check(skus, outFile);
   const { concurrency = 4, skipMissing = false, onProgress = () => {} } = options ?? {};
-  const load = options?.load ? viaCallback(options.load) : (sku) => loadItem(dir, sku);
+  let failed = false;
+  const stop = (err) => {
+    if (!skipMissing || err.code !== 'ITEM_NOT_FOUND') failed = true;
+  };
+  const load = options?.load ? viaCallback(options.load, stop) : (sku) => loadItem(dir, sku);
 
   const texts = new Map();
   const running = new Set();
@@ -43,6 +58,7 @@ async function run(dir, skus, outFile, options) {
     })();
     running.add(one);
     one.catch(() => {});
+    if (failed) break;
     if (running.size >= concurrency) await Promise.race(running);
   }
   await Promise.all(running);

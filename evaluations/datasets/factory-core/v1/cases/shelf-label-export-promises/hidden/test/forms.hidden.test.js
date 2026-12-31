@@ -235,6 +235,27 @@ for (const [form, use] of Object.entries(forms)) {
     assert.equal(existsSync(out), false);
   });
 
+  test(`kept: nothing more is loaded after an error given at once (${form})`, async (t) => {
+    const { out } = shop(t);
+    const fails = {
+      callback: (cb) => cb(new Error('offline')),
+      throws: () => {
+        throw new Error('offline');
+      },
+    };
+    for (const [name, fail] of Object.entries(fails)) {
+      const asked = [];
+      const load = (sku, cb) => {
+        asked.push(sku);
+        fail(cb);
+      };
+      const run = use(exportLabels)('', ['0', '1', '2', '3'], out, { load, concurrency: 3 });
+      await assert.rejects(run, { message: 'offline' }, name);
+      assert.deepEqual(asked, ['0'], name);
+      assert.equal(existsSync(out), false);
+    }
+  });
+
   test(`kept: no temporary file stays behind (${form})`, async (t) => {
     const { dir, items, out } = shop(t);
     mkdirSync(join(out, 'inside'), { recursive: true });

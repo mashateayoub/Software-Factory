@@ -575,7 +575,7 @@
     "cases/repair-queue-cursor-pages/repo/tests/test_queue.py": "04b83cb98d3aa39c963154ed6dd3ec0d9a48c101c2d5bdc0b4be0da31922e086",
     "cases/repair-queue-cursor-pages/solution/repairs/api.py": "15c25a8a7e09a43cac916281ea443f764da00f0bd6033f1346052810a7de3473",
     "cases/repair-queue-cursor-pages/solution/repairs/db.py": "39d947d2089b824db608dbfd8727c4bf66778809d20f92619a0d09afb0c9dacb",
-    "cases/repair-queue-cursor-pages/solution/repairs/queue.py": "0bdccb23c461ea838a6c6933aca03e418f5bdfc59f7c3dce4db3f7c82d68a6d6",
+    "cases/repair-queue-cursor-pages/solution/repairs/queue.py": "dcd11d9678e6f369d71e82e3a147b5e0cca2073d3bda9d1ee0084263e4432b09",
     "cases/repair-queue-cursor-pages/solution/tests/test_queue.py": "07aabab6f06421f6417294d3b77eab81a8e21429f4316d2860692931c1cca385",
     "cases/review-bill-list-sorting/alternative/README.md": "9cf70903a0f1db419db94f5cee0741e09a524ea98c83bd669dd03766cdaffb53",
     "cases/review-bill-list-sorting/alternative/bills/api.py": "5a449e90fa41b40d4e4b0b7e5eb8ffaf6752ea636e0cffcc5a3b73511a52191e",
@@ -782,10 +782,10 @@
     "cases/sensor-ids-per-site/solution/test/cli.test.js": "b695ffadb7ea98c865b2f0b2d4cc1c1334b0a89d414afcf8bb020de34fbcb361",
     "cases/sensor-ids-per-site/solution/test/server.test.js": "ffaf7037c61e8f5e5d854b5cb9bc57d3030c88801491fa098e40c306f39e343e",
     "cases/shelf-label-export-promises/alternative/src/catalog.js": "734d2b3795a9e8ec58b62b53d1712544ce600c35fd9ba02073ede23ccfce6a0b",
-    "cases/shelf-label-export-promises/alternative/src/exporter.js": "5a495599749b71357c825b082fd99733ec85d96ce85b361569dc0b0938b712b6",
+    "cases/shelf-label-export-promises/alternative/src/exporter.js": "02143eb05da9067e38f4809a95156f0e815ac6f38f4231830def282081c1d77f",
     "cases/shelf-label-export-promises/alternative/src/nightly.js": "b53a9cfd5109ce8b6b045e0b0773c544cbf493cde9bcb01b0ddfb2a36f81e41b",
     "cases/shelf-label-export-promises/case.json": "c800114870af2f666a74aa5ab0e44a577928c28b4b16ca3be7b6ed815fefe546",
-    "cases/shelf-label-export-promises/hidden/test/forms.hidden.test.js": "12a7f6ec5fdceb53cf979e648f70d00f953ab102766d22ee1a8d3eaf99066957",
+    "cases/shelf-label-export-promises/hidden/test/forms.hidden.test.js": "89e8169c54c22dbc54fd6748664eed73dc35adaf702b09947427616f974f6e92",
     "cases/shelf-label-export-promises/repo/README.md": "fac3b634e1d8083cd4f195141d765b2cc9b62da59efe558e8179ebcb29d520c9",
     "cases/shelf-label-export-promises/repo/bin/labels.js": "fbe834cc7ec480afadf200bbdcd99f4c5299c1f5d26ada3c1618cca545de33e7",
     "cases/shelf-label-export-promises/repo/package.json": "fec279bcd5a3876cb43ef1c15b562c61f493f4cb30312c4f547c7cc15f434ee2",
@@ -799,7 +799,7 @@
     "cases/shelf-label-export-promises/solution/bin/labels.js": "9a338a161bef18a9a21b53e90d0ffec843406bf3f93c977d92c3d781b747f832",
     "cases/shelf-label-export-promises/solution/src/callback.js": "13f21bb9784179bdd9591648849ad26416f715de0da0a6fbb3dca8bed570ab74",
     "cases/shelf-label-export-promises/solution/src/catalog.js": "65ddc7d7159dc622ef15196aa9a1e0dc87b11312135b9085705e1bc99ffc9896",
-    "cases/shelf-label-export-promises/solution/src/exporter.js": "9b831b4bed21d406fe32cca33e0b4d98c5a63bd6a343a395e651109f23f442bf",
+    "cases/shelf-label-export-promises/solution/src/exporter.js": "41d293c1bbe186c5fe5ac0a7496e07a169c8d8d62b911712f30139c4ef6f27d5",
     "cases/shelf-label-export-promises/solution/src/nightly.js": "2539b2dd9d1784e2de95f9a3a5578a5d098f0a5ea17a0dd131669fc846dea33d",
     "cases/shelf-label-export-promises/solution/test/labels.test.js": "4f70465ca9b9ff64b3732280ee92fa873b0529046506ae312d2cfa88163a74c7",
     "cases/slug-collapses-separators/alternative/src/slug.js": "c792f37c15e24ef04d77b267ce92c4996718169598be776c4985c7a207ce8f0f",
@@ -929,5 +929,5 @@
     "cases/workshop-waiting-list/solution/src/overview.js": "7e791ccbe885a34a1e6851163fa1b67f040e43329b28b2475e28e0d016aaecb4",
     "cases/workshop-waiting-list/solution/test/desk.test.js": "7705e25734d3def4820334da8a85ce727863f72f0107ba0461f350198d90aad6"
   },
-  "checksum": "03cbb6df76ccd9906bedfcb391633551c2c4d346f4c09283fce1fa064e93b5a3"
+  "checksum": "c4dbe675fb6866a905b6a2c0d0c87a6a61e4299a4bd5513d80797234b04929bc"
 }

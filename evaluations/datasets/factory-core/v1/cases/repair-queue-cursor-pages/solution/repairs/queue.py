@@ -33,7 +33,8 @@ def _read_cursor(text):
         place = json.loads(base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True))
     except ValueError:
         place = None
-    if not isinstance(place, list) or [type(v) for v in place] != [int, str, int]:
+    if (not isinstance(place, list) or [type(v) for v in place] != [int, str, int]
+            or not all(-2**63 <= v < 2**63 for v in (place[0], place[2]))):
         raise ValueError("after is not a place in the queue")
     return place
 

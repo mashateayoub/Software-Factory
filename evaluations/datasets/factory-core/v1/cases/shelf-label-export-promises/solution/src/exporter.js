@@ -4,20 +4,31 @@ import { loadItem } from './catalog.js';
 import { renderLabel } from './render.js';
 
 /** `load` answers with a promise or, the old way, through its callback. */
-function callLoad(load, sku) {
+function callLoad(load, sku, onError) {
   return new Promise((resolve, reject) => {
-    const settle = (err, item) => (err ? reject(err) : resolve(item));
+    // The caller hears of an error at once: a promise would tell it only later, after further loads had started.
+    const fail = (err) => {
+      onError(err);
+      reject(err);
+    };
+    const settle = (err, item) => (err ? fail(err) : resolve(item));
     // Which of the two counts is only known once load has returned, so an answer given before that waits.
     let returned = false;
     let promised = false;
     let early;
-    const answer = load(sku, (...args) => {
-      if (!returned) early = args;
-      else if (!promised) settle(...args);
-    });
+    let answer;
+    try {
+      answer = load(sku, (...args) => {
+        if (!returned) early = args;
+        else if (!promised) settle(...args);
+      });
+    } catch (err) {
+      fail(err);
+      return;
+    }
     returned = true;
     promised = typeof answer?.then === 'function';
-    if (promised) answer.then(resolve, reject);
+    if (promised) answer.then(resolve, fail);
     else if (early) settle(...early);
   });
 }
@@ -28,16 +39,17 @@ async function loadAll(skus, load, { concurrency, skipMissing, onProgress }) {
   let next = 0;
   let done = 0;
   let failed = false;
+  const mayBeSkipped = (err) => skipMissing && err?.code === 'ITEM_NOT_FOUND';
+  const stop = (err) => {
+    if (!mayBeSkipped(err)) failed = true;
+  };
   const worker = async () => {
     while (!failed && next < skus.length) {
       const i = next++;
       try {
-        items[i] = await callLoad(load, skus[i]);
+        items[i] = await callLoad(load, skus[i], stop);
       } catch (err) {
-        if (!(skipMissing && err?.code === 'ITEM_NOT_FOUND')) {
-          failed = true;
-          throw err;
-        }
+        if (!mayBeSkipped(err)) throw err;
         items[i] = null;
       }
       if (failed) return;
