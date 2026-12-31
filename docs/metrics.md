@@ -31,7 +31,7 @@ factory metrics --project <id> --from 2026-01-01T00:00:00Z
 | `human_intervention_rate` | Ended tasks that were escalated, or that a person rejected, retried or had to change. The normal approval is not counted | rate    | lower  |
 | `merge_conflict_rate`     | Tasks whose merge was started: share with a conflict                                                                     | rate    | lower  |
 | `cost_per_merged_task`    | Reported cost of all executions of a completed task                                                                      | median  | lower  |
-| `tokens_per_merged_task`  | Reported input and output tokens of the same, cached input included                                                      | median  | lower  |
+| `tokens_per_merged_task`  | Reported input and output tokens of the same, cached input included (Claude does not report what it wrote to its cache)  | median  | lower  |
 
 Every value comes with `n` (samples) and `tasks` (different tasks). `GET /metrics/outcomes/<metric>/tasks` lists the tasks behind a value.
 

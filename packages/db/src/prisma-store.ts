@@ -1322,7 +1322,11 @@ export class PrismaFactoryStore implements FactoryStore {
                ${utc('e."startedAt"')} AS "startedAt",
                e."costUsd"::float8 AS "costUsd",
                CASE WHEN e."inputTokens" IS NULL AND e."outputTokens" IS NULL THEN NULL
-                    ELSE COALESCE(e."inputTokens", 0)::float8 + COALESCE(e."outputTokens", 0) END AS tokens,
+                    ELSE COALESCE(e."inputTokens", 0)::float8 + COALESCE(e."outputTokens", 0)
+                         -- Claude reports cached input apart; Codex counts it in its input.
+                         + CASE WHEN e.provider = 'claude-code'
+                                THEN COALESCE((e.result->'usage'->>'cachedInputTokens')::float8, 0) ELSE 0 END
+                    END AS tokens,
                COALESCE(a.payload->>'model', e.result->'usage'->>'model') AS model,
                a.payload->>'effort' AS effort,
                COALESCE((SELECT array_agg((p->>'template') || '@' || (p->>'version') ORDER BY i)

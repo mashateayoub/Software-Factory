@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
+import { CauseSuggestionsSchema } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import type { MockScript } from '@factory/mock-provider';
 import {
@@ -138,6 +139,52 @@ const stores: Array<[string, () => FactoryStore]> = [
 ];
 
 describe.each(stores)('insights on %s', (_name, store) => {
+  it('counts the cached input Claude reports apart, and never counts it twice for Codex', async () => {
+    const usage = { inputTokens: 10, outputTokens: 5, cachedInputTokens: 1_000 };
+    const h = await createHarness({
+      store: store(),
+      implement: (req, i) => ({ ...writes(req, i), usage }),
+      review: (req) => ({ structuredOutput: approve(req.acceptanceCriteria), usage }),
+    });
+    const task = await h.service.createTask(multiplyTask(h.projectId), 'test');
+    await h.service.runNow(task.id);
+    const { executions } = await h.store.outcomeFacts({ projectId: h.projectId });
+    expect(executions.map((e) => [e.provider, e.tokens])).toEqual([
+      ['codex', 15], // its input already contains the cached part
+      ['claude-code', 1_015],
+    ]);
+  });
+
+  it('gives an analysis no more money than the project has left', async () => {
+    const caps: Array<number | undefined> = [];
+    const h = await createHarness({
+      store: store(),
+      budget: { usd: 0.05 },
+      implement: (req) => {
+        caps.push(req.maxBudgetUsd);
+        return { structuredOutput: { suggestions: [] } };
+      },
+      review: () => ({}),
+    });
+    const analyst = new Analyst({
+      store: h.store,
+      providers: new ProviderRegistry([h.implementer]),
+      bus: h.bus,
+      artifactRoot: h.artifactRoot,
+      config: { ...DEFAULT_ORCHESTRATOR_CONFIG, providerPreference: ['codex'] },
+    });
+    await analyst.ask({
+      project: (await h.store.getProject(h.projectId))!,
+      template: 'analyze.causes',
+      question: 'why',
+      criteria: ['answered'],
+      context: [],
+      schema: CauseSuggestionsSchema,
+      actor: 'alice',
+    });
+    expect(caps).toEqual([0.05]);
+  });
+
   it('measures a repaired task and drills down to it', async () => {
     const { h, task } = await repairedTask(store());
     const insights = insightsFor(h);

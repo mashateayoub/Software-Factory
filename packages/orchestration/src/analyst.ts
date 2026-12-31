@@ -61,7 +61,7 @@ export class Analyst {
     not?: ProviderId;
   }): Promise<Analysis<z.infer<S>>> {
     const { store, providers, config } = this.deps;
-    await this.checkBudget(q.project);
+    const remainingUsd = await this.checkBudget(q.project);
     const healthy = new Set(
       (await providers.healthAll()).filter((h) => h.status === 'healthy').map((h) => h.provider),
     );
@@ -133,7 +133,14 @@ export class Analyst {
           deniedTools: [],
           policy: { sandbox: 'read-only', networkAccess: false, autonomyLevel: config.autonomyLevel },
           timeoutMs: config.executionTimeoutMs,
-          maxBudgetUsd: Math.min(MAX_ANALYSIS_USD, config.maxBudgetUsdPerExecution ?? MAX_ANALYSIS_USD),
+          maxBudgetUsd: Math.max(
+            0.01,
+            Math.min(
+              MAX_ANALYSIS_USD,
+              config.maxBudgetUsdPerExecution ?? MAX_ANALYSIS_USD,
+              remainingUsd ?? MAX_ANALYSIS_USD,
+            ),
+          ),
           outputSchema: toProviderJsonSchema(q.schema),
         },
         (ev) => appendFile(eventsArtifact, JSON.stringify(redactDeep(ev)) + '\n'),
@@ -184,11 +191,13 @@ export class Analyst {
     return { output: parsed.data, provider, executionId };
   }
 
-  private async checkBudget(p: ProjectRecord) {
+  /** Refuses when the project's budget is used up; returns the money left, if money is budgeted. */
+  private async checkBudget(p: ProjectRecord): Promise<number | undefined> {
     const { usd, tokens } = p.budget;
-    if (usd === undefined && tokens === undefined) return;
+    if (usd === undefined && tokens === undefined) return undefined;
     const used = await this.deps.store.projectUsage(p.id);
     if ((usd !== undefined && used.costUsd >= usd) || (tokens !== undefined && used.tokens >= tokens))
       throw new FactoryError('BUDGET_EXHAUSTED', `the budget of project ${p.name} is used up`);
+    return usd === undefined ? undefined : usd - used.costUsd;
   }
 }

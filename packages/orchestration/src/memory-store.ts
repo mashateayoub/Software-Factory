@@ -157,7 +157,10 @@ export class InMemoryFactoryStore implements FactoryStore {
           const tokens =
             u?.inputTokens === undefined && u?.outputTokens === undefined
               ? null
-              : (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+              : (u.inputTokens ?? 0) +
+                (u.outputTokens ?? 0) +
+                // Claude reports cached input apart; Codex counts it in its input.
+                (e.provider === 'claude-code' ? (u.cachedInputTokens ?? 0) : 0);
           return {
             id: e.id,
             taskId: e.taskId!,
