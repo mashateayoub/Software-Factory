@@ -8,7 +8,7 @@
     "role": "backend-engineer",
     "risk": "medium",
     "objective": "Devices ask which firmware to install. Return the newest release for their model.",
-    "description": "newestFirmware(releases, model) gets releases {model, version, withdrawn}; versions are \"major.minor.patch\" with numbers of any size, and several models are already past minor 9. Withdrawn releases are not offered. Without a fitting release it returns null.",
+    "description": "newestFirmware(releases, model) gets releases {model, version, withdrawn}; versions are \"major.minor.patch\" each number below one million, and several models are already past minor 9. Withdrawn releases are not offered. Without a fitting release it returns null.",
     "acceptanceCriteria": [
       "newestFirmware returns the highest version of the model that is not withdrawn, or null"
     ],
