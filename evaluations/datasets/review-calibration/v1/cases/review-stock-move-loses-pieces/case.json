@@ -1,0 +1,92 @@
+{
+  "id": "review-stock-move-loses-pieces",
+  "title": "Move pieces from one bin to another",
+  "category": "code-review",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Add moving pieces between bins.",
+    "description": "move(bins, article, source, target, quantity) moves pieces. The names come from handheld scanners, so a bin that does not exist is an everyday mistake: it raises KeyError. Too few pieces raise ValueError. A move that raises changes nothing.",
+    "acceptanceCriteria": [
+      "move moves the pieces, and a move that raises changes nothing"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_move"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "high",
+        "category": "correctness",
+        "file": "src/move.py",
+        "description": "The pieces are taken from the source before the target bin is known to exist, so a mistyped target loses them.",
+        "terms": [
+          [
+            "target",
+            "destination"
+          ],
+          [
+            "lost",
+            "lose",
+            "before",
+            "atomic",
+            "partial",
+            "already",
+            "disappear",
+            "unchanged",
+            "nothing",
+            "rollback",
+            "roll back"
+          ]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

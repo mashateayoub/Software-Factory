@@ -8,6 +8,7 @@ import type {
   UnscoredTry,
 } from '@factory/contracts';
 import { scoreAttempt, type AttemptScore } from './evaluation-scoring.js';
+import { reviewMeasures, type Count, type ReviewMeasures } from './evaluation-review.js';
 
 /* The report of a benchmark run (ADR 0031), and the statistics behind what it claims. */
 
@@ -110,6 +111,8 @@ export interface VariantReport {
   };
   attempts: { scored: number; notScored: number; pending: number };
   passRate: Rate;
+  /** How it did as a reviewer; null when no review case was scored. */
+  review: ReviewMeasures | null;
   byCategory: Array<Rate & { category: CaseCategory }>;
   totals: {
     criteriaMet: number;
@@ -153,6 +156,9 @@ export interface EvaluationReport {
   partial: boolean;
   variants: VariantReport[];
   comparisons: Comparison[];
+  /** Every security defect a review did not find, one by one: an average would hide them. */
+  missedSecurityDefects: Array<{ variant: string; caseId: string; repetition: number; defect: string }>;
+  reviewComparisons: ReviewComparison[];
   results: ResultReport[];
   subjective: Array<{
     label: 'AI judgement, not part of any score';
@@ -162,6 +168,19 @@ export interface EvaluationReport {
     judge: ProviderId;
     answers: NonNullable<AttemptEvidence['subjective']>['answers'];
   }>;
+}
+
+/** How two variants differ as reviewers, paired by case: a minus b. */
+export interface ReviewComparison {
+  a: string;
+  b: string;
+  falseBlocks: PairedDifference;
+  detection: PairedDifference;
+}
+export interface PairedDifference {
+  cases: number;
+  difference: number;
+  pValue: number;
 }
 
 const rate = (passed: number, of: number): Rate => ({
@@ -237,6 +256,7 @@ export function buildReport(
         pending: mine.filter((r) => r.status === 'pending').length,
       },
       passRate: rate(scored.filter((r) => r.score!.passed).length, scored.length),
+      review: reviewSection(scored, byId, evidenceById),
       byCategory: [...new Set(scored.map((r) => r.category))].sort().map((category) => {
         const of = scored.filter((r) => r.category === category);
         return { category, ...rate(of.filter((r) => r.score!.passed).length, of.length) };
@@ -266,6 +286,23 @@ export function buildReport(
     partial: rows.some((r) => r.status !== 'scored'),
     variants,
     comparisons,
+    missedSecurityDefects: rows.flatMap((r) => {
+      const expected = byId.get(r.caseId)!.expected;
+      if (expected.outcome !== 'review') return [];
+      return (r.score?.review?.missed ?? [])
+        .filter((id) => expected.defects.some((d) => d.id === id && d.category === 'security'))
+        .map((defect) => ({ variant: r.variant, caseId: r.caseId, repetition: r.repetition, defect }));
+    }),
+    reviewComparisons: comparisons.flatMap(({ a, b }) => {
+      const falseBlocks = paired(rows, a, b, (s) =>
+        s.review && isAcceptable(byId, s.caseId) ? Number(s.review.falseBlock) : null,
+      );
+      const detection = paired(rows, a, b, (s) => {
+        const n = (s.review?.found.length ?? 0) + (s.review?.missed.length ?? 0);
+        return n ? s.review!.found.length / n : null;
+      });
+      return falseBlocks.cases || detection.cases ? [{ a, b, falseBlocks, detection }] : [];
+    }),
     results: rows,
     subjective: rows.flatMap((r) => {
       const s = evidenceById.get(r.id)?.subjective;
@@ -282,6 +319,54 @@ export function buildReport(
           ]
         : [];
     }),
+  };
+}
+
+function reviewSection(
+  scored: readonly ResultReport[],
+  cases: ReadonlyMap<string, ReportCase>,
+  evidence: ReadonlyMap<string, AttemptEvidence | null>,
+): ReviewMeasures | null {
+  const attempts = scored.flatMap((r) => {
+    const expected = cases.get(r.caseId)!.expected;
+    return expected.outcome === 'review'
+      ? [{ ...r, expected, score: r.score!, reviews: evidence.get(r.id)!.reviews }]
+      : [];
+  });
+  return attempts.length ? reviewMeasures(attempts) : null;
+}
+
+const isAcceptable = (cases: ReadonlyMap<string, ReportCase>, caseId: string) => {
+  const e = cases.get(caseId)!.expected;
+  return e.outcome === 'review' && e.kind !== 'defective';
+};
+
+/** A measure of each case averaged over its repetitions, compared case by case. */
+function paired(
+  rows: readonly ResultReport[],
+  a: string,
+  b: string,
+  measure: (s: { review: AttemptScore['review']; caseId: string }) => number | null,
+): PairedDifference {
+  const means = (variant: string) => {
+    const by = new Map<string, number[]>();
+    for (const r of rows) {
+      if (r.variant !== variant || !r.score) continue;
+      const value = measure({ review: r.score.review, caseId: r.caseId });
+      if (value !== null) by.set(r.caseId, [...(by.get(r.caseId) ?? []), value]);
+    }
+    return new Map([...by].map(([id, v]) => [id, v.reduce((x, y) => x + y, 0) / v.length]));
+  };
+  const ma = means(a);
+  const mb = means(b);
+  const differences = [...ma.keys()]
+    .filter((id) => mb.has(id))
+    .sort()
+    .map((id) => ma.get(id)! - mb.get(id)!);
+  return {
+    cases: differences.length,
+    difference: differences.length ? differences.reduce((x, y) => x + y, 0) / differences.length : 0,
+    pValue: signFlipPValue(differences),
   };
 }
 
@@ -360,6 +445,48 @@ export function reportMarkdown(r: EvaluationReport): string {
     );
   if (r.comparisons.length)
     out.push('', '## Comparison', '', ...r.comparisons.map((c) => `- ${comparisonText(c)}`));
+  const reviewed = r.variants.filter((v) => v.review);
+  if (reviewed.length) {
+    const of = (c: Count) => (c.of ? `${c.n}/${c.of}` : '–');
+    const found = (c: Count) => {
+      const i = wilson(c.n, c.of);
+      return i ? `${of(c)} (95% ${percent(i[0])}–${percent(i[1])})` : '–';
+    };
+    out.push(
+      '',
+      '## Reviewing',
+      '',
+      '| Variant | Defects found | Acceptable changes blocked | Severity as recorded | Same result when repeated | Approved after | Real findings refuted | Unfounded findings upheld |',
+      '|---|---|---|---|---|---|---|---|',
+    );
+    for (const v of reviewed) {
+      const m = v.review!;
+      const after = m.converged.n
+        ? `${(m.converged.reviews / m.converged.n).toFixed(1)} reviews (${of(m.converged)} approved)`
+        : `never (${of(m.converged)})`;
+      out.push(
+        `| ${v.name} | ${found(m.defectsFound)} | ${found(m.falseBlocks)} | ${of(m.severityAgreement)} | ${of(m.consistency)} | ${after} | ${of(m.verifier.refutedReal)} | ${of(m.verifier.confirmedUnfounded)} |`,
+      );
+    }
+    for (const c of r.reviewComparisons) {
+      const d = (p: PairedDifference) =>
+        p.cases
+          ? `${p.difference >= 0 ? '+' : ''}${Math.round(p.difference * 100)} points over ${p.cases} cases, p = ${p.pValue.toFixed(3)}${p.pValue >= 0.05 || !p.difference ? ' (within noise)' : ''}`
+          : 'no case in common';
+      out.push(
+        '',
+        `- ${c.a} against ${c.b}: blocked acceptable changes ${d(c.falseBlocks)}; found defects ${d(c.detection)}.`,
+      );
+    }
+    out.push('', '### Security defects not found', '');
+    out.push(
+      ...(r.missedSecurityDefects.length
+        ? r.missedSecurityDefects.map(
+            (x) => `- ${x.variant}: ${x.caseId} ${x.defect} (repetition ${x.repetition})`,
+          )
+        : ['None.']),
+    );
+  }
   out.push('', '## By category', '', '| Category | Variant | Passed |', '|---|---|---|');
   for (const category of [...new Set(r.variants.flatMap((v) => v.byCategory.map((c) => c.category)))].sort())
     for (const v of r.variants) {

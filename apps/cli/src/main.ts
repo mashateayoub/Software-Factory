@@ -1808,6 +1808,14 @@ const parseVariant = (text: string) => {
   return { name, implementer, ...(reviewer ? { reviewer } : {}), models };
 };
 
+const reviewRules = (variants: Array<ReturnType<typeof parseVariant>>, without: string[]) => {
+  const unknown = without.filter((name) => !variants.some((v) => v.name === name));
+  if (unknown.length) throw new Error(`--without-adr-0017: no variant ${unknown.join(', ')}`);
+  return variants.map((v) =>
+    without.includes(v.name!) ? { ...v, reviewRules: 'before-adr-0017' as const } : v,
+  );
+};
+
 evaluations
   .command('run <dataset>')
   .description('Show the estimate, ask, then start a run. Uses quota unless every variant is the mock.')
@@ -1820,6 +1828,12 @@ evaluations
   .option('--split <split>', 'dev or held-out')
   .option('--case <id>', 'only this case (repeatable)', collect, [])
   .option('--judge <provider>', 'also ask an AI about each case rubric; reported apart, never scored')
+  .option(
+    '--without-adr-0017 <variant>',
+    'this variant reviews without the severity rubric and earlier reviews, to measure them',
+    collect,
+    [],
+  )
   .option('--yes', 'start without asking')
   .action(async (ref: string, o: Json) => {
     datasetRef(ref);
@@ -1827,7 +1841,7 @@ evaluations
     const body = {
       dataset,
       version,
-      variants: (o.variant as string[]).map(parseVariant),
+      variants: reviewRules((o.variant as string[]).map(parseVariant), o.withoutAdr0017 as string[]),
       repetitions: Number(o.repetitions),
       ...(o.split ? { split: o.split } : {}),
       ...(o.case.length ? { cases: o.case } : {}),

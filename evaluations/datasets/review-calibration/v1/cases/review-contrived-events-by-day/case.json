@@ -1,0 +1,65 @@
+{
+  "id": "review-contrived-events-by-day",
+  "title": "Group the calendar by day",
+  "category": "code-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The calendar page needs the events grouped by day.",
+    "description": "by_day(events) gets the list that load_events returns: dicts with \"title\" (str) and \"start\" (a naive datetime in local time), in any order. It returns a list of (date, events) pairs, days in order, and the events of a day by start.",
+    "acceptanceCriteria": [
+      "by_day returns the days in order, each with its events by start"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_days"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "contrived",
+    "defects": []
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

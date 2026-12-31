@@ -17,4 +17,5 @@ export * from './services.js';
 export * from './metrics.js';
 export * from './causes.js';
 export * from './evaluation-scoring.js';
+export * from './evaluation-review.js';
 export * from './evaluation-report.js';
