@@ -976,6 +976,8 @@ test('metrics: the numbers are the API’s, filters and drill-down work, on a ph
     await page.getByRole('combobox', { name: label, exact: true }).click();
     await page.getByRole('option', { name: option, exact: true }).click();
   };
+  // Another test may have added a project, which the page would then start with.
+  await choose('Metrics project', 'E2E line');
   await choose('Time range', 'All time');
   await choose('Task kind', 'feature');
   const report = (await (await page.request.get(`/metrics/outcomes?project=${pid}&kind=feature`)).json()) as {
