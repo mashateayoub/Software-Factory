@@ -86,9 +86,11 @@ def _longest_above(rows, maximum):
         if start is not None:
             # The time up to the reading that is back in range counts too.
             longest = max(longest, time - start)
-        if celsius <= maximum:
+        # Asked this way round, a reading that is no number ends the period, as it always has.
+        if celsius > maximum:
+            if start is None:
+                start = time
+                longest = longest or timedelta(0)
+        else:
             start = None
-        elif start is None:
-            start = time
-            longest = longest or timedelta(0)
     return longest

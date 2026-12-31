@@ -92,7 +92,9 @@ export function createServer({ samples }) {
       precondition(req, need(id));
       const value = parse();
       const extra = Object.keys(value).filter((k) => k !== 'status');
-      if (extra.length) throw new InvalidSample(extra.sort());
+      // All wrong members are named together.
+      if (extra.length)
+        throw new InvalidSample([...extra, ...(STATUSES.includes(value.status) ? [] : ['status'])].sort());
       return one(res, 200, samples.move(id, value.status));
     }
 

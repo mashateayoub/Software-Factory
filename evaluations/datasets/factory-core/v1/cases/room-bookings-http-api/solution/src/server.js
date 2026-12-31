@@ -131,8 +131,10 @@ function parseListQuery(query) {
 const toCursor = ({ from, id }) => Buffer.from(JSON.stringify([from, id])).toString('base64url');
 function fromCursor(text) {
   try {
-    const [from, id] = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
-    if (typeof from === 'string' && typeof id === 'string') return { from, id };
+    const value = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
+    // A text of two letters would destructure like a pair, so the shape is checked first.
+    if (Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === 'string'))
+      return { from: value[0], id: value[1] };
   } catch {
     // falls through
   }

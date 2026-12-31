@@ -60,7 +60,9 @@ export function createServer({ samples }) {
       type: 'application/json',
       locked: true,
       run: ({ id, value: { status: next, ...rest } }) =>
-        Object.keys(rest).length ? invalid(Object.keys(rest).sort()) : changed(samples.move(id, next)),
+        Object.keys(rest).length
+          ? invalid([...Object.keys(rest), ...(STATUSES.includes(next) ? [] : ['status'])].sort())
+          : changed(samples.move(id, next)),
     },
   };
   const routes = [

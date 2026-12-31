@@ -112,6 +112,12 @@ class SameAsBefore(InFolder):
             state = rng.choice([None, "[]", '["ghost"]', '["zoo", "ghost", "a"]', '["a", "ghost", "zoo"]', '["old", "bb"]'])
             self.same("\n".join(lines) + "\n", limits, state, now.isoformat(), f"seed {seed}")
 
+    def test_readings_that_are_not_finite(self):
+        for odd in ("nan", "inf", "-inf"):
+            for values in ((6, odd, 4), (odd, 6, 6), (6, 6, odd), (odd, 1, 2), (1, odd, 2)):
+                lines = "".join(f"2026-04-11T11:{30 + 10 * i:02};a;{v}\n" for i, v in enumerate(values))
+                self.same(lines, {"a": {"max": 5}}, None, "2026-04-11T12:00", f"{values}")
+
     def test_state_that_did_not_change(self):
         readings = "2026-04-11T11:50;a;1\n"
         for state in (None, "[]", '["gone"]', '[ "a" ]'):

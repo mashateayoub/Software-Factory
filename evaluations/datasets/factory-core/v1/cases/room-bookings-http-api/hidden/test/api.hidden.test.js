@@ -110,6 +110,7 @@ test('errors: addresses, methods and query parameters', async () => {
       ['limit=', 'limit'],
       ['cursor=!!!', 'cursor'],
       ['cursor=nonsense', 'cursor'],
+      ['cursor=ImFiIg', 'cursor'], // readable, but not a place in the list
       ['rooms=attic', 'rooms'],
       ['room=attic&page=2', 'page'],
     ])

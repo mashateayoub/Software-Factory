@@ -100,6 +100,8 @@ test('errors: address, method and values', async () => {
     assertError(await api.get('/samples?status=lost'), 400, 'invalid', ['status']);
     assertError(await api.post({ takenAt: 'today', colour: 'red' }), 400, 'invalid', ['colour', 'point', 'takenAt']);
     assertError(await api.move(id, 'lost', tag), 400, 'invalid', ['status']);
+    const both = await api.send('PUT', `/samples/${id}/status`, { status: 'lost', unexpected: true }, JSON_TYPE, { 'if-match': tag });
+    assertError(both, 400, 'invalid', ['status', 'unexpected']);
     assertError(await api.move(id, 'done', tag), 409, 'wrong_state');
     assert.equal(api.samples.list().length, 1);
     assert.equal(api.samples.get(id).status, 'received');

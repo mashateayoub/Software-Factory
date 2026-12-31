@@ -45,8 +45,8 @@ class _Sensor:
         return None
 
     def span(self):
-        temperatures = sorted(c for _, c in self.rows)
-        return f"{temperatures[0]:.1f} .. {temperatures[-1]:.1f}" if temperatures else "-"
+        temperatures = [c for _, c in self.rows]
+        return f"{min(temperatures):.1f} .. {max(temperatures):.1f}" if temperatures else "-"
 
 
 def build_report(readings, limits, known_alarms, now):
