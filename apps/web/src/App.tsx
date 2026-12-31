@@ -214,12 +214,24 @@ export function App() {
           }}
         >
           <TabsList className="h-auto max-w-full flex-wrap justify-start">
-            <TabsTrigger value="board">Board</TabsTrigger>
-            <TabsTrigger value="graph">Dependencies</TabsTrigger>
-            <TabsTrigger value="specs">Specifications</TabsTrigger>
-            <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
-            <TabsTrigger value="releases">Releases</TabsTrigger>
-            <TabsTrigger value="metrics">Metrics</TabsTrigger>
+            <TabsTrigger value="board" aria-controls="view">
+              Board
+            </TabsTrigger>
+            <TabsTrigger value="graph" aria-controls="view">
+              Dependencies
+            </TabsTrigger>
+            <TabsTrigger value="specs" aria-controls="view">
+              Specifications
+            </TabsTrigger>
+            <TabsTrigger value="knowledge" aria-controls="view">
+              Knowledge
+            </TabsTrigger>
+            <TabsTrigger value="releases" aria-controls="view">
+              Releases
+            </TabsTrigger>
+            <TabsTrigger value="metrics" aria-controls="view">
+              Metrics
+            </TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
@@ -279,7 +291,7 @@ export function App() {
           view === 'metrics' ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_320px]',
         )}
       >
-        <main className="min-h-0 overflow-hidden">
+        <main id="view" className="min-h-0 overflow-hidden">
           {projects.isLoading ? null : !project ? (
             <EmptyState />
           ) : view === 'board' ? (
