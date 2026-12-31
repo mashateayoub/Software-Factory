@@ -12,6 +12,8 @@ factory eval run factory-core@v1 \
 
 The command shows an estimate from past executions and asks before it starts (`--yes` skips the question). A variant is `name=implementer[:model][/reviewer[:model]]`; the reviewer defaults to the other provider.
 
+In the dashboard the **Benchmarks** tab does the same: **Show estimate**, then **Start run**. Changing anything in the form takes the confirmation away until the new estimate is shown. The tab also lists runs, cancels a live one and shows its report.
+
 | Command                    | Shows                                         |
 | -------------------------- | --------------------------------------------- |
 | `factory eval runs`        | all runs                                      |

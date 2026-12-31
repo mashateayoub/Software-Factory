@@ -1015,3 +1015,33 @@ test('metrics: the numbers are the API’s, filters and drill-down work, on a ph
   await page.getByRole('menuitem', { name: /Dark theme|Light theme/ }).click();
   await page.getByRole('tab', { name: 'Board' }).click();
 });
+
+test('a benchmark run is confirmed with its estimate, then can be cancelled', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Benchmarks' }).click();
+  await page.getByRole('combobox', { name: 'Dataset' }).click();
+  await page.getByRole('option').first().click();
+  const show = page.getByRole('button', { name: 'Show estimate' });
+  await page.getByLabel('Money limit (USD)').fill('1');
+  // The reviewer is the other provider, so it needs a limit too.
+  await page.getByLabel('Codex token limit').fill('1000');
+  await page.getByLabel('Claude Code token limit').fill('1000');
+  await page.getByLabel('Execution limit').fill('100');
+  await expect(show).toBeDisabled();
+  await page.getByLabel('Minute limit').fill('10');
+  await expect(page.getByRole('button', { name: 'Start run' })).toHaveCount(0);
+  await show.click();
+  const estimate = page.getByRole('region', { name: 'Estimate' });
+  await expect(estimate).toContainText('attempts');
+  await expect(estimate).toContainText('limit 100');
+  // A change takes the confirmation away until the new estimate is seen.
+  await page.getByLabel('Execution limit').fill('200');
+  await expect(page.getByRole('button', { name: 'Start run' })).toHaveCount(0);
+  await show.click();
+  await page.getByRole('button', { name: 'Start run' }).click();
+  const runs = page.getByRole('list', { name: 'Benchmark runs' });
+  await expect(runs.getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Cancel run' }).click();
+  await expect(runs.getByText('cancelled', { exact: true })).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
+});

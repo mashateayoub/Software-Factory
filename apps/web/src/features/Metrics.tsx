@@ -43,7 +43,7 @@ const PROVIDERS: Array<[string, string]> = [
   ['mock', 'Mock (test runs)'],
 ];
 
-function Filter(props: {
+export function Filter(props: {
   label: string;
   value: string;
   options: Array<[string, string]>;
