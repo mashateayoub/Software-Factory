@@ -671,6 +671,8 @@ export class EvaluationRunner {
         allowedPaths: d.task.allowedPaths,
         requiredTests: d.task.requiredTests,
         role: d.task.role,
+        // A review case's change is already written; the script that applies it cannot plan.
+        ...(review ? { planning: 'none' as const } : {}),
       },
       ACTOR,
     );

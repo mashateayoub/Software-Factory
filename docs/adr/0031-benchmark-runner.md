@@ -22,6 +22,8 @@ A dataset (ADR 0029) is only useful if a configuration can be run on it safely, 
 
 **The risk policy.** The project made for a case runs the risk policy in `advise` mode. A case brings its own checks; with the default `enforce` every high-risk case was blocked before any work, for want of the scanners and integration tests a real project would have, and then scored as a failure (found in the first live calibration, ADR 0032). Scanners and risk policy are not what a benchmark measures.
 
+A review case is also run without the planning step a high-risk task would otherwise get: its change exists already, and the script that applies it cannot plan. So the reviewers are measured reviewing without a plan.
+
 ## Consequences
 
 - The evidence of a run is only as durable as the artifact folder; housekeeping does not remove it yet.

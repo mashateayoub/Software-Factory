@@ -11,6 +11,7 @@ import {
   request,
   solves,
 } from '../support/evaluation.js';
+import { mockPlan, type MockScript } from '@factory/mock-provider';
 import { approve } from '../support/harness.js';
 
 const finds = (req: AgentExecutionRequest) =>
@@ -70,16 +71,22 @@ describe('benchmark runner', () => {
     expect(await e.runner.reportMarkdown(run.id)).toContain('| a | codex | claude-code | 2/2 (100%');
   });
 
-  it('runs a high-risk case: a benchmark project has no scanners to satisfy the policy with', async () => {
+  it('runs a high-risk case: no policy block, and no plan asked of the script behind a review case', async () => {
     const datasetsDir = createDataset();
     for (const id of CASE_IDS) {
+      // The risk comes from the factory's own classifier, which rates security work high.
       const file = join(datasetsDir, 'tiny', 'v1', 'cases', id, 'case.json');
       const c = JSON.parse(readFileSync(file, 'utf8'));
-      writeFileSync(file, JSON.stringify({ ...c, task: { ...c.task, risk: 'high' } }));
+      writeFileSync(file, JSON.stringify({ ...c, task: { ...c.task, kind: 'security' } }));
     }
+    const planned =
+      (script: MockScript): MockScript =>
+      (req, call) =>
+        req.mode === 'plan' ? { structuredOutput: mockPlan(['src/double.js']) } : script(req, call);
     const e = createEvaluation({
       datasetsDir,
-      claude: (req) => (req.mode === 'review' ? finds(req) : solves(req, 0)),
+      codex: planned((req) => solves(req, 0)),
+      claude: planned((req) => (req.mode === 'review' ? finds(req) : solves(req, 0))),
     });
     const run = await e.runner.start(request(), 'owner');
     await e.drain();
