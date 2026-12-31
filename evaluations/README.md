@@ -27,7 +27,7 @@ npm run eval:check -- factory-core v1 --publish        # check everything, then 
 
 A case is valid when:
 
-- its hidden checks **fail on the starting state** and **pass on the reference solution** (and on the alternative);
+- its hidden checks **fail on the starting state** and **pass on the reference solution**, and on the alternative when the case has one;
 - a change with planted defects fails them; a clean or merely contrived change passes them;
 - the visible checks (`gates`) pass on the solution, and on a change under review;
 - it names its origin, author, reviewer and a permissive licence, and has no secrets, personal data or home folders.

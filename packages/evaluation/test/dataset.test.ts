@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { EvaluationCaseSchema, type EvaluationCase } from '@factory/contracts';
 import {
+  EvaluationService,
   listDatasets,
   loadDataset,
   publishDataset,
@@ -152,6 +153,13 @@ describe('a dataset version', () => {
     rmSync(join(dir, 'repo/README.md'));
     writeFileSync(path, JSON.stringify(m));
     await expect(loadDataset(root, 'sample', 'v1')).rejects.toThrow(/the manifest itself was changed/);
+  });
+
+  it('with an unreadable manifest is refused as invalid, not as a crash', async () => {
+    writeFileSync(join(root, 'sample/v1/manifest.json'), '{"name": "sample", ');
+    await expect(loadDataset(root, 'sample', 'v1')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    const [listed] = await new EvaluationService({ datasetsDir: root, scratchDir: root }).datasets();
+    expect(listed?.problem).toMatch(/the manifest is not valid/);
   });
 
   it('is not found by a name that leaves the folder', async () => {

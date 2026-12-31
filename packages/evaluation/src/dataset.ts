@@ -128,7 +128,14 @@ export async function loadDataset(
   if (!(await exists(dir))) throw new FactoryError('NOT_FOUND', `dataset ${name}@${version}`);
   let manifest: DatasetManifest | null = null;
   if (await exists(join(dir, MANIFEST))) {
-    const parsed = DatasetManifestSchema.safeParse(JSON.parse(await readFile(join(dir, MANIFEST), 'utf8')));
+    const text = await readFile(join(dir, MANIFEST), 'utf8');
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      // Left undefined: the schema refuses it below.
+    }
+    const parsed = DatasetManifestSchema.safeParse(raw);
     if (!parsed.success) throw invalid(`dataset ${name}@${version}: the manifest is not valid`);
     manifest = parsed.data;
     if (manifest.name !== name || manifest.version !== version)
