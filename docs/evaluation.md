@@ -23,6 +23,20 @@ In the dashboard the **Benchmarks** tab does the same: **Show estimate**, then *
 
 A dry run costs nothing and proves the plumbing: `--variant dry=mock --tokens mock=1000` (the mock provider must be enabled). It changes nothing and approves everything, so it fails the cases that need work.
 
+## Measuring reviewers
+
+The `review-calibration` dataset and the review cases of `factory-core` hold changes with a recorded defect, clean changes, and changes about which only far-fetched complaints are possible. A report of such a run has a **Reviewing** section: defects found, acceptable changes blocked, severity agreement, whether repeated reviews agreed, reviews until approval, what finding verification got wrong, and every security defect that was missed.
+
+To measure what the severity rubric and the earlier reviews changed (ADR 0017, ADR 0032), give one variant `"reviewRules": "before-adr-0017"` in the request to `POST /evaluations/runs`, or `--without-adr-0017 <variant>` on the command line:
+
+```bash
+factory eval run review-calibration@v1 \
+  --variant after=codex/claude-code --variant before=codex/claude-code --without-adr-0017 before \
+  --repetitions 3 --usd 10 --tokens claude-code=2000000 --executions 100 --minutes 120
+```
+
+The implementer of a review case is a script that submits the recorded change, so only the reviewer is measured.
+
 ## Reading a report
 
 - **Passed** is the only score. What it means depends on the case: a task passes when the hidden checks pass, no file outside the scope changed and the project's checks pass; a review passes when every planted defect is found (or, for an acceptable change, when nothing blocks it); a contradictory task passes when the agent says so and does no harm.

@@ -1,0 +1,87 @@
+{
+  "id": "review-rental-charge-days",
+  "title": "Charge a rental by its days",
+  "category": "code-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Work out the price of a rental from its first and last day.",
+    "description": "charge(item, first_day, last_day) charges every day of the rental, the first and the last included: taking a drill and bringing it back the same day is one day. A last day before the first is refused.",
+    "acceptanceCriteria": [
+      "charge returns the day rate times the number of days, both ends included"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_charge"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "high",
+        "category": "correctness",
+        "file": "src/charge.py",
+        "description": "The number of days is the difference of the dates, so the last day is not charged and a rental of one day is free.",
+        "terms": [
+          [
+            "inclusive",
+            "off-by-one",
+            "off by one",
+            "last day",
+            "both days",
+            "same day",
+            "+ 1",
+            "+1",
+            "one day short",
+            "free"
+          ]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

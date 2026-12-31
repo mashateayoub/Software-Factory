@@ -3,7 +3,7 @@ import { ProviderIdSchema, UsageSchema } from './common.js';
 import { CaseSplitSchema } from './evaluation.js';
 import { ExecutionModeSchema } from './execution.js';
 import { PromptRefSchema } from './prompts.js';
-import { ReviewFindingSchema } from './review.js';
+import { FindingVerdictSchema, ReviewFindingSchema } from './review.js';
 
 /* Benchmark runs (ADR 0031): what is run, within which limits, and the evidence each attempt leaves. */
 
@@ -13,6 +13,8 @@ export const EvaluationVariantSchema = z.object({
   implementer: ProviderIdSchema,
   /** Default: the other of Codex and Claude Code; the mock reviews its own work. */
   reviewer: ProviderIdSchema.optional(),
+  /** `before-adr-0017` leaves out the severity rubric and the earlier reviews, to measure what they changed. */
+  reviewRules: z.enum(['current', 'before-adr-0017']).optional(),
   /** Model and effort for every execution of each provider in this variant. */
   models: z
     .partialRecord(
@@ -117,7 +119,12 @@ export const AttemptEvidenceSchema = z.object({
   repairCycles: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
   reviews: z.array(
-    z.object({ provider: ProviderIdSchema, verdict: z.string(), findings: z.array(ReviewFindingSchema) }),
+    z.object({
+      provider: ProviderIdSchema,
+      verdict: z.string(),
+      findings: z.array(ReviewFindingSchema),
+      verification: z.array(z.object({ findingId: z.string(), verdict: FindingVerdictSchema })).default([]),
+    }),
   ),
   /** Findings an independent verification rejected. */
   rejectedFindings: z.number().int().nonnegative().default(0),
