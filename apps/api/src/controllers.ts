@@ -587,6 +587,25 @@ export class EventsController {
   }
 }
 
+/** Benchmark datasets and evaluation runs (Milestone 9). */
+@Controller('evaluations')
+export class EvaluationsController {
+  constructor(@Inject(CONTAINER) private readonly c: Container) {}
+  @Get('datasets')
+  datasets() {
+    return this.c.evaluations.datasets();
+  }
+  @Get('datasets/:name/:version')
+  dataset(@Param('name') name: string, @Param('version') version: string) {
+    return this.c.evaluations.dataset(name, version);
+  }
+  /** One case per request, because its checks run in containers and take a while. */
+  @Post('datasets/:name/:version/cases/:id/validate')
+  validate(@Param('name') name: string, @Param('version') version: string, @Param('id') id: string) {
+    return this.c.evaluations.validate(name, version, id);
+  }
+}
+
 export const CONTROLLERS = [
   SystemController,
   ProvidersController,
@@ -605,4 +624,5 @@ export const CONTROLLERS = [
   RepositoriesController,
   MemoryController,
   EventsController,
+  EvaluationsController,
 ];

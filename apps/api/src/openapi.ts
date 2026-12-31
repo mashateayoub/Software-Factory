@@ -392,6 +392,27 @@ export function openApiDocument() {
       },
       responses: ok,
     });
+  const dataset = z.object({ name: z.string(), version: z.string() });
+  r.registerPath({
+    method: 'get',
+    path: '/evaluations/datasets',
+    description: 'Benchmark datasets; one that was changed after it was published says so in `problem`',
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/evaluations/datasets/{name}/{version}',
+    description: 'One dataset version and its cases, without solutions and hidden checks',
+    request: { params: dataset },
+    responses: ok,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/evaluations/datasets/{name}/{version}/cases/{id}/validate',
+    description: 'Check that the hidden checks fail before the work and pass on the solution (in containers)',
+    request: { params: dataset.extend({ id: z.string() }) },
+    responses: ok,
+  });
   r.registerPath({
     method: 'get',
     path: '/prompts',

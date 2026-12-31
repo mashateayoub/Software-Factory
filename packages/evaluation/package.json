@@ -1,0 +1,17 @@
+{
+  "name": "@factory/evaluation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "*",
+    "@factory/domain": "*",
+    "@factory/policy-engine": "*",
+    "@factory/provider-sdk": "*",
+    "@factory/quality-gates": "*",
+    "zod": "^4.6.7"
+  }
+}

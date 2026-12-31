@@ -22,6 +22,7 @@ COPY packages/codex-provider/package.json packages/codex-provider/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/db/package.json packages/db/
 COPY packages/domain/package.json packages/domain/
+COPY packages/evaluation/package.json packages/evaluation/
 COPY packages/mock-provider/package.json packages/mock-provider/
 COPY packages/orchestration/package.json packages/orchestration/
 COPY packages/policy-engine/package.json packages/policy-engine/

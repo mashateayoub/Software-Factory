@@ -1634,6 +1634,60 @@ program
     );
   });
 
+// ---------- evaluations ----------
+const evaluations = program.command('eval').description('Benchmark datasets and evaluation runs');
+const datasetRef = (ref: string) => {
+  const [name, version, more] = ref.split('@');
+  if (!name || !version || more !== undefined)
+    throw new ApiError(400, 'VALIDATION_FAILED', `expected <dataset>@<version>, e.g. factory-core@v1`);
+  return `/evaluations/datasets/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
+};
+evaluations
+  .command('datasets')
+  .description('Datasets and their versions')
+  .action(async () => {
+    const ds = await client().get<Json[]>('/evaluations/datasets');
+    out(ds, () => {
+      table(
+        ds.map((d) => ({
+          dataset: `${d.name}@${d.version}`,
+          cases: d.cases,
+          'held out': d.splits['held-out'] ?? 0,
+          state: d.problem ? 'cannot be used' : d.checksum ? 'published' : 'draft',
+        })),
+      );
+      for (const d of ds) if (d.problem) console.log(`${d.name}@${d.version}: ${d.problem}`);
+    });
+  });
+evaluations
+  .command('validate <dataset> [cases...]')
+  .description('Check cases of <name>@<version>: hidden checks fail before the work and pass on the solution')
+  .action(async (ref: string, only: string[]) => {
+    const path = datasetRef(ref);
+    const ids = (await client().get<Json>(path)).items.map((c: Json) => c.id as string) as string[];
+    const missing = only.filter((id) => !ids.includes(id));
+    if (missing.length) throw new ApiError(404, 'NOT_FOUND', `no such case: ${missing.join(', ')}`);
+    const queue = only.length ? [...new Set(only)] : ids;
+    const total = queue.length;
+    const results: Json[] = [];
+    const next = async () => {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        const r = await client().post<Json>(`${path}/cases/${encodeURIComponent(id)}/validate`);
+        results.push(r);
+        if (!asJson())
+          console.log(
+            [`${r.valid ? '✔' : '✘'} ${r.id}`, ...r.problems.map((p: string) => `    ${p}`)].join('\n'),
+          );
+      }
+    };
+    await Promise.all([next(), next(), next()]);
+    const invalid = results.filter((r) => !r.valid).length;
+    out({ valid: total > 0 && !invalid, results }, () =>
+      console.log(total ? `${total - invalid} of ${total} cases are valid` : 'the dataset has no cases'),
+    );
+    if (invalid || !total) process.exitCode = EXIT.VALIDATION;
+  });
+
 // ---------- logs ----------
 program
   .command('logs <taskId>')
