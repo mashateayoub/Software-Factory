@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { richDesign, richProduct } from '../support/rich-design.js';
 import { gitIn } from '../support/run.js';
@@ -953,4 +954,59 @@ test('a change that happens while a page loads, or before the live connection is
   });
   connect();
   await shown(late);
+});
+
+test('metrics: the numbers are the API’s, filters and drill-down work, on a phone too', async ({ page }) => {
+  const pid = await projectId(page);
+  // One finished task of its own, so there is something to measure.
+  const task = (await (
+    await page.request.post('/tasks', { data: { projectId: pid, ...spec('Measured work', 'measured') } })
+  ).json()) as { id: string };
+  await page.request.post(`/tasks/${task.id}/run`, { data: { wait: true } });
+  const approvals = (await (await page.request.get('/approvals?status=pending')).json()) as Array<{
+    id: string;
+    taskId: string;
+  }>;
+  const approvalId = approvals.find((a) => a.taskId === task.id)!.id;
+  await page.request.post(`/approvals/${approvalId}/approve`, { data: { merge: false } });
+  await page.request.post(`/tasks/${task.id}/merge`, { data: { wait: true } });
+
+  await page.getByRole('tab', { name: 'Metrics' }).click();
+  const choose = async (label: string, option: string) => {
+    await page.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await choose('Time range', 'All time');
+  await choose('Task kind', 'feature');
+  const report = (await (await page.request.get(`/metrics/outcomes?project=${pid}&kind=feature`)).json()) as {
+    metrics: Array<{ id: string; title: string; tasks: number; value: number }>;
+  };
+  const firstPass = report.metrics.find((m) => m.id === 'first_pass_rate')!;
+  const card = page.getByRole('region', { name: firstPass.title });
+  await expect(card.getByRole('button')).toHaveText(`${Math.round(firstPass.value * 100)}%`);
+  await expect(card.getByText(`${firstPass.tasks} tasks, n = ${firstPass.tasks}`)).toBeVisible();
+  if (firstPass.tasks < 10) await expect(card.getByText('Small sample')).toBeVisible();
+
+  await card.getByRole('button').click();
+  const dialog = page.getByRole('dialog', { name: firstPass.title });
+  await expect(dialog.getByRole('listitem')).toHaveCount(firstPass.tasks);
+  await expect(dialog.getByText('Measured work')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const accessible = async () => {
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
+  };
+  await accessible();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: /Dark theme|Light theme/ }).click();
+  await accessible();
+  await page.setViewportSize({ width: 375, height: 700 });
+  await expect(card).toBeVisible();
+  expect(await page.evaluate('document.documentElement.scrollWidth')).toBeLessThanOrEqual(375);
+  // Put the theme and the view back for the tests that follow.
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: /Dark theme|Light theme/ }).click();
+  await page.getByRole('tab', { name: 'Board' }).click();
 });
