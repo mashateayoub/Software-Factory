@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -161,6 +162,19 @@ describe('a dataset version', () => {
     const [listed] = await new EvaluationService({ datasetsDir: root, scratchDir: root }).datasets();
     expect(listed?.problem).toMatch(/the manifest is not valid/);
   });
+
+  it('is verified as a whole when one of its cases is checked on its own', async () => {
+    await publishDataset(root, 'sample', 'v1');
+    put('repo/README.md', 'changed');
+    const script = fileURLToPath(new URL('../src/check.ts', import.meta.url));
+    const run = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', script, 'sample', 'v1', 'slug-collapses-separators', '--host'],
+      { env: { ...process.env, FACTORY_EVALUATIONS_DIR: root }, encoding: 'utf8' },
+    );
+    expect(run.stderr).toMatch(/README.md was changed after/);
+    expect(run.status).toBe(1);
+  }, 60_000);
 
   it('is not found by a name that leaves the folder', async () => {
     await expect(loadDataset(root, '../sample', 'v1')).rejects.toThrow(/not a dataset name/);

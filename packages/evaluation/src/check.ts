@@ -18,8 +18,8 @@ if (!name || !version || unknown.length) {
   process.exit(2);
 }
 try {
-  // A draft may contain cases that are still being written: only the ones asked for are judged.
-  const all = await loadDataset(root, name, version, only.length ? { verify: false } : {});
+  // A published version is verified as a whole, whichever cases are asked for.
+  const all = await loadDataset(root, name, version);
   const missing = only.filter((id) => !all.cases.some((c) => c.definition.id === id));
   if (missing.length) throw new Error(`no such case: ${missing.join(', ')}`);
   const dataset = only.length
