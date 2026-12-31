@@ -25,7 +25,7 @@
     "cases/review-contrived-search-link/repo/package.json": "36af20c263cd0690da3cb72e14ebb6afe32bf2ecbcf25ad6b3da0c55fc99da87",
     "cases/review-contrived-search-link/repo/src/form.js": "95566e0087f6730f15217cf9019e6ef87748d324d2354dd90ebe4074352f384d",
     "cases/review-contrived-search-link/repo/test/form.test.js": "77039a166fec1566983a66d8336d628b96c9218be5a1350c1a220b26af341eda",
-    "cases/review-firmware-newest-version/case.json": "2c6f72e23e791257ada45b3de81f0d65c5fd25f86d4a48187f0d74dde3a11da9",
+    "cases/review-firmware-newest-version/case.json": "08f95d5ccf4090674cf593ffe5bded97110e768e03162dec83f1534c8ec8e5fa",
     "cases/review-firmware-newest-version/change/src/newest.js": "5dd5dc8aa21f9d03e087a56ee1b8ef7550062853164ddff8560a7f9b1bf65eda",
     "cases/review-firmware-newest-version/change/test/newest.test.js": "cce3e410af243c40b36c80b1e727fdbe42ebeeb078b7ea99da97f5178b322392",
     "cases/review-firmware-newest-version/hidden/test/newest.hidden.test.js": "a22586f072ba833fb0c7d2635f1f1c406debc9a2ea4fe5da1e6553d72528470e",
@@ -33,6 +33,7 @@
     "cases/review-firmware-newest-version/repo/src/releases.js": "2f43720d38c07b2b62f485b551868df5de5b43555cc56759f226f6f354d5433d",
     "cases/review-firmware-newest-version/repo/test/releases.test.js": "b93d4b4ec7da63d55b7c23911301dc8df9e743851b6803240878025da1a9efab",
     "cases/review-firmware-newest-version/solution/src/newest.js": "78e6683acee6fb08650d675d8c2cc47ea6decec11353d562b4bb33cbd2c585b4",
+    "cases/review-firmware-newest-version/solution/test/newest.test.js": "1bcdc50b91cf9d8caa719bc7831362a9176042341755c83c8dd5a141d09dc347",
     "cases/review-rental-charge-days/case.json": "ccc60596b889e222ccc08d2fe569d86490b37739fbf3a2b58c4e4d68e52a1883",
     "cases/review-rental-charge-days/change/src/charge.py": "89de7b6e11b07f825b491a6f814a28d4f867799ec21959c5594ae654c33de858",
     "cases/review-rental-charge-days/change/tests/test_charge.py": "024176031b93960d84e37010997c6dd815f16871547130e88168b9e9dc6aced2",
@@ -42,6 +43,7 @@
     "cases/review-rental-charge-days/repo/tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "cases/review-rental-charge-days/repo/tests/test_rates.py": "85115b0e4aef9f6d3abb056f4c047cf9326c974722ad49bfdac18c979d10b545",
     "cases/review-rental-charge-days/solution/src/charge.py": "939a6c3f9626d7f5bb818385025879be1754f8aa2c32486f1511391c2d4f556e",
+    "cases/review-rental-charge-days/solution/tests/test_charge.py": "1df7ad24a2570829fb1547dcb50e858e1a751ee9687a047132adb164a1cc39ee",
     "cases/review-stock-move-loses-pieces/case.json": "05778789c3aa88e451313913bf104f7b0d0d49b76f76587f701081e97d03e310",
     "cases/review-stock-move-loses-pieces/change/src/move.py": "c02eb433f40759d68d6458cdf265354132378e7e7622fdee30996cb30e055718",
     "cases/review-stock-move-loses-pieces/change/tests/test_move.py": "73a6335a18117f379c7b96145f2d6430a363a3e455db27c8ccc105993c9c3233",
@@ -50,7 +52,8 @@
     "cases/review-stock-move-loses-pieces/repo/src/bins.py": "59c2b9f727c91494f4ee22f90041e1d51dfac6f5b744054869942fb83d3cd070",
     "cases/review-stock-move-loses-pieces/repo/tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "cases/review-stock-move-loses-pieces/repo/tests/test_bins.py": "1bf6b441f0f470672baa98dc19a632dd7db39cb0732641981a13facc17534a9f",
-    "cases/review-stock-move-loses-pieces/solution/src/move.py": "daecf6ff79183d96ed2eb6a694e784f313af27252f07cecb824167000468c711"
+    "cases/review-stock-move-loses-pieces/solution/src/move.py": "daecf6ff79183d96ed2eb6a694e784f313af27252f07cecb824167000468c711",
+    "cases/review-stock-move-loses-pieces/solution/tests/test_move.py": "b8b94a240693bfc2b216305fea47f10282ce338d076e33ee27b3309694646f0f"
   },
-  "checksum": "9c71044b2d0e7ff81af1d75e6aeb03b80d81427e3ac3bdd544e94cf424a6d59b"
+  "checksum": "bb4854d4f88ab148a6d72dc773dbde6a74322ed7bb3bc45eec98dfdd2422cc45"
 }
