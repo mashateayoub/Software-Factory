@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -14,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { EvaluationCaseSchema, type EvaluationCase } from '@factory/contracts';
+import { minimalEnv, runProcess } from '@factory/provider-sdk';
 import {
   EvaluationService,
   listDatasets,
@@ -167,13 +167,12 @@ describe('a dataset version', () => {
     await publishDataset(root, 'sample', 'v1');
     put('repo/README.md', 'changed');
     const script = fileURLToPath(new URL('../src/check.ts', import.meta.url));
-    const run = spawnSync(
-      process.execPath,
-      ['--import', 'tsx', script, 'sample', 'v1', 'slug-collapses-separators', '--host'],
-      { env: { ...process.env, FACTORY_EVALUATIONS_DIR: root }, encoding: 'utf8' },
+    const run = await runProcess(
+      [process.execPath, '--import', 'tsx', script, 'sample', 'v1', 'slug-collapses-separators', '--host'],
+      { env: { ...minimalEnv(), FACTORY_EVALUATIONS_DIR: root } },
     );
     expect(run.stderr).toMatch(/README.md was changed after/);
-    expect(run.status).toBe(1);
+    expect(run.exitCode).toBe(1);
   }, 60_000);
 
   it('is not found by a name that leaves the folder', async () => {
