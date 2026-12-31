@@ -257,5 +257,14 @@ describe.each(stores)('insights on %s', (_name, store) => {
     // Nothing left to ask about.
     await insights.suggestCauses(task.id, 'alice');
     expect(asked).toHaveLength(1);
+
+    // A person who says the cause is not known has answered; no agent is paid to guess again.
+    await insights.correctCause(
+      task.id,
+      { itemId: open[0]!.id, cause: 'unclassified', note: 'no idea' },
+      'bob',
+    );
+    await insights.suggestCauses(task.id, 'alice');
+    expect(asked).toHaveLength(1);
   }, 60_000);
 });

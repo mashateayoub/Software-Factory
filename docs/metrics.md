@@ -25,7 +25,7 @@ factory metrics --project <id> --from 2026-01-01T00:00:00Z
 | `first_pass_rate`         | The same tasks: share completed without any repair, retry or rejection                                                   | rate    | higher |
 | `repair_cycles`           | The same tasks: successful repair executions per task, over all runs                                                     | mean    | lower  |
 | `repair_success_rate`     | Repairs after which the checks passed and the review left nothing blocking                                               | rate    | higher |
-| `provider_failure_rate`   | Executions that ended by themselves: share that failed or timed out                                                      | rate    | lower  |
+| `provider_failure_rate`   | Executions that ended by themselves, budget stops aside: share that failed or timed out                                  | rate    | lower  |
 | `findings_per_review`     | Findings of an independent review, before verification, also by severity                                                 | mean    | lower  |
 | `refuted_rate`            | Blocking findings a verifier confirmed or refuted: share refuted                                                         | rate    | lower  |
 | `human_intervention_rate` | Ended tasks that were escalated, or that a person rejected, retried or had to change. The normal approval is not counted | rate    | lower  |

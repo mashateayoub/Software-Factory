@@ -1357,7 +1357,8 @@ export class PrismaFactoryStore implements FactoryStore {
         WHERE true ${project('t."projectId"::text')} ORDER BY r."createdAt", r.id`,
       this.prisma.$queryRaw<EventFact[]>`
         SELECT a."taskId", a.type, ${utc('a.at')} AS at, a.actor, a.payload->>'to' AS "to",
-               CASE jsonb_typeof(a.payload->'newRun') WHEN 'number' THEN (a.payload->>'newRun')::int END AS "newRun"
+               CASE jsonb_typeof(a.payload->'newRun') WHEN 'number' THEN (a.payload->>'newRun')::int END AS "newRun",
+               a.payload->>'type' AS job
         FROM "AuditEvent" a
         WHERE a."taskId" IS NOT NULL AND a.type IN (${Prisma.join([...OUTCOME_EVENTS])})
               ${project('a."projectId"')} ORDER BY a.seq`,

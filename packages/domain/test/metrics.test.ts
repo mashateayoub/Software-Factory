@@ -73,6 +73,7 @@ const event = (taskId: string, type: string, time: string, x: Partial<EventFact>
   actor: 'orchestrator',
   to: null,
   newRun: null,
+  job: null,
   ...x,
 });
 const moved = (taskId: string, to: string, time: string, x: Partial<EventFact> = {}) =>
@@ -269,6 +270,31 @@ describe('slices of outcome metrics', () => {
       n: 8,
       value: 1 / 8,
     });
+  });
+
+  it('leaves a run that hit its budget out of the failure rate', () => {
+    const facts = {
+      ...FACTS,
+      executions: [
+        ...FACTS.executions,
+        exec('T1', { status: 'budget_exhausted', errorCode: 'BUDGET_EXHAUSTED' }),
+      ],
+    };
+    const rate = outcomeReport(facts, {}).metrics.find((m) => m.id === 'provider_failure_rate')!;
+    expect(rate).toMatchObject({ value: 1 / 15, n: 15 });
+  });
+
+  it('does not take a request to merge for a request for a run', () => {
+    const facts = {
+      ...FACTS,
+      events: [
+        event('T6', 'job.enqueued', '07:00', { job: 'merge_task' }),
+        event('T6', 'job.enqueued', '08:50', { job: 'run_task' }),
+        moved('T6', 'ASSIGNED', '09:00'),
+      ],
+    };
+    const queue = outcomeReport(facts, {}).metrics.find((m) => m.id === 'queue_time')!;
+    expect(queue).toMatchObject({ value: 10 * MIN, n: 1 });
   });
 
   it('limits usage to a mode when one is given', () => {

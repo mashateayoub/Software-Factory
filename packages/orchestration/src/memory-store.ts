@@ -205,6 +205,7 @@ export class InMemoryFactoryStore implements FactoryStore {
           actor: e.actor,
           to: text(e.payload.to),
           newRun: typeof e.payload.newRun === 'number' ? e.payload.newRun : null,
+          job: typeof e.payload.type === 'string' ? e.payload.type : null,
         })),
     };
   }

@@ -87,6 +87,8 @@ export interface EventFact {
   actor: string;
   to: string | null;
   newRun: number | null;
+  /** The type of the job a `job.enqueued` event asked for. */
+  job: string | null;
 }
 export interface OutcomeFacts {
   tasks: TaskFact[];
@@ -261,7 +263,8 @@ export const METRICS: Readonly<Record<MetricId, Definition>> = {
         const out: Sample[] = [];
         let asked: string | null = null;
         for (const e of w.events) {
-          if (e.type === 'job.enqueued') asked ??= e.at;
+          // Merging is queued too; only a request for a run starts the wait for one.
+          if (e.type === 'job.enqueued' && e.job !== 'merge_task') asked ??= e.at;
           else if (e.type === 'task.transitioned' && e.to === 'ASSIGNED') {
             const ms = span(asked, e.at);
             if (ms !== null) out.push({ taskId: w.task.id, at: e.at, value: ms });
@@ -331,7 +334,7 @@ export const METRICS: Readonly<Record<MetricId, Definition>> = {
     aggregate: 'rate',
     better: 'lower',
     about:
-      'Of the executions that ended by themselves: how many failed or timed out. Interruptions, cancellations and usage limits are counted separately.',
+      'Of the executions that ended by themselves: how many failed or timed out. Interruptions, cancellations, usage limits and budget stops are left out.',
     samples: (s) =>
       s.work.flatMap((w) =>
         w.executions
@@ -339,6 +342,8 @@ export const METRICS: Readonly<Record<MetricId, Definition>> = {
             (e) =>
               e.status !== 'running' &&
               e.status !== 'cancelled' &&
+              // Stopped by the factory's own limit, so it says nothing about the provider.
+              e.status !== 'budget_exhausted' &&
               !SEPARATE_ERRORS.has(e.errorCode ?? '') &&
               matches(e, w.task.role, s.filter),
           )

@@ -99,7 +99,10 @@ export class Insights {
   /** Ask an agent about the items no rule covers. Its answers are marked as suggestions. */
   async suggestCauses(taskId: string, actor: string): Promise<TaskCauses> {
     const task = await this.task(taskId);
-    const open = (await this.causes(taskId)).items.filter((i) => i.cause === 'unclassified');
+    // What a person left unclassified stays so: their answer wins over any suggestion.
+    const open = (await this.causes(taskId)).items.filter(
+      (i) => i.cause === 'unclassified' && i.source !== 'human',
+    );
     if (!open.length) return this.causes(taskId);
     const project = await this.deps.store.getProject(task.projectId);
     const logs = new Map(
