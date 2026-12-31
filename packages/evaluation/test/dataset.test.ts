@@ -175,6 +175,13 @@ describe('a dataset version', () => {
     expect(run.exitCode).toBe(1);
   }, 60_000);
 
+  it('is refused under a name or version its manifest could not carry', async () => {
+    cpSync(join(root, 'sample/v1'), join(root, 'x/v1'), { recursive: true });
+    cpSync(join(root, 'sample/v1'), join(root, 'sample/v12345'), { recursive: true });
+    await expect(publishDataset(root, 'x', 'v1')).rejects.toThrow(/not a dataset name/);
+    await expect(publishDataset(root, 'sample', 'v12345')).rejects.toThrow(/not a dataset name/);
+  });
+
   it('is not found by a name that leaves the folder', async () => {
     await expect(loadDataset(root, '../sample', 'v1')).rejects.toThrow(/not a dataset name/);
   });

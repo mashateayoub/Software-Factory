@@ -122,7 +122,8 @@ export async function loadDataset(
   version: string,
   opts: { verify?: boolean } = {},
 ): Promise<Dataset> {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || !/^v\d+$/.test(version))
+  const { shape } = DatasetManifestSchema;
+  if (!shape.name.safeParse(name).success || !shape.version.safeParse(version).success)
     throw invalid(`not a dataset name and version: ${name}@${version}`);
   const dir = join(root, name, version);
   if (!(await exists(dir))) throw new FactoryError('NOT_FOUND', `dataset ${name}@${version}`);
