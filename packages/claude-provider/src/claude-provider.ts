@@ -52,19 +52,38 @@ export const CLAUDE_SANDBOX_SETTINGS = JSON.stringify({
  * (`git diff --no-index` reads any file), and the sign-in is hidden from all of them. If the sandbox
  * cannot start, nothing runs. `Read` rules cover the CLI's own file tools.
  */
-export const claudeContainerSettings = (signInFolder: string, autoAllow: boolean) =>
+export const claudeContainerSettings = (
+  signInFolder: string,
+  autoAllow: boolean,
+  deniedPaths: readonly string[] = [],
+) =>
   JSON.stringify({
-    permissions: { deny: [`Read(/${signInFolder}/**)`] },
+    permissions: { deny: [signInFolder, ...deniedPaths].map((p) => `Read(/${p}/**)`) },
     sandbox: {
       enabled: true,
       autoAllowBashIfSandboxed: autoAllow,
       allowUnsandboxedCommands: false,
       failIfUnavailable: true,
+      ...(deniedPaths.length ? { filesystem: { denyRead: [...deniedPaths] } } : {}),
       credentials: {
         files: [{ path: signInFolder, mode: 'deny' }],
         envVars: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'].map((name) => ({ name, mode: 'deny' })),
       },
     },
+  });
+/** On the host: the file tools and, when there is one, the shell sandbox may not read these folders. */
+export const claudeDeniedSettings = (deniedPaths: readonly string[], sandboxedShell: boolean) =>
+  JSON.stringify({
+    permissions: { deny: deniedPaths.map((p) => `Read(/${p}/**)`) },
+    ...(sandboxedShell
+      ? {
+          sandbox: {
+            enabled: true,
+            autoAllowBashIfSandboxed: true,
+            filesystem: { denyRead: [...deniedPaths] },
+          },
+        }
+      : {}),
   });
 /** Shell commands an implementer may never run, sandboxed or not. The factory owns git and the network. */
 export const CLAUDE_DENIED_SHELL = [
@@ -221,8 +240,13 @@ export class ClaudeCodeProvider implements AgentProvider {
     // Implementers get a shell only inside Claude Code's sandbox; without one, no shell at all
     // (the factory's quality gates still run the tests). Read-only modes keep their git read commands.
     const sandboxedShell = !readOnly && this.shellSandbox;
+    // On the host, `Read` rules do not bind the shell (`git diff --no-index` reads any file). Where folders
+    // must stay unread and there is no shell sandbox around it, a read-only execution gets no shell.
+    const openShell = !this.opts.launcher && !!req.policy.deniedPaths?.length;
     const allowed = readOnly
-      ? requested.filter((t) => !WRITE_TOOLS.includes(t.split('(')[0]!))
+      ? requested.filter(
+          (t) => !WRITE_TOOLS.includes(t.split('(')[0]!) && !(openShell && t.split('(')[0] === 'Bash'),
+        )
       : sandboxedShell
         ? requested
         : requested.filter((t) => t.split('(')[0] !== 'Bash');
@@ -254,8 +278,13 @@ export class ClaudeCodeProvider implements AgentProvider {
     ];
     if (opts.restrictToolDefinitions ?? this.supportsToolsFlag)
       argv.push('--tools', [...new Set(allowed.map((t) => t.split('(')[0]!))].join(','));
+    const unreadable = req.policy.deniedPaths ?? [];
     if (this.opts.launcher)
-      argv.push('--settings', claudeContainerSettings(this.opts.launcher.signInFolder, sandboxedShell));
+      argv.push(
+        '--settings',
+        claudeContainerSettings(this.opts.launcher.signInFolder, sandboxedShell, unreadable),
+      );
+    else if (unreadable.length) argv.push('--settings', claudeDeniedSettings(unreadable, sandboxedShell));
     else if (sandboxedShell) argv.push('--settings', CLAUDE_SANDBOX_SETTINGS);
     if (req.model) argv.push('--model', req.model);
     if (req.effort) {

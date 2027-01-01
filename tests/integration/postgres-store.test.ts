@@ -14,6 +14,7 @@ import {
   implReport,
   multiplyTask,
 } from '../support/harness.js';
+import { createEvaluation, request } from '../support/evaluation.js';
 
 const enabled = Boolean(process.env.DATABASE_URL);
 const prisma = enabled ? new PrismaClient() : (undefined as unknown as PrismaClient);
@@ -539,5 +540,32 @@ describe.skipIf(!enabled)('releases and deployments on PostgreSQL', () => {
     expect((await store.listDeployments(h.projectId)).filter((d) => d.state === 'DEPLOYING')).toHaveLength(1);
     expect(await prisma.job.count({ where: { subjectId: { in: many.map((d) => d.id) } } })).toBe(1);
     await prisma.job.deleteMany({ where: { subjectId: { in: [release.id, ...many.map((d) => d.id)] } } });
+  });
+});
+
+describe.skipIf(!enabled)('benchmark runs on PostgreSQL', () => {
+  beforeEach(async () => {
+    await prisma.job.deleteMany({});
+    await prisma.evaluationRun.deleteMany({});
+    await prisma.factorySetting.deleteMany({ where: { key: 'evaluation.limits' } });
+  });
+
+  it('stores runs and results, resumes through the job, and claims real work first', async () => {
+    const store = new PrismaFactoryStore(prisma);
+    const e = createEvaluation({ store });
+    const run = await e.runner.start(request({ cases: ['fix-double'], repetitions: 2 }), 'owner');
+    await e.drain(1);
+    expect((await e.runner.get(run.id)).progress).toEqual({ scored: 1, notScored: 0, pending: 1 });
+    await store.enqueueJob({ type: 'run_task', subjectId: randomUUID(), idempotencyKey: randomUUID() });
+    const claimed = await store.claimJob('w', 60_000);
+    expect(claimed!.type).toBe('run_task');
+    await store.completeJob(claimed!.id, 'w', 'succeeded');
+    await e.drain();
+    const report = await e.runner.report(run.id);
+    expect(report.run.status).toBe('completed');
+    expect(report.variants[0]!.passRate).toMatchObject({ passed: 2, of: 2 });
+    expect((await e.runner.get(run.id)).used.executions).toBe(4);
+    // Estimates read the factory's executions table, with the column names it has.
+    expect(await store.pastUsage('codex', 'implement', 1)).toBeInstanceOf(Array);
   });
 });

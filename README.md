@@ -129,6 +129,7 @@ $F project instructions $P --propose                       # AGENTS.md and CLAUD
 $F metrics --by provider                                   # outcomes with sample sizes (docs/metrics.md)
 $F causes show <task-id>                                   # why it failed or was sent back
 $F eval datasets                                           # benchmark cases (evaluations/)
+$F eval run factory-core@v1 --variant dry=mock ...         # a benchmark run (docs/evaluation.md)
 $F eval validate factory-core@v1                           # their hidden checks fail before the work and pass after it
 ```
 

@@ -1,4 +1,8 @@
 import type {
+  AttemptEvidence,
+  EvaluationRunRequest,
+  EvaluationRunStatus,
+  UnscoredTry,
   AcceptedFinding,
   CauseLabel,
   AgentExecutionResult,
@@ -399,7 +403,51 @@ export type JobType =
   | 'run_specification'
   | 'check_specification'
   | 'prepare_release'
-  | 'deploy_release';
+  | 'deploy_release'
+  | 'run_evaluation';
+
+/** Benchmarks give way to real work: whatever is queued for it is claimed first. */
+export const EVALUATION_PRIORITY = -10;
+
+export interface EvaluationRunRecord {
+  id: string;
+  dataset: string;
+  version: string;
+  checksum: string | null;
+  /** The request as it was accepted, with the case list resolved. */
+  request: EvaluationRunRequest;
+  cases: string[];
+  status: EvaluationRunStatus;
+  stopReason: string | null;
+  /** No request goes to a rate-limited provider before this. */
+  pausedUntil: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+export interface EvaluationResultRecord {
+  id: string;
+  runId: string;
+  caseId: string;
+  variant: string;
+  repetition: number;
+  /** The order attempts run in: variants take turns going first. */
+  position: number;
+  status: 'pending' | 'scored' | 'not_scored';
+  tries: UnscoredTry[];
+  /** What tries that were not scored used: it counts against the budget all the same. */
+  spent: UsedBudget;
+  evidence: AttemptEvidence | null;
+}
+
+export interface UsedBudget {
+  usd: number;
+  tokens: Partial<Record<ProviderId, number>>;
+  executions: number;
+  ms: number;
+}
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled';
 
@@ -699,9 +747,40 @@ export interface FactoryStore {
   /** What outcome metrics are computed from: small rows without texts, in one shape for every store. */
   outcomeFacts(filter?: { projectId?: string }): Promise<OutcomeFacts>;
 
+  /** The run, its planned results and the audit event together, or none of them. */
+  createEvaluationRun(
+    run: EvaluationRunRecord,
+    results: EvaluationResultRecord[],
+    audit: FactoryEvent,
+    /** The job that runs it, stored in the same transaction. */
+    job: { type: 'run_evaluation'; subjectId: string; idempotencyKey: string; priority: number },
+  ): Promise<EvaluationRunRecord>;
+  getEvaluationRun(id: string): Promise<EvaluationRunRecord | null>;
+  /** Newest first. */
+  listEvaluationRuns(): Promise<EvaluationRunRecord[]>;
+  /** Null, and nothing changes, when the run is not in one of the `from` states. */
+  updateEvaluationRun(
+    id: string,
+    from: readonly EvaluationRunStatus[],
+    patch: Partial<Pick<EvaluationRunRecord, 'status' | 'stopReason' | 'pausedUntil' | 'finishedAt'>>,
+    audit?: FactoryEvent,
+  ): Promise<EvaluationRunRecord | null>;
+  /** In the order they run. */
+  listEvaluationResults(runId: string): Promise<EvaluationResultRecord[]>;
+  updateEvaluationResult(
+    id: string,
+    patch: Partial<Pick<EvaluationResultRecord, 'status' | 'tries' | 'spent' | 'evidence'>>,
+  ): Promise<void>;
+  /** Past successful executions of a provider in a mode, newest first: what estimates come from. */
+  pastUsage(
+    provider: ProviderId,
+    mode: ExecutionMode,
+    limit: number,
+  ): Promise<Array<{ costUsd: number | null; tokens: number; ms: number }>>;
+
   /** Idempotent: returns the existing job when the key was already enqueued. */
   enqueueJob(
-    j: { type: JobType; idempotencyKey: string; maxAttempts?: number } & (
+    j: { type: JobType; idempotencyKey: string; maxAttempts?: number; priority?: number } & (
       | { taskId: string; specificationId?: undefined; subjectId?: undefined }
       | { specificationId: string; taskId?: undefined; subjectId?: undefined }
       | { subjectId: string; taskId?: undefined; specificationId?: undefined }

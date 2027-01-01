@@ -1,3 +1,4 @@
+import { reportMarkdown } from '@factory/domain';
 import { readFile } from 'node:fs/promises';
 import {
   Body,
@@ -603,6 +604,33 @@ export class EvaluationsController {
   @Post('datasets/:name/:version/cases/:id/validate')
   validate(@Param('name') name: string, @Param('version') version: string, @Param('id') id: string) {
     return this.c.evaluations.validate(name, version, id);
+  }
+  /** What a run would be likely to use. Nothing is started. */
+  @Post('estimate')
+  estimate(@Body() body: unknown) {
+    return this.c.benchmarks.estimate(body);
+  }
+  /** Uses quota unless every variant is the mock. Refused without a complete budget. */
+  @Post('runs')
+  start(@Body() body: unknown, @Headers() h: H) {
+    return this.c.benchmarks.start(body, actorOf(h));
+  }
+  @Get('runs')
+  runs() {
+    return this.c.benchmarks.list();
+  }
+  @Get('runs/:id')
+  run(@Param('id') id: string) {
+    return this.c.benchmarks.get(id);
+  }
+  @Post('runs/:id/cancel')
+  cancel(@Param('id') id: string, @Headers() h: H) {
+    return this.c.benchmarks.cancel(id, actorOf(h));
+  }
+  @Get('runs/:id/report')
+  async report(@Param('id') id: string, @Query('format') format?: string) {
+    const report = await this.c.benchmarks.report(id);
+    return format === 'markdown' ? { markdown: reportMarkdown(report) } : report;
   }
 }
 

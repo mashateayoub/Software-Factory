@@ -53,6 +53,7 @@ const DependencyGraph = lazy(() =>
 const ReleasesView = lazy(() => import('./features/Releases').then((m) => ({ default: m.ReleasesView })));
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
 const Metrics = lazy(() => import('./features/Metrics').then((m) => ({ default: m.Metrics })));
+const Benchmarks = lazy(() => import('./features/Benchmarks').then((m) => ({ default: m.Benchmarks })));
 const Specifications = lazy(() =>
   import('./features/Specifications').then((m) => ({ default: m.Specifications })),
 );
@@ -60,7 +61,7 @@ const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ defau
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases' | 'metrics';
+type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases' | 'metrics' | 'benchmarks';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -97,7 +98,7 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'specs', 'knowledge', 'releases', 'metrics'].includes(
+    (['board', 'graph', 'specs', 'knowledge', 'releases', 'metrics', 'benchmarks'].includes(
       localStorage.getItem(VIEW_KEY) ?? '',
     )
       ? localStorage.getItem(VIEW_KEY)
@@ -232,6 +233,9 @@ export function App() {
             <TabsTrigger value="metrics" aria-controls="view">
               Metrics
             </TabsTrigger>
+            <TabsTrigger value="benchmarks" aria-controls="view">
+              Benchmarks
+            </TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
@@ -287,12 +291,19 @@ export function App() {
       <div
         className={cn(
           'grid min-h-0 flex-1',
-          // The metrics page is read on its own and uses the whole width, also on a phone.
-          view === 'metrics' ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_320px]',
+          // Metrics and benchmarks are read on their own and use the whole width, also on a phone.
+          view === 'metrics' || view === 'benchmarks'
+            ? 'grid-cols-[minmax(0,1fr)]'
+            : 'grid-cols-[minmax(0,1fr)_320px]',
         )}
       >
         <main id="view" className="min-h-0 overflow-hidden">
-          {projects.isLoading ? null : !project ? (
+          {view === 'benchmarks' ? (
+            // Evaluation runs belong to no project.
+            <Suspense fallback={null}>
+              <Benchmarks />
+            </Suspense>
+          ) : projects.isLoading ? null : !project ? (
             <EmptyState />
           ) : view === 'board' ? (
             <Board tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
@@ -318,7 +329,12 @@ export function App() {
             </Suspense>
           )}
         </main>
-        <aside className={cn('min-h-0 border-l bg-muted/20', view === 'metrics' && 'hidden')}>
+        <aside
+          className={cn(
+            'min-h-0 border-l bg-muted/20',
+            (view === 'metrics' || view === 'benchmarks') && 'hidden',
+          )}
+        >
           <ScrollArea className="h-full">
             <div className="grid gap-6 p-4">
               <Approvals approvals={pending} tasks={byId} onOpenTask={openTask} />

@@ -367,3 +367,13 @@ export const DEMO_MOCK_SCRIPT: MockScript = (req) => {
     summary: 'mock implementation (placeholder)',
   };
 };
+
+/** Writes the files it is given: the author of the change a benchmark reviewer is asked to judge. */
+export const applyingAuthor = (
+  filesFor: (req: AgentExecutionRequest, call: number) => Record<string, string>,
+) =>
+  new MockAgentProvider((req, call) => ({
+    edits: Object.entries(filesFor(req, call)).map(([path, content]) => ({ path, content })),
+    structuredOutput: { summary: 'applied the given change', testsAddedOrUpdated: [], remainingIssues: [] },
+    summary: 'applied the given change',
+  }));

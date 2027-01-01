@@ -92,6 +92,8 @@ export interface OrchestratorConfig {
    * saved in the factory (dashboard or API) are overlaid on these at every execution.
    */
   modelSettings?: ModelSettings;
+  /** Folders no execution may read. */
+  deniedPaths?: string[];
   /** Independently verify blocking review findings before a repair (default true). */
   verifyFindings?: boolean;
 }
@@ -151,6 +153,8 @@ export interface OrchestratorDeps {
   config: OrchestratorConfig;
   /** Docker binary (tests). */
   docker?: string;
+  /** Ends gate commands when the time for the whole run is up (benchmarks). Asked each time gates start. */
+  gateSignal?: () => AbortSignal;
   /** Required only for projects in pull-request integration mode. */
   pullRequests?: PullRequestHost;
 }
@@ -778,6 +782,7 @@ class TaskRun {
         sandbox: readOnly ? 'read-only' : 'workspace-write',
         networkAccess: false,
         autonomyLevel: this.deps.config.autonomyLevel,
+        ...(this.deps.config.deniedPaths ? { deniedPaths: this.deps.config.deniedPaths } : {}),
       },
       timeoutMs: this.deps.config.executionTimeoutMs,
       ...(caps.length ? { maxBudgetUsd: Math.max(0.01, Math.min(...caps)) } : {}),
@@ -1384,10 +1389,12 @@ class TaskRun {
       const { patch, headSha } = await this.deps.workspaces.diff(this.ws!);
       let weakened: string[] = [];
       const results: GateResult[] = await runGates({
+        ...(this.deps.gateSignal ? { signal: this.deps.gateSignal() } : {}),
         workspacePath: this.ws!.path,
         commands: this.project.gates,
         artifactDir: this.artifactDir(cycle),
         sandbox: this.project.sandbox,
+        ...(this.deps.docker ? { docker: this.deps.docker } : {}),
         patch,
         scanners: this.project.scanners,
         acceptedFindings: await this.deps.store.listAcceptedFindings(this.project.id),

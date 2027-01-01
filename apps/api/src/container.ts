@@ -7,12 +7,13 @@ import { ClaudeCodeProvider } from '@factory/claude-provider';
 import { CodexProvider } from '@factory/codex-provider';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import { EvaluationService } from '@factory/evaluation';
-import { DEMO_MOCK_SCRIPT, MockAgentProvider } from '@factory/mock-provider';
+import { DEMO_MOCK_SCRIPT, MockAgentProvider, applyingAuthor } from '@factory/mock-provider';
 import {
   DEFAULT_ORCHESTRATOR_CONFIG,
   EventBus,
   FactoryService,
   JobWorker,
+  EvaluationRunner,
   Orchestrator,
   ProviderRegistry,
   Analyst,
@@ -46,6 +47,7 @@ export interface Container {
   memory: ProjectMemory;
   housekeeping: Housekeeping;
   evaluations: EvaluationService;
+  benchmarks: EvaluationRunner;
   insights: Insights;
   worker: JobWorker;
   close(): Promise<void>;
@@ -206,11 +208,21 @@ export function createContainer(
       artifactDays: num(env.FACTORY_KEEP_ARTIFACTS_DAYS, DEFAULT_CLEANUP.artifactDays),
     },
   });
+  const datasetsDir = resolve(
+    env.FACTORY_EVALUATIONS_DIR ?? fileURLToPath(new URL('../../../evaluations/datasets', import.meta.url)),
+  );
   const evaluations = new EvaluationService({
-    datasetsDir: resolve(
-      env.FACTORY_EVALUATIONS_DIR ?? fileURLToPath(new URL('../../../evaluations/datasets', import.meta.url)),
-    ),
+    datasetsDir,
     scratchDir: join(workspaces.root, '.evaluations'),
+  });
+  const benchmarks = new EvaluationRunner({
+    store,
+    datasetsDir,
+    scratchDir: join(workspaces.root, '.evaluations', 'runs'),
+    artifactRoot,
+    providers,
+    scripted: applyingAuthor,
+    config,
   });
   const insights = new Insights({
     store,
@@ -223,6 +235,7 @@ export function createContainer(
     concurrency: num(env.FACTORY_MAX_PARALLEL_EXECUTIONS, 2),
     specifications,
     delivery,
+    evaluations: benchmarks,
   });
   return {
     prisma,
@@ -238,6 +251,7 @@ export function createContainer(
     memory,
     housekeeping,
     evaluations,
+    benchmarks,
     insights,
     worker,
     async close() {

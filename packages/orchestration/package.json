@@ -10,6 +10,7 @@
     "@factory/code-index": "*",
     "@factory/contracts": "*",
     "@factory/domain": "*",
+    "@factory/evaluation": "*",
     "@factory/policy-engine": "*",
     "@factory/provider-sdk": "*",
     "@factory/quality-gates": "*",

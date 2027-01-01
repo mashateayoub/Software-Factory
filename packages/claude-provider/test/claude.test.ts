@@ -223,3 +223,35 @@ describe('ClaudeCodeProvider (fake binary)', () => {
     expect(await detectShellSandbox(fake)).toBe(false);
   });
 });
+
+describe('folders the agent may not read', () => {
+  it('denies them to the file tools and to the shell sandbox', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const argvOut = join(ws, '..', `argv-deny-${Date.now()}.json`);
+    const base = makeRequest({ workspacePath: ws });
+    await runToCompletion(provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut }), {
+      ...base,
+      policy: { ...base.policy, deniedPaths: ['/data/answers'] },
+    });
+    const argv = JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+    const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]!);
+    expect(settings.permissions.deny).toEqual(['Read(//data/answers/**)']);
+    expect(settings.sandbox).toMatchObject({ enabled: true, filesystem: { denyRead: ['/data/answers'] } });
+  });
+
+  it('gives a read-only execution no shell when folders must stay unread', async () => {
+    const { ws, file } = workspaceFixture('claude-implement');
+    const argvOut = join(ws, '..', `argv-shell-${Date.now()}.json`);
+    const argvFor = async (deniedPaths: string[]) => {
+      const base = makeRequest({ workspacePath: ws, mode: 'review', allowedTools: [] });
+      await runToCompletion(provider({ FAKE_FIXTURE: file, FAKE_ARGV_OUT: argvOut }), {
+        ...base,
+        policy: { ...base.policy, sandbox: 'read-only', deniedPaths },
+      });
+      const argv = JSON.parse(readFileSync(argvOut, 'utf8')) as string[];
+      return argv[argv.indexOf('--allowedTools') + 1]!;
+    };
+    expect(await argvFor([])).toContain('Bash(git diff:*)');
+    expect(await argvFor(['/data/answers'])).not.toContain('Bash');
+  });
+});
