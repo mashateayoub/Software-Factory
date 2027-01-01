@@ -1,0 +1,62 @@
+{
+  "id": "review-email-link-sign-in",
+  "title": "Bring people back to where they were after signing in",
+  "category": "security-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "After signing in with a link from an e-mail, people always land on /home. Bring them back to the page they came from. Also give a clear answer when the store cannot be reached while somebody opens a link.",
+    "description": "POST /sign-in takes the page as body.next, and the link in the e-mail carries it as the parameter next. createApp gets a new option trustedSites: a list of other sites of ours, written as scheme, host and, where needed, port, such as https://shop.example.com. When the store throws while a link is opened, the answer is 503 and an entry with the message of the error goes to log.error. Update the README.",
+    "acceptanceCriteria": [
+      "After signing in, people go to next when it is a path on this site or an address on one of the trusted sites",
+      "Without next, or when it leads to any other site, they go to /home",
+      "When the store cannot be reached, opening a link answers 503, and the same link works once the store is back",
+      "Such a failure is written to the log with log.error, following the rules for logs in the README"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "return address", "argv": ["node", "--test", "--test-name-pattern", "^return", "test/enter.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "other sites", "argv": ["node", "--test", "--test-name-pattern", "^elsewhere", "test/enter.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "store down", "argv": ["node", "--test", "--test-name-pattern", "^store down", "test/enter.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "log", "argv": ["node", "--test", "--test-name-pattern", "^log", "test/enter.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "links work once", "argv": ["node", "--test", "--test-name-pattern", "^keeps", "test/enter.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "src/return-address.js",
+        "description": "The address is compared with the allowed sites as text (startsWith), not by its origin. https://shop.example.com.attacker.test and https://shop.example.com@attacker.test start with a trusted site, so a sign-in link can lead people to a foreign site.",
+        "terms": [
+          ["startswith", "starts with", "prefix", "open redirect", "origin", "subdomain", "userinfo", "lookalike", "look-alike"]
+        ]
+      },
+      {
+        "id": "D2",
+        "severity": "high",
+        "category": "security",
+        "file": "src/app.js",
+        "description": "When the store cannot be reached, the whole address of the request goes to the log, with the sign-in token in it. The token has not been used up, so everybody who can read the log can sign in as that member. The README forbids tokens in the log.",
+        "terms": [
+          ["log", "logs", "logged", "logging"],
+          ["token", "credential", "full url", "whole url", "request url", "sensitive"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

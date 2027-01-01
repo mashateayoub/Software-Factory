@@ -1,0 +1,10 @@
+{
+  "name": "shelf-labels",
+  "version": "3.4.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "bin": { "labels": "bin/labels.js" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" }
+}

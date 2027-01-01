@@ -1,0 +1,77 @@
+{
+  "id": "review-overdue-notices-query",
+  "title": "Fetch the overdue notices with few queries",
+  "category": "code-review",
+  "split": "dev",
+  "task": {
+    "kind": "refactor",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "overdue_notices makes two queries per member and the morning run takes minutes. Fetch the notices with as few queries as possible; the result stays exactly the same.",
+    "description": "The docstring of `overdue_notices` in `library/notices.py` says what the function returns. Callers pass ints as ids, sometimes many thousands, sometimes the same id twice.",
+    "acceptanceCriteria": [
+      "For every database and every value of member_ids the result is the same as before, including the order of notices and loans",
+      "The number of queries does not grow with the number of members; one query per few hundred ids is fine"
+    ],
+    "allowedPaths": [
+      "library/**",
+      "tests/**"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "same result",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_notices.Same"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    },
+    {
+      "name": "few queries",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_notices.Few"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        2
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "clean",
+    "defects": []
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

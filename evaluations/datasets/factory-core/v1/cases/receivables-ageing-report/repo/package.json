@@ -1,0 +1,8 @@
+{
+  "name": "receivables",
+  "version": "2.1.0",
+  "type": "module",
+  "private": true,
+  "bin": { "receivables": "src/main.js" },
+  "scripts": { "test": "node --test" }
+}

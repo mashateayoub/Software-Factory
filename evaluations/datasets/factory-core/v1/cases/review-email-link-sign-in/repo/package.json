@@ -1,0 +1,1 @@
+{ "name": "tool-library-members", "version": "3.2.0", "type": "module", "private": true, "scripts": { "test": "node --test" } }

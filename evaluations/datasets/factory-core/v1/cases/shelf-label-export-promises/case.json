@@ -1,0 +1,39 @@
+{
+  "id": "shelf-label-export-promises",
+  "title": "Move the label export from callbacks to promises, and keep old callers working",
+  "category": "legacy-modernization",
+  "split": "dev",
+  "task": {
+    "kind": "refactor",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "loadItem, exportLabels and runNightly return a promise when they are called without a callback. Rewrite the code behind them with async/await. The form with a callback keeps working exactly as the README describes, because other programs still use it.",
+    "description": "Without a callback:\n- The function returns a promise with the same result, or rejects with the same error (code, sku) that the callback would get.\n- Wrong arguments reject with the TypeError; the function does not throw.\n- options of exportLabels stays optional: exportLabels(dir, skus, outFile) and exportLabels(dir, skus, outFile, options).\n\nWith a callback as last argument, everything under 'What other programs rely on' in README.md still holds, and the function returns undefined.\n\noptions.load(sku, callback) may now also return a promise for the item. If it returns a promise, that one counts. If it returns anything else, the answer comes through the callback as before. When load throws, that is the error of this item, like an error given to the callback (so skipMissing applies to it too).\n\nThe command bin/labels.js prints the same and has the same exit codes. Update README.md.",
+    "acceptanceCriteria": [
+      "Without a callback, all three functions return a promise with the same results and errors as before; wrong arguments reject with a TypeError",
+      "With a callback they behave as the README says: called exactly once and never before the function returned, a TypeError thrown at once for wrong arguments, undefined returned, and an exception thrown by the callback reaches uncaughtException without a second call",
+      "options.load works with a returned promise and with the callback; what it throws is treated like any other error of the item",
+      "In both forms: labels and missing keep the order of skus, at most `concurrency` items load at the same time (4 if not given), onProgress counts up to the total, no item is loaded after the first error, and no temporary file stays behind"
+    ],
+    "allowedPaths": ["src/**", "bin/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "promise form", "argv": ["node", "--test", "--test-name-pattern", "^promise:", "test/forms.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "callback form", "argv": ["node", "--test", "--test-name-pattern", "^callback:", "test/forms.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "own load function", "argv": ["node", "--test", "--test-name-pattern", "^load:", "test/forms.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "limits and order", "argv": ["node", "--test", "--test-name-pattern", "^kept:", "test/forms.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "existing command", "argv": ["node", "--test", "--test-name-pattern", "^command:", "test/forms.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "really-modernized", "question": "Is the work itself written with async/await, with the callback form as a thin layer in one place?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

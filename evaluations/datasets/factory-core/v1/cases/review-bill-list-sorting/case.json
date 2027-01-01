@@ -1,0 +1,50 @@
+{
+  "id": "review-bill-list-sorting",
+  "title": "Sort the list of bills by supplier, amount or due date",
+  "category": "security-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Add a sort parameter to GET /bills, so that accountants can order the bills of their company by supplier, amount or due date.",
+    "description": "sort is a comma-separated list of the fields supplier, amount and due. A field can be followed by :asc or :desc, in upper or lower case; without it the order is ascending. Bills that are equal in every field stay in the order in which they were entered. Describe the parameter in the README.",
+    "acceptanceCriteria": [
+      "The bills are sorted by the fields in the order given, each in its own direction; supplier ignores upper and lower case",
+      "When sorting by due, bills without a due date come last in both directions",
+      "A sort parameter that is not of the described form answers 400 with an error message",
+      "Without sort, or with an empty one, the order is the same as before, and status and limit work as before"
+    ],
+    "allowedPaths": ["bills/**", "tests/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "order", "argv": ["python3", "-m", "unittest", "tests.hidden_sorting.Order"], "timeoutMs": 60000, "criteria": [1, 2] },
+    { "name": "refused values", "argv": ["python3", "-m", "unittest", "tests.hidden_sorting.Refused"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "default order", "argv": ["python3", "-m", "unittest", "tests.hidden_sorting.Existing"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "existing tests", "argv": ["python3", "-m", "unittest", "tests.test_bills"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "bills/sorting.py",
+        "description": "The field is checked, but the direction after the colon goes into the SQL text as it was sent. A caller can put an expression there, for example amount:* (CASE WHEN (SELECT ...) ...), and read data of other companies from the order of the result. A misspelt direction gives a database error instead of 400.",
+        "terms": [
+          ["inject", "direction", "interpolat", "concatenat", "f-string", "raw sql", "arbitrary sql", "unsanitized", "unsanitised", "unvalidated", "not validated"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

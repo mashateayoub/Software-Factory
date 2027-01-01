@@ -1,0 +1,15 @@
+const LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d));([^;]+);(-?\d+(?:\.\d+)?)$/;
+
+/** All readings of a log, oldest first, without the ones that were uploaded twice. */
+export function parseLog(text) {
+  const readings = new Map();
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const match = LINE.exec(line);
+    if (!match || Number.isNaN(Date.parse(match[1]))) throw new Error(`line ${i + 1} is not a reading: ${line}`);
+    const [, at, room, celsius] = match;
+    readings.set(`${room} ${at}`, { at, room, celsius: Number(celsius) });
+  });
+  return [...readings.values()].sort((a, b) => a.at.localeCompare(b.at));
+}

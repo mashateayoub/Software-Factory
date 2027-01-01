@@ -1,0 +1,1 @@
+{ "name": "cold-chain", "version": "1.6.0", "type": "module", "private": true, "scripts": { "start": "node src/cli.js data.json serve", "test": "node --test" } }

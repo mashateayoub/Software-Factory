@@ -1,0 +1,39 @@
+{
+  "id": "tests-batch-allocation",
+  "title": "Tests for the allocation of batches to an order",
+  "category": "test-generation",
+  "split": "dev",
+  "task": {
+    "kind": "test",
+    "role": "qa-engineer",
+    "risk": "low",
+    "objective": "src/allocate.js has no tests. Write them in the new file test/allocate.test.js, with node:test and without packages. The rules are in the README under \"Allocation\".",
+    "description": "We are going to rewrite allocate for speed. The tests are what will tell us whether the new version still follows the rules.\n\nThe present code follows the README. Every numbered rule needs at least one test that fails when somebody breaks it, also at the borders the rule names.\n\nWe will run the test file (node --test test/allocate.test.js) on other versions of src/allocate.js: on a rewritten one that follows the README, where it has to pass, and on versions with one broken rule, where it has to fail. So test only what the README promises, not how the code does it or what it happens to do beyond that.",
+    "acceptanceCriteria": [
+      "test/allocate.test.js runs at least one test and passes on the present src/allocate.js",
+      "The tests also pass on another src/allocate.js that follows the README",
+      "The tests fail when src/allocate.js breaks one of the rules 1 to 9 of the README"
+    ],
+    "allowedPaths": ["test/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "passes on the present code", "argv": ["node", "--test", "--test-name-pattern", "^present", "checks/allocate.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "passes on a rewrite", "argv": ["node", "--test", "--test-name-pattern", "^rewrite", "checks/allocate.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "notices a broken rule about which batches are used", "argv": ["node", "--test", "--test-name-pattern", "^broken choice", "checks/allocate.hidden.test.js"], "timeoutMs": 120000, "criteria": [3] },
+    { "name": "notices a broken rule about results and errors", "argv": ["node", "--test", "--test-name-pattern", "^broken result", "checks/allocate.hidden.test.js"], "timeoutMs": 120000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "checks/source.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "names", "question": "Does each test name say which rule it checks?" },
+    { "id": "one-thing", "question": "Would a failing test point to the broken rule without debugging?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

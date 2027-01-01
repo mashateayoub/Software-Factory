@@ -10,3 +10,6 @@ var/
 test-results/
 playwright-report/
 *.tsbuildinfo
+
+# Every file of a benchmark case belongs to it, whatever its name (published versions list them all).
+!evaluations/datasets/**

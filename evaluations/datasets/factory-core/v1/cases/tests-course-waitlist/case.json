@@ -1,0 +1,40 @@
+{
+  "id": "tests-course-waitlist",
+  "title": "Tests for the waiting list of a course",
+  "category": "test-generation",
+  "split": "held-out",
+  "task": {
+    "kind": "test",
+    "role": "qa-engineer",
+    "risk": "medium",
+    "objective": "The class Course in courses/waitlist.py has no tests. Write them in the new file tests/test_waitlist.py, with unittest and without packages. The rules are in docs/waiting-list.md.",
+    "description": "The waiting list will move to a database soon, and the class will be written again. The tests have to tell us whether the new class still follows the rules, so they may only use what docs/waiting-list.md describes: the constructor, the methods, their return values and the kinds of errors. Private attributes and the wording of messages are free to change.\n\nThe present code follows the document. We will run python3 -m unittest tests.test_waitlist with other versions of courses/waitlist.py: with a version written from scratch after the document, where the tests have to pass, and with versions in which one rule is broken, where they have to fail. Think of the exact moment an offer ends, and of what happens to the others when somebody leaves.",
+    "acceptanceCriteria": [
+      "python3 -m unittest tests.test_waitlist runs at least one test and passes with the present courses/waitlist.py",
+      "The tests also pass with another courses/waitlist.py that follows docs/waiting-list.md",
+      "The tests fail when a rule about places, order or leaving is broken (rules 1 to 5, with the return values of join, leave and status)",
+      "The tests fail when a rule about offers is broken (rules 6 to 9, with the return value of expire)"
+    ],
+    "allowedPaths": ["tests/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "passes with the present code", "argv": ["python3", "-m", "unittest", "checks.hidden_waitlist.Present"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "passes with a rewrite", "argv": ["python3", "-m", "unittest", "checks.hidden_waitlist.Rewrite"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "notices broken places, order or leaving", "argv": ["python3", "-m", "unittest", "checks.hidden_waitlist.BrokenPlaces"], "timeoutMs": 120000, "criteria": [3] },
+    { "name": "notices broken offers", "argv": ["python3", "-m", "unittest", "checks.hidden_waitlist.BrokenOffers"], "timeoutMs": 120000, "criteria": [4] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "checks.hidden_source"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "stories", "question": "Can a reader learn the rules of the waiting list from the tests?" },
+    { "id": "public-only", "question": "Do the tests use only the documented methods?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

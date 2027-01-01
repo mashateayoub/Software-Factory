@@ -1,0 +1,45 @@
+{
+  "id": "stockroom-lot-expiry",
+  "title": "Lots can have an expiry date",
+  "category": "multi-file-change",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Give each lot an optional expiry date, from the command line down to the SQLite file and the CSV files, and issue stock by it: what expires first leaves first, and nothing leaves after it has expired.",
+    "description": "Some articles expire and some never do. The stores have been using this tool for a while, so their database files and their exported CSV files must keep working, without a manual step.\n\nCommand line:\n- `receive SKU QUANTITY [--on DAY] [--expires DAY]`\n- `on-hand SKU [--on DAY]`; the day is today when it is left out, as for the other commands\n- wherever a lot is printed (`receive`, `split`, `lots`), the expiry date is added at the end of the line, or `-` when the lot has none: `3 GAUZE-10 40 2026-03-02 2027-01-31`\n\nCSV: the header becomes `sku,quantity,received_on,expires_on`. The last field is empty when a lot has no expiry date.\n\n`lots` and `export` still contain every lot with something left, also expired ones, in the order in which the lots arrived. All other output and the way errors are reported stay as they are. Update the README and add tests.",
+    "acceptanceCriteria": [
+      "receive with --expires stores the date. receive, split and lots print it at the end of the line, or - for a lot without one",
+      "An expiry date that is not a real day written as YYYY-MM-DD, or that is before the day the lot arrived, is refused as an error and nothing is stored. This holds for receive and for import, where one such row means that no row is added. A lot may expire on the day it arrives",
+      "A database file made by the version before this change opens without a manual step and every command works on it. Its lots are kept and have no expiry date",
+      "issue takes from the lot that expires first. Lots without an expiry date come after all lots that have one. Lots with the same expiry date, or both without one, are taken in the order they arrived, as before",
+      "A lot can be used up to and including its expiry date. issue never takes from a lot that has expired on the day of the issue (--on). When the usable lots are not enough it fails and changes nothing. on-hand counts only what can be used on the given day",
+      "A lot made by split has the expiry date of the lot it came from",
+      "export writes the new column. import reads files with the new header, and still reads files with the old header sku,quantity,received_on, whose lots have no expiry date"
+    ],
+    "allowedPaths": ["stockroom/**", "tests/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "stored and shown", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Shown"], "timeoutMs": 60000, "criteria": [1, 6] },
+    { "name": "wrong dates", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Refused"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "older database files", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.OldFile"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "order of issue", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Order"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "expired stock", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Expired"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "csv", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Csv"], "timeoutMs": 60000, "criteria": [7] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.hidden_expiry_checks.Kept"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "one-rule", "question": "Is the rule for what is usable on a day written once, and used by both issue and on-hand?" },
+    { "id": "layers", "question": "Does each layer keep its job (SQL in storage, rules in the service, printing in the CLI)?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

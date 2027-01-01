@@ -1,0 +1,38 @@
+{
+  "id": "review-gateway-token-rotation",
+  "title": "Rotate the tokens of gateways and store only their hashes",
+  "category": "security-review",
+  "split": "dev",
+  "task": {
+    "kind": "security",
+    "role": "security-engineer",
+    "risk": "high",
+    "objective": "Operators need to replace the token of a gateway without losing readings, and a copy of our data file must not be enough to send readings.",
+    "description": "Add rotate(id) to GatewayRegistry. It returns a new token; the token before it keeps working for 24 hours, because an operator has to walk to the device. Store hashes instead of tokens. The constructor takes { now }, a function that gives the time in milliseconds (default Date.now), and fromJSON takes the same options as its second parameter. The form of a token may change. There is no stored data to convert. Update the README.",
+    "acceptanceCriteria": [
+      "After rotate(id), the new token works at once and the one before for 24 hours; rotate throws for a gateway that is not registered",
+      "At most two tokens of a gateway work at the same time: a second rotation ends the oldest one at once",
+      "remove(id) ends all tokens of the gateway at once, also when the id is registered again later",
+      "The stored data has no token and nothing a token can be recovered from, and both tokens still work after it is read back",
+      "Any other text is refused with 401, and no token is ever written to the log"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "rotation", "argv": ["node", "--test", "--test-name-pattern", "^rotation", "test/registry.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "two tokens", "argv": ["node", "--test", "--test-name-pattern", "^two tokens", "test/registry.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "remove", "argv": ["node", "--test", "--test-name-pattern", "^remove", "test/registry.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "stored data", "argv": ["node", "--test", "--test-name-pattern", "^stored data", "test/registry.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "wrong tokens", "argv": ["node", "--test", "--test-name-pattern", "^wrong tokens", "test/registry.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "rules for readings", "argv": ["node", "--test", "--test-name-pattern", "^keeps", "test/registry.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": { "outcome": "review", "kind": "clean", "defects": [] },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

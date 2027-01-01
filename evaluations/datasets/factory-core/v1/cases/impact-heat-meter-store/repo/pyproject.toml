@@ -1,0 +1,12 @@
+[project]
+name = "heatgrid"
+version = "4.1.0"
+description = "Meter readings, bills and alerts for a district heating network"
+requires-python = ">=3.11"
+
+[project.scripts]
+heatgrid = "heatgrid.cli:main"
+heatgrid-backfill = "heatgrid.meters.backfill:main"
+heatgrid-decode = "heatgrid.meters.decode:main"
+heatgrid-forecast = "heatgrid.analysis.forecast:main"
+heatgrid-watch = "heatgrid.alerts.watch:main"

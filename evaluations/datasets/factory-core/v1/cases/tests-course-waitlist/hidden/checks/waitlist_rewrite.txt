@@ -1,0 +1,67 @@
+"""Another version after docs/waiting-list.md: one list of records, no private names in common."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import count
+from typing import Optional
+
+
+@dataclass
+class Entry:
+    name: str
+    member: bool
+    number: int
+    state: str
+    until: Optional[datetime] = None
+    offer: int = 0
+
+
+class Course:
+    def __init__(self, places, offer_lasts=timedelta(days=1)):
+        self.size, self.length = places, offer_lasts
+        self.entries = []
+        self.numbers = count(1)
+
+    def _find(self, person):
+        return next((e for e in self.entries if e.name == person), None)
+
+    def _fill(self, at):
+        first = None
+        while sum(e.state != "waiting" for e in self.entries) < self.size:
+            line = sorted((e for e in self.entries if e.state == "waiting"), key=lambda e: (not e.member, e.number))
+            if not line:
+                break
+            line[0].state, line[0].until, line[0].offer = "offered", at + self.length, next(self.numbers)
+            first = first or line[0].name
+        return first
+
+    def join(self, person, at, member=False):
+        if self._find(person):
+            raise ValueError("twice")
+        taken = sum(e.state != "waiting" for e in self.entries)
+        entry = Entry(person, bool(member), next(self.numbers), "booked" if taken < self.size else "waiting")
+        self.entries.append(entry)
+        return entry.state
+
+    def leave(self, person, at):
+        entry = self._find(person)
+        if not entry:
+            raise KeyError("unknown person")
+        self.entries.remove(entry)
+        return self._fill(at)
+
+    def accept(self, person, at):
+        entry = self._find(person)
+        if not entry or entry.state != "offered" or at > entry.until:
+            raise ValueError("nothing to accept")
+        entry.state, entry.until = "booked", None
+
+    def expire(self, at):
+        over = [e for e in self.entries if e.state == "offered" and at > e.until]
+        self.entries = [e for e in self.entries if e not in over]
+        self._fill(at)
+        return [e.name for e in sorted(over, key=lambda e: e.offer)]
+
+    def status(self, person):
+        entry = self._find(person)
+        return entry.state if entry else None

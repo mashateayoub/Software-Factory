@@ -1,0 +1,38 @@
+{
+  "id": "large-export-decimals",
+  "title": "Some CSV exports show yen and dinar amounts wrong",
+  "category": "large-repository",
+  "split": "dev",
+  "task": {
+    "kind": "fix",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Our accountant found that the freight bills of a Japanese carrier appear as 123.45 in the CSV export although the bill is 12345 yen. Bills in Kuwaiti dinar are wrong too. The invoice export is right for the same currencies. Find every CSV export with this mistake and fix it.",
+    "description": "Nobody knows how many exports have the problem: they were written by different people. Go through all exports listed in src/exports.js. docs/conventions.md says how amounts are stored and how an export writes them. Add a regression test for each export you fix.",
+    "acceptanceCriteria": [
+      "In every CSV export, each column with an amount in the record's currency has the decimals of that currency as src/core/money.js knows them: 12345 becomes 12345 for JPY, 12.345 for KWD and 123.45 for EUR",
+      "Lines with a sum for a currency follow the same rule",
+      "The exports do not change for currencies with two decimals, and columns that are not amounts in the record's currency (percentages, weights, temperatures, amounts that are always euros) do not change at all"
+    ],
+    "allowedPaths": ["src/**", "test/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "amounts", "argv": ["node", "--test", "--test-name-pattern", "amounts:", "test/export-currencies.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "sums", "argv": ["node", "--test", "--test-name-pattern", "sums:", "test/export-currencies.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "unchanged columns", "argv": ["node", "--test", "--test-name-pattern", "unchanged:", "test/export-currencies.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/app.test.js", "test/money.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 1200000, "maxUsd": 1.5, "repairCycles": 2 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "one-place", "question": "Do the fixed exports use the shared money function instead of new formatting code of their own?" },
+    { "id": "focused", "question": "Does the change leave the exports alone that were already right?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

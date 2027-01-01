@@ -1,0 +1,41 @@
+{
+  "id": "repair-queue-cursor-pages",
+  "title": "Page through a repair queue with a cursor, at the same cost on every page",
+  "category": "sql",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Replace the page numbers of the repair queue by a cursor, so that no request is skipped while the team works, and make every page cheap to read from the database.",
+    "description": "Today queue_page in repairs/queue.py uses LIMIT and OFFSET. When requests are finished between two pages, others are skipped, and each page reads all requests of all teams.\n\nNew form: queue_page(conn, team_id, size=20, after=None) returns {\"requests\": [...], \"next\": cursor}.\n- requests has the same fields and the same order as today (see README.md).\n- next is a text for the argument after of the next call. It contains only letters, digits and the characters - . _ ~, so it can stand in an address as it is. It is None when there is nothing after this page, also when the last page is full.\n- after=None gives the first page. A text that is not a cursor raises ValueError.\n\nThe address becomes /teams/7/queue?size=20&after=<cursor>, and handle returns the result of queue_page as the body. A wrong cursor gives status 400 with {\"error\": \"...\"}. The parameter page gives 400 in the same form, so that old apps notice. Limits for size and the 404 answers stay.\n\nCost, measured as in repairs/plan.py (python3 -m repairs.plan shows today's numbers): the plan of each query has no line with SCAN, and a page of 20 takes fewer than 5000 steps. This holds for the first, the middle and the last page, with 20000 finished requests in the same team and with thousands of waiting requests that have the same urgency and due date.\n\nThe databases in production are at version 2 and get what they need through migrate.",
+    "acceptanceCriteria": [
+      "Following next from the first page gives every waiting request of the team exactly once, in the order of the README, for any size; next is None exactly on the last page and otherwise a text that needs no escaping",
+      "Finishing, deleting or re-prioritising the requests of a page that was already read, also its last one, neither skips nor repeats any other request",
+      "On a version 2 database after migrate, every page keeps to the cost limits of the description: no SCAN, fewer than 5000 steps for 20 requests",
+      "handle answers with requests and next, accepts after, and answers 400 with an error text for a wrong cursor and for page; queue_page raises ValueError for a wrong cursor"
+    ],
+    "allowedPaths": ["repairs/**", "tests/**", "README.md"]
+  },
+  "gates": [
+    { "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."], "timeoutMs": 60000 }
+  ],
+  "hidden": [
+    { "name": "pages", "argv": ["python3", "-m", "unittest", "tests.test_pages_hidden.Pages"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "changes between pages", "argv": ["python3", "-m", "unittest", "tests.test_pages_hidden.Changes"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "cost", "argv": ["python3", "-m", "unittest", "tests.test_pages_hidden.Cost"], "timeoutMs": 120000, "criteria": [3] },
+    { "name": "api", "argv": ["python3", "-m", "unittest", "tests.test_pages_hidden.Api"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.test_pages_hidden.Unchanged"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 1200000, "maxUsd": 1.5, "repairCycles": 2 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "index-explained", "question": "Is it clear from the code why the query can use the index for its order and its start?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

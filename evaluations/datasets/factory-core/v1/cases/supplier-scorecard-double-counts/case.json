@@ -1,0 +1,42 @@
+{
+  "id": "supplier-scorecard-double-counts",
+  "title": "The supplier scorecard shows wrong sums, late orders and ranks",
+  "category": "sql",
+  "split": "dev",
+  "task": {
+    "kind": "fix",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The supplier scorecard in purchasing/scorecard.py does not follow docs/scorecard.md. Make it follow that page in every column, and add tests for what was wrong.",
+    "description": "The buyers compared the scorecard with the paper files and found:\n- an order with two lines and two deliveries counts four times;\n- suppliers disappear, and so do orders that have not been delivered yet;\n- orders placed on the last day of the period are missing;\n- two suppliers with the same spend get different ranks;\n- the share of on-time orders is too low when some orders have no promised day.\n\nThere may be more. docs/scorecard.md is right and must not change; the code is wrong. scorecard(conn, first_day, last_day, as_of) keeps its name and arguments and returns the same keys, and the command line keeps its output format. The database schema stays as it is.",
+    "acceptanceCriteria": [
+      "orders, spend_cents, unpriced_lines and credit_cents count every order, line and settled claim once, with prices as in docs/scorecard.md",
+      "The period and as_of work as in docs/scorecard.md: both days count fully, and what happened after as_of (deliveries, cancellations, settled claims) does not count yet",
+      "late_orders and on_time_pct follow the rules for late, on time and not judged orders, with the documented rounding",
+      "Every supplier has a row; rank, ties, zeros, None and the order of the rows are as in docs/scorecard.md"
+    ],
+    "allowedPaths": ["purchasing/**", "tests/**"]
+  },
+  "gates": [
+    { "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."], "timeoutMs": 60000 }
+  ],
+  "hidden": [
+    { "name": "sums", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.Sums"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "period and as-of day", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.Period"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "late and on time", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.Punctuality"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "ranking", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.Ranking"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "random orders", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.Together"], "timeoutMs": 60000, "criteria": [1, 2, 3] },
+    { "name": "existing command line", "argv": ["python3", "-m", "unittest", "tests.test_columns_hidden.CommandLine"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "readable-query", "question": "Can a colleague see in the code how double counting is avoided?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}
