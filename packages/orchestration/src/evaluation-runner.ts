@@ -814,6 +814,14 @@ export class EvaluationRunner {
     if (unavailable)
       return { reason: 'infrastructure', detail: redactSecrets(unavailable.result?.error?.message ?? '') };
 
+    // A command that ran leaves evidence; one that blocks without any never started (no container).
+    const notRun = detail.gates.find(
+      (g) =>
+        d.gates.some((command) => command.gate === g.result.gate) &&
+        (g.result.unavailable || (g.result.blocking && !g.result.evidence.length)),
+    );
+    if (notRun) return { reason: 'infrastructure', detail: redactSecrets(notRun.result.summary) };
+
     const transitions = detail.audit.filter((e) => e.type === 'task.transitioned');
     const stateReason = String(transitions.at(-1)?.payload.reason ?? '') || null;
     if (done.state === 'BLOCKED' && stateReason === 'no eligible provider')

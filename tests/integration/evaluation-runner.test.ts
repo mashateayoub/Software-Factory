@@ -658,6 +658,24 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect((await e.store.claimJob('w', 60_000))?.type).toBe('run_evaluation');
   });
 
+  it('does not score a review case whose checks could not run at all', async () => {
+    const datasetsDir = createDataset();
+    const check = { name: 'test', gate: 'D', argv: ['node', '-e', ''], criteria: [] };
+    editCase(datasetsDir, 'review-double', { gates: [check] });
+    const e = createEvaluation({ datasetsDir, docker: '/nonexistent/docker', claude: finds });
+    const run = await e.runner.start(
+      request({
+        cases: ['review-double'],
+        variants: [{ name: 'a', implementer: 'codex', reviewer: 'claude-code' }],
+      }),
+      'owner',
+    );
+    await e.drain();
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result).toMatchObject({ status: 'not_scored', evidence: null });
+    expect(result!.tries[0]).toMatchObject({ reason: 'infrastructure' });
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(
