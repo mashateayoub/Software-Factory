@@ -79,9 +79,12 @@ export function sparkline(points: readonly MetricPoint[], width: number, height:
   if (known.length < 2) return [];
   const values = known.map((p) => p.value);
   const [low, high] = [Math.min(...values), Math.max(...values)];
+  // By date, not by position in the list: time with nothing measured takes its room.
+  const times = known.map((p) => Date.parse(p.from));
+  const [first, last] = [times[0]!, times.at(-1)!];
   return known.map((p, i) => ({
     ...p,
-    x: (i / (known.length - 1)) * width,
+    x: ((times[i]! - first) / (last - first)) * width,
     y: high === low ? height / 2 : height - ((p.value - low) / (high - low)) * height,
   }));
 }

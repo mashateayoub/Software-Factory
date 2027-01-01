@@ -46,12 +46,21 @@ describe('outcome metrics on the dashboard', () => {
     );
   });
   it('draws a trend only from two or more measured points', () => {
-    const at = (value: number | null) => ({ from: '', value, n: 1, tasks: 1 });
+    const at = (value: number | null, day = 1) => ({
+      from: `2026-03-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+      value,
+      n: 1,
+      tasks: 1,
+    });
     expect(sparkline([at(1)], 100, 20)).toEqual([]);
-    expect(sparkline([at(0), at(null), at(10)], 100, 20).map((p) => [p.x, p.y])).toEqual([
+    expect(sparkline([at(0, 1), at(null, 2), at(10, 3)], 100, 20).map((p) => [p.x, p.y])).toEqual([
       [0, 20],
       [100, 0],
     ]);
-    expect(sparkline([at(3), at(3)], 100, 20).map((p) => p.y)).toEqual([10, 10]);
+    expect(sparkline([at(3, 1), at(3, 2)], 100, 20).map((p) => p.y)).toEqual([10, 10]);
+  });
+  it('places a trend point by its date, so a gap looks like a gap', () => {
+    const at = (day: string) => ({ from: `2026-03-${day}T00:00:00.000Z`, value: 1, n: 1, tasks: 1 });
+    expect(sparkline([at('01'), at('02'), at('11')], 100, 20).map((p) => p.x)).toEqual([0, 10, 100]);
   });
 });
