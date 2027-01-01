@@ -39,6 +39,10 @@ Every value comes with `n` (samples) and `tasks` (different tasks). `GET /metric
 
 `project`, `kind` and `risk` pick tasks. `provider`, `model`, `effort`, `mode`, `role` and `prompt` describe executions: a task then belongs to the executions that **implemented** it, unless the filter names a mode, role or prompt. Review metrics belong to whoever **reviewed**. `from` and `to` apply to the time of each sample. Trends use UTC days, weeks (from Monday) or months.
 
+## In the dashboard
+
+The Metrics tab shows the main measures for the chosen project, time range, provider, task kind and risk, each with its trend and sample size. Select a value to list the tasks behind it. A value from fewer than 10 tasks is marked as a small sample, and a cost says when it leaves Codex out. The numbers are those of `GET /metrics/outcomes` for the same filters; the page computes none of its own.
+
 ## What can distort them
 
 - **Few samples.** With a handful of tasks, one task moves a rate a lot. Read `n` first. These numbers are not a comparison of providers or prompts; the benchmark (ADR 0029) is for that.

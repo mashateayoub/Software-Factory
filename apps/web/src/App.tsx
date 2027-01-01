@@ -52,6 +52,7 @@ const DependencyGraph = lazy(() =>
 );
 const ReleasesView = lazy(() => import('./features/Releases').then((m) => ({ default: m.ReleasesView })));
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
+const Metrics = lazy(() => import('./features/Metrics').then((m) => ({ default: m.Metrics })));
 const Specifications = lazy(() =>
   import('./features/Specifications').then((m) => ({ default: m.Specifications })),
 );
@@ -59,7 +60,7 @@ const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ defau
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases';
+type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases' | 'metrics';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -96,7 +97,9 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'specs', 'knowledge', 'releases'].includes(localStorage.getItem(VIEW_KEY) ?? '')
+    (['board', 'graph', 'specs', 'knowledge', 'releases', 'metrics'].includes(
+      localStorage.getItem(VIEW_KEY) ?? '',
+    )
       ? localStorage.getItem(VIEW_KEY)
       : 'board') as View,
   );
@@ -159,6 +162,7 @@ export function App() {
     void refresh(qc, ['tasks', pid]);
     void refresh(qc, ['approvals']);
     void refresh(qc, ['usage', pid]);
+    if (e.type === 'task.transitioned') void refresh(qc, ['metrics']);
     if (/^(?:release|deployment|project)\./.test(e.type)) void refresh(qc, ['delivery', pid]);
     if (e.workflowId && e.type.startsWith('specification.')) {
       void refresh(qc, ['specs', pid]);
@@ -184,12 +188,12 @@ export function App() {
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">
         <div className="flex items-center gap-2 font-semibold">
           <Factory className="size-5" aria-hidden="true" />
           <span>Software Factory</span>
         </div>
-        <Separator orientation="vertical" className="mx-1 h-6!" />
+        <Separator orientation="vertical" className="mx-1 h-6! max-sm:hidden" />
         <Select value={pid ?? undefined} onValueChange={setProjectId}>
           <SelectTrigger className="w-56" aria-label="Project">
             <SelectValue placeholder="Select a project" />
@@ -209,15 +213,28 @@ export function App() {
             setView(v as View);
           }}
         >
-          <TabsList>
-            <TabsTrigger value="board">Board</TabsTrigger>
-            <TabsTrigger value="graph">Dependencies</TabsTrigger>
-            <TabsTrigger value="specs">Specifications</TabsTrigger>
-            <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
-            <TabsTrigger value="releases">Releases</TabsTrigger>
+          <TabsList className="h-auto max-w-full flex-wrap justify-start">
+            <TabsTrigger value="board" aria-controls="view">
+              Board
+            </TabsTrigger>
+            <TabsTrigger value="graph" aria-controls="view">
+              Dependencies
+            </TabsTrigger>
+            <TabsTrigger value="specs" aria-controls="view">
+              Specifications
+            </TabsTrigger>
+            <TabsTrigger value="knowledge" aria-controls="view">
+              Knowledge
+            </TabsTrigger>
+            <TabsTrigger value="releases" aria-controls="view">
+              Releases
+            </TabsTrigger>
+            <TabsTrigger value="metrics" aria-controls="view">
+              Metrics
+            </TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           <BudgetUsage data={usage.data} />
           <LiveStatus status={stream} />
           <Button size="sm" onClick={() => setDialog('new')} disabled={!pid}>
@@ -267,8 +284,14 @@ export function App() {
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px]">
-        <main className="min-h-0 overflow-hidden">
+      <div
+        className={cn(
+          'grid min-h-0 flex-1',
+          // The metrics page is read on its own and uses the whole width, also on a phone.
+          view === 'metrics' ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_320px]',
+        )}
+      >
+        <main id="view" className="min-h-0 overflow-hidden">
           {projects.isLoading ? null : !project ? (
             <EmptyState />
           ) : view === 'board' ? (
@@ -281,6 +304,10 @@ export function App() {
             <Suspense fallback={null}>
               <Specifications projectId={project.id} onOpenTask={openTask} />
             </Suspense>
+          ) : view === 'metrics' ? (
+            <Suspense fallback={null}>
+              <Metrics key={project.id} projects={list} projectId={project.id} onOpenTask={openTask} />
+            </Suspense>
           ) : view === 'releases' ? (
             <Suspense fallback={null}>
               <ReleasesView key={project.id} project={project} />
@@ -291,7 +318,7 @@ export function App() {
             </Suspense>
           )}
         </main>
-        <aside className="min-h-0 border-l bg-muted/20">
+        <aside className={cn('min-h-0 border-l bg-muted/20', view === 'metrics' && 'hidden')}>
           <ScrollArea className="h-full">
             <div className="grid gap-6 p-4">
               <Approvals approvals={pending} tasks={byId} onOpenTask={openTask} />

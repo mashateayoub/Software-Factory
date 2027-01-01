@@ -31,6 +31,7 @@
     "test:e2e": "npm run -s web:build && playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
     "@playwright/test": "^1.65.2",
     "@types/node": "^20.19.43",
     "esbuild": "^0.28.2",
