@@ -332,13 +332,14 @@ export class EvaluationRunner {
       },
       results,
       this.audit('evaluation.started', id, actor, { request, attempts: results.length }),
+      // With the run, not after it: a run without its job would stay queued for ever.
+      {
+        type: 'run_evaluation',
+        subjectId: id,
+        idempotencyKey: `evaluation:${id}`,
+        priority: EVALUATION_PRIORITY,
+      },
     );
-    await this.deps.store.enqueueJob({
-      type: 'run_evaluation',
-      subjectId: id,
-      idempotencyKey: `evaluation:${id}`,
-      priority: EVALUATION_PRIORITY,
-    });
     return run;
   }
 
@@ -635,7 +636,8 @@ export class EvaluationRunner {
         await store.updateEvaluationResult(meter.resultId, { spent: { ...spent, ms: now() } });
         const usdLeft = run.request.budget.usd - used.usd;
         const left = run.request.budget.minutes * MINUTE - ms;
-        // An execution that runs out of the run's time, not its own, was cut short by the budget.
+        // A cap lowered to what the run has left, in money or time, is the run's and not the case's.
+        const capped = usdLeft < (req.maxBudgetUsd ?? Number.POSITIVE_INFINITY);
         const clamped = left < req.timeoutMs;
         const request = {
           ...req,
@@ -646,6 +648,8 @@ export class EvaluationRunner {
         meter.running = { provider, executionId: req.executionId };
         for await (const event of provider.execute(request)) {
           if (event.type === 'completed') {
+            if (capped && event.result.status === 'budget_exhausted')
+              meter.hit = `money: the run's ${run.request.budget.usd} USD ran out`;
             if (clamped && event.result.status === 'timed_out')
               meter.hit = `time: the run's ${run.request.budget.minutes} minutes ran out`;
             const u = event.result.usage;

@@ -1435,8 +1435,10 @@ export class PrismaFactoryStore implements FactoryStore {
     run: EvaluationRunRecord,
     results: EvaluationResultRecord[],
     audit: FactoryEvent,
+    job: Parameters<FactoryStore['createEvaluationRun']>[3],
   ) {
     await this.prisma.$transaction([
+      this.prisma.job.create({ data: { id: randomUUID(), maxAttempts: 3, ...job } }),
       this.prisma.evaluationRun.create({
         data: {
           id: run.id,

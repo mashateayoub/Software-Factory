@@ -630,6 +630,34 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect(result!.tries.map((t) => t.reason)).toEqual(['rate-limited']);
   });
 
+  it('leaves an attempt that the money budget cut short unscored', async () => {
+    const e = createEvaluation({
+      claude: () => ({
+        status: 'budget_exhausted',
+        usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.5 },
+      }),
+    });
+    const run = await e.runner.start(
+      request({
+        cases: ['fix-double'],
+        variants: [{ name: 'a', implementer: 'claude-code' }],
+        budget: { ...BUDGET, usd: 0.5 },
+      }),
+      'owner',
+    );
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.stopReason).toMatch(/money/);
+    expect(progress.scored).toBe(0);
+  });
+
+  it('never stores a run without the job that runs it', async () => {
+    const e = createEvaluation();
+    e.store.enqueueJob = () => Promise.reject(new Error('the connection dropped'));
+    await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    expect((await e.store.claimJob('w', 60_000))?.type).toBe('run_evaluation');
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(
