@@ -573,6 +573,63 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect(await during).toBe(1);
   });
 
+  it('keeps a finished attempt when no allowance is left for the judge', async () => {
+    const datasetsDir = createDataset();
+    editCase(datasetsDir, 'fix-double', { rubric: [{ id: 'q1', question: 'Is it small?' }] });
+    const e = createEvaluation({ datasetsDir });
+    const run = await e.runner.start(
+      request({ cases: ['fix-double'], judge: 'claude-code', budget: { ...BUDGET, executions: 2 } }),
+      'owner',
+    );
+    await e.drain();
+    expect((await e.runner.get(run.id)).progress).toMatchObject({ scored: 1 });
+  });
+
+  it('does not score an attempt whose verification was interrupted', async () => {
+    let interrupt = true;
+    const e = createEvaluation({
+      claude: (req) => {
+        if (req.mode === 'verify' && interrupt) {
+          interrupt = false;
+          return {
+            status: 'failed',
+            error: { code: 'EXECUTION_INTERRUPTED', message: 'shutting down', retryable: true },
+          };
+        }
+        return finds(req);
+      },
+    });
+    const run = await e.runner.start(request({ cases: ['review-double'] }), 'owner');
+    await e.drain();
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result!.tries.map((t) => t.reason)).toEqual(['interrupted']);
+    expect(result!.status).toBe('scored');
+  });
+
+  it('records a usage limit even when another run writes the shared record at the same time', async () => {
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    const e = createEvaluation({
+      codex: () => ({
+        status: 'failed',
+        error: { code: 'PROVIDER_RATE_LIMITED', message: 'limit', retryable: true, retryAt: reset },
+      }),
+    });
+    const save = e.store.saveSetting.bind(e.store);
+    let conflict = true;
+    e.store.saveSetting = async (key, value, version, actor, audit) => {
+      // Another run's write lands between this one's read and write.
+      if (key !== 'models' && conflict) {
+        conflict = false;
+        await save(key, { 'claude-code': reset }, version, actor, audit);
+      }
+      return save(key, value, version, actor, audit);
+    };
+    const run = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.drain();
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result!.tries.map((t) => t.reason)).toEqual(['rate-limited']);
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(

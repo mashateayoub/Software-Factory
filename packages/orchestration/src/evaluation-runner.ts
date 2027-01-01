@@ -499,14 +499,22 @@ export class EvaluationRunner {
   }
 
   private async limit(provider: ProviderId, until: string, runId: string) {
-    const saved = await this.deps.store.getSetting(LIMITS_KEY);
-    await this.deps.store.saveSetting(
-      LIMITS_KEY,
-      { ...(saved?.value as object), [provider]: until },
-      saved?.version ?? 0,
-      ACTOR,
-      this.audit('evaluation.rate_limited', runId, ACTOR, { provider, until }),
-    );
+    // Several runs may be refused at once and share this record: a lost write is read again and redone.
+    for (let attempt = 1; ; attempt++) {
+      const saved = await this.deps.store.getSetting(LIMITS_KEY);
+      try {
+        await this.deps.store.saveSetting(
+          LIMITS_KEY,
+          { ...(saved?.value as object), [provider]: until },
+          saved?.version ?? 0,
+          ACTOR,
+          this.audit('evaluation.rate_limited', runId, ACTOR, { provider, until }),
+        );
+        return;
+      } catch (e) {
+        if ((e as FactoryError).code !== 'INVALID_TRANSITION' || attempt >= 5) throw e;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- one attempt
@@ -795,6 +803,9 @@ export class EvaluationRunner {
       };
     }
     // A login that stopped working says nothing about the configuration either.
+    // An interrupted verification only leaves a finding unverified, and the task goes on.
+    if (failedWith('EXECUTION_INTERRUPTED'))
+      return { reason: 'interrupted', detail: 'an execution was interrupted' };
     const unavailable = failedWith('PROVIDER_UNAVAILABLE') ?? failedWith('PROVIDER_AUTH_FAILED');
     if (unavailable)
       return { reason: 'infrastructure', detail: redactSecrets(unavailable.result?.error?.message ?? '') };
@@ -903,8 +914,12 @@ export class EvaluationRunner {
     };
     // The author of a review case's change is a script, not part of the configuration.
     if (review && !mockOnly) evidence.executions = evidence.executions.filter((e) => e.provider !== 'mock');
-    if (meter.run.request.judge && d.rubric.length)
+    if (meter.run.request.judge && d.rubric.length) {
+      // The work is complete by now: a limit that the judge runs into costs its opinion, not the evidence.
+      const hit = meter.hit;
       evidence.subjective = await this.judge(meter, c, evidence, repo, artifacts);
+      meter.hit = hit;
+    }
     // Cancelled while the hidden checks ran or the judge answered: nothing of it is kept.
     if (await this.cancelled(meter)) return CANCELLED;
     return { evidence: redactDeep(evidence) };
