@@ -841,7 +841,10 @@ export class InMemoryFactoryStore implements FactoryStore {
     run: EvaluationRunRecord,
     results: EvaluationResultRecord[],
     audit: FactoryEvent,
+    job: Parameters<FactoryStore['createEvaluationRun']>[3],
   ) {
+    // Directly, not through the instance: the run and its job are one write.
+    await InMemoryFactoryStore.prototype.enqueueJob.call(this, job);
     this.evaluationRuns.set(run.id, clone(run));
     for (const r of results) this.evaluationResults.set(r.id, clone(r));
     this.audit.push(clone(audit));

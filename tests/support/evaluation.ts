@@ -124,6 +124,8 @@ export function createEvaluation(
     datasetsDir?: string;
     now?: () => number;
     modelSettings?: ModelSettings;
+    /** Run the project's commands in containers, started with this program. */
+    docker?: string;
   } = {},
 ) {
   const store = opts.store ?? new InMemoryFactoryStore();
@@ -145,7 +147,8 @@ export function createEvaluation(
       ...(opts.modelSettings ? { modelSettings: opts.modelSettings } : {}),
     },
     // Our own few lines of code; containers are covered by the sandbox tests.
-    sandbox: 'host',
+    sandbox: opts.docker ? 'container' : 'host',
+    ...(opts.docker ? { docker: opts.docker } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   });
   /** Claim and process jobs as the worker does until the run ends or nothing is due. */

@@ -1414,6 +1414,7 @@ class TaskRun {
         commands: this.project.gates,
         artifactDir: this.artifactDir(cycle),
         sandbox: this.project.sandbox,
+        ...(this.deps.docker ? { docker: this.deps.docker } : {}),
         patch,
         scanners: this.project.scanners,
         acceptedFindings: await this.deps.store.listAcceptedFindings(this.project.id),

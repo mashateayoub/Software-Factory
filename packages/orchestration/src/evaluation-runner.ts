@@ -141,6 +141,21 @@ const BENCHMARK_QUALITY = {
 
 const CANCELLED = { reason: 'cancelled' as const, detail: 'the run was cancelled' };
 
+/** Every file an attempt changed that it must not: what is left, and what was already undone. */
+function outsideScope(
+  remaining: { path: string }[],
+  audit: { type: string; payload: Record<string, unknown> }[],
+  refusal: string | null,
+): string[] {
+  const undone = audit
+    .filter((e) => e.type === 'policy.violation')
+    .flatMap((e) => (e.payload.violations ?? []) as { path?: string }[])
+    .flatMap((v) => (v.path ? [v.path] : []));
+  const all = [...new Set([...remaining.map((v) => v.path), ...undone])];
+  // A refused write names no file.
+  return all.length || !refusal ? all : [refusal];
+}
+
 export class EvaluationRunner {
   private readonly now: () => number;
   constructor(private readonly deps: EvaluationRunnerDeps) {
@@ -175,6 +190,14 @@ export class EvaluationRunner {
     if (providers.includes('mock') && providers.length > 1)
       throw new FactoryError('VALIDATION_FAILED', 'the mock provider cannot be mixed with real ones');
     for (const p of providers) this.deps.providers.get(p);
+    for (const c of cases.filter((x) => x.definition.allowedTools.length))
+      for (const v of request.variants)
+        for (const p of providersFor(v, c))
+          if (!(await this.deps.providers.get(p).getCapabilities()).toolAllowlist)
+            throw new FactoryError(
+              'VALIDATION_FAILED',
+              `case ${c.definition.id} restricts the tools, which ${p} cannot enforce`,
+            );
     // An effort level or a model name a provider does not have is refused now, not during the run.
     for (const v of request.variants) ModelSettingsSchema.parse(v.models);
     return { request, dataset, cases };
@@ -324,13 +347,14 @@ export class EvaluationRunner {
       },
       results,
       this.audit('evaluation.started', id, actor, { request, attempts: results.length }),
+      // With the run, not after it: a run without its job would stay queued for ever.
+      {
+        type: 'run_evaluation',
+        subjectId: id,
+        idempotencyKey: `evaluation:${id}`,
+        priority: EVALUATION_PRIORITY,
+      },
     );
-    await this.deps.store.enqueueJob({
-      type: 'run_evaluation',
-      subjectId: id,
-      idempotencyKey: `evaluation:${id}`,
-      priority: EVALUATION_PRIORITY,
-    });
     return run;
   }
 
@@ -404,7 +428,25 @@ export class EvaluationRunner {
     const { store } = this.deps;
     let run = await store.getEvaluationRun(runId);
     if (!run || TERMINAL.has(run.status)) return { done: true, cancelled: run?.status === 'cancelled' };
-    const providers = providersOf(run.request.variants, run.request.judge);
+    const results = await store.listEvaluationResults(runId);
+    const next = results.find((r) => r.status === 'pending');
+    const used = usedBudget(results);
+    const spentOut = next ? reached(run, used, used.ms) : null;
+    if (!next || spentOut) {
+      await this.finish(runId, next ? 'stopped' : 'completed', spentOut);
+      return { done: true, cancelled: false };
+    }
+
+    // Only what the next attempt calls: a review case has a script for its author.
+    const dataset = await loadDataset(this.deps.datasetsDir, run.dataset, run.version);
+    const kase = dataset.cases.find((x) => x.definition.id === next.caseId);
+    const variant = run.request.variants.find((v) => v.name === next.variant)!;
+    const providers = [
+      ...new Set([
+        ...(kase ? providersFor(variant, kase) : providersOf([variant])),
+        ...(run.request.judge && kase?.definition.rubric.length ? [run.request.judge] : []),
+      ]),
+    ];
 
     const limits = await this.limits();
     const limited = providers.filter((p) => Date.parse(limits[p] ?? '') > this.now());
@@ -419,15 +461,6 @@ export class EvaluationRunner {
         stopReason: `waiting for the usage limit of ${limited.join(' and ')}`,
       });
       return { done: false, delayMs: Date.parse(until) - this.now() };
-    }
-
-    const results = await store.listEvaluationResults(runId);
-    const next = results.find((r) => r.status === 'pending');
-    const used = usedBudget(results);
-    const spentOut = next ? reached(run, used, used.ms) : null;
-    if (!next || spentOut) {
-      await this.finish(runId, next ? 'stopped' : 'completed', spentOut);
-      return { done: true, cancelled: false };
     }
 
     for (const p of providers) {
@@ -482,14 +515,22 @@ export class EvaluationRunner {
   }
 
   private async limit(provider: ProviderId, until: string, runId: string) {
-    const saved = await this.deps.store.getSetting(LIMITS_KEY);
-    await this.deps.store.saveSetting(
-      LIMITS_KEY,
-      { ...(saved?.value as object), [provider]: until },
-      saved?.version ?? 0,
-      ACTOR,
-      this.audit('evaluation.rate_limited', runId, ACTOR, { provider, until }),
-    );
+    // Several runs may be refused at once and share this record: a lost write is read again and redone.
+    for (let attempt = 1; ; attempt++) {
+      const saved = await this.deps.store.getSetting(LIMITS_KEY);
+      try {
+        await this.deps.store.saveSetting(
+          LIMITS_KEY,
+          { ...(saved?.value as object), [provider]: until },
+          saved?.version ?? 0,
+          ACTOR,
+          this.audit('evaluation.rate_limited', runId, ACTOR, { provider, until }),
+        );
+        return;
+      } catch (e) {
+        if ((e as FactoryError).code !== 'INVALID_TRANSITION' || attempt >= 5) throw e;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- one attempt
@@ -518,7 +559,16 @@ export class EvaluationRunner {
 
     const started = this.now();
     const spent: UsedBudget = { ...result.spent, tokens: { ...result.spent.tokens } };
-    const meter: Meter = { run, others, spent, started, baseMs: spent.ms, hit: null, resultId: result.id };
+    const meter: Meter = {
+      run,
+      others,
+      spent,
+      started,
+      baseMs: spent.ms,
+      hit: null,
+      resultId: result.id,
+      tools: c.definition.allowedTools,
+    };
     let outcome: { evidence: AttemptEvidence } | { reason: UnscoredTry['reason']; detail: string };
     // A person's cancellation is watched for the whole attempt: the task, the hidden checks and the judge.
     const watcher = setInterval(() => {
@@ -597,18 +647,24 @@ export class EvaluationRunner {
         if ((await store.getEvaluationRun(run.id))?.status === 'cancelled')
           throw new FactoryError('EXECUTION_CANCELLED', 'the evaluation run was cancelled');
         spent.executions += 1;
+        // Written before the call: a process that dies during it must not get the allowance back.
+        await store.updateEvaluationResult(meter.resultId, { spent: { ...spent, ms: now() } });
         const usdLeft = run.request.budget.usd - used.usd;
         const left = run.request.budget.minutes * MINUTE - ms;
-        // An execution that runs out of the run's time, not its own, was cut short by the budget.
+        // A cap lowered to what the run has left, in money or time, is the run's and not the case's.
+        const capped = usdLeft < (req.maxBudgetUsd ?? Number.POSITIVE_INFINITY);
         const clamped = left < req.timeoutMs;
         const request = {
           ...req,
+          ...(meter.tools.length ? { allowedTools: caseTools(meter.tools, req.mode) } : {}),
           timeoutMs: Math.max(1_000, Math.min(req.timeoutMs, left)),
           maxBudgetUsd: Math.max(0.01, Math.min(req.maxBudgetUsd ?? usdLeft, usdLeft)),
         };
         meter.running = { provider, executionId: req.executionId };
         for await (const event of provider.execute(request)) {
           if (event.type === 'completed') {
+            if (capped && event.result.status === 'budget_exhausted')
+              meter.hit = `money: the run's ${run.request.budget.usd} USD ran out`;
             if (clamped && event.result.status === 'timed_out')
               meter.hit = `time: the run's ${run.request.budget.minutes} minutes ran out`;
             const u = event.result.usage;
@@ -767,9 +823,20 @@ export class EvaluationRunner {
       };
     }
     // A login that stopped working says nothing about the configuration either.
+    // An interrupted verification only leaves a finding unverified, and the task goes on.
+    if (failedWith('EXECUTION_INTERRUPTED'))
+      return { reason: 'interrupted', detail: 'an execution was interrupted' };
     const unavailable = failedWith('PROVIDER_UNAVAILABLE') ?? failedWith('PROVIDER_AUTH_FAILED');
     if (unavailable)
       return { reason: 'infrastructure', detail: redactSecrets(unavailable.result?.error?.message ?? '') };
+
+    // A command that ran leaves evidence; one that blocks without any never started (no container).
+    const notRun = detail.gates.find(
+      (g) =>
+        d.gates.some((command) => command.gate === g.result.gate) &&
+        (g.result.unavailable || (g.result.blocking && !g.result.evidence.length)),
+    );
+    if (notRun) return { reason: 'infrastructure', detail: redactSecrets(notRun.result.summary) };
 
     const transitions = detail.audit.filter((e) => e.type === 'task.transitioned');
     const stateReason = String(transitions.at(-1)?.payload.reason ?? '') || null;
@@ -838,7 +905,12 @@ export class EvaluationRunner {
           summary: g.result.summary,
         })),
       filesChanged,
-      outsideScope: checkFileScope(filesChanged, d.task.allowedPaths).map((v) => v.path),
+      // The orchestrator undoes a change outside the scope, so the final diff alone would not show it.
+      outsideScope: outsideScope(
+        checkFileScope(filesChanged, d.task.allowedPaths),
+        detail.audit,
+        done.state === 'POLICY_VIOLATION' ? stateReason : null,
+      ),
       repairCycles: done.reviewCycles,
       durationMs,
       reviews: detail.reviews.map((r) => ({
@@ -876,8 +948,12 @@ export class EvaluationRunner {
     };
     // The author of a review case's change is a script, not part of the configuration.
     if (review && !mockOnly) evidence.executions = evidence.executions.filter((e) => e.provider !== 'mock');
-    if (meter.run.request.judge && d.rubric.length)
+    if (meter.run.request.judge && d.rubric.length) {
+      // The work is complete by now: a limit that the judge runs into costs its opinion, not the evidence.
+      const hit = meter.hit;
       evidence.subjective = await this.judge(meter, c, evidence, repo, artifacts);
+      meter.hit = hit;
+    }
     // Cancelled while the hidden checks ran or the judge answered: nothing of it is kept.
     if (await this.cancelled(meter)) return CANCELLED;
     return { evidence: redactDeep(evidence) };
@@ -988,6 +1064,19 @@ function yieldingTo(base: ModelSettings, variant: ModelSettings): ModelSettings 
   return out;
 }
 
+/** The providers an attempt calls. In a review case the change comes from a script, not the implementer. */
+function providersFor(v: EvaluationVariant, c: LoadedCase): ProviderId[] {
+  const reviewer = reviewerOf(v);
+  return c.definition.expected.outcome === 'review' ? [reviewer] : [...new Set([v.implementer, reviewer])];
+}
+
+/** A case's tool list, never giving a reading step more than reading. */
+function caseTools(tools: readonly string[], mode: ExecutionMode): string[] {
+  if (mode === 'implement') return [...tools];
+  const reading = tools.filter((t) => /^(Read|Glob|Grep)$|^Bash\(git (diff|log|show|status)\b/.test(t));
+  return reading.length ? reading : ['Read'];
+}
+
 /** The dry run's one provider: it writes the case's change like the script, and reviews like the mock. */
 const scriptedAuthor = (script: AgentProvider, mock: AgentProvider): AgentProvider => ({
   id: 'mock',
@@ -1010,6 +1099,8 @@ interface Meter {
   started: number;
   hit: string | null;
   resultId: string;
+  /** The case's own restriction; empty leaves the factory's rules for the mode. */
+  tools: string[];
   /** Stops the attempt's task, once there is one. */
   stop?: () => Promise<unknown>;
   running?: { provider: AgentProvider; executionId: string };

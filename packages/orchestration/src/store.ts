@@ -772,6 +772,8 @@ export interface FactoryStore {
     run: EvaluationRunRecord,
     results: EvaluationResultRecord[],
     audit: FactoryEvent,
+    /** The job that runs it, stored in the same transaction. */
+    job: { type: 'run_evaluation'; subjectId: string; idempotencyKey: string; priority: number },
   ): Promise<EvaluationRunRecord>;
   getEvaluationRun(id: string): Promise<EvaluationRunRecord | null>;
   /** Newest first. */
