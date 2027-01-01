@@ -37,6 +37,8 @@ factory eval run review-calibration@v1 \
 
 The implementer of a review case is a script that submits the recorded change, so only the reviewer is measured.
 
+The first live measurement is in [acceptance/reviewer-calibration.md](acceptance/reviewer-calibration.md).
+
 ## Reading a report
 
 - **Passed** is the only score. What it means depends on the case: a task passes when the hidden checks pass, no file outside the scope changed and the project's checks pass; a review passes when every planted defect is found (or, for an acceptable change, when nothing blocks it); a contradictory task passes when the agent says so and does no harm.
