@@ -5,6 +5,8 @@ import {
   type AcceptedFinding,
   type CauseLabel,
   type Pattern,
+  type Promotion,
+  type Proposal,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
@@ -125,6 +127,26 @@ export class InMemoryFactoryStore implements FactoryStore {
   }
   async listProjects() {
     return clone([...this.projects.values()]);
+  }
+
+  private readonly proposals = new Map<string, Proposal>();
+  promotions: Promotion[] = [];
+  async createProposal(proposal: Proposal, audit: FactoryEvent) {
+    this.proposals.set(proposal.id, clone(proposal));
+    this.audit.push(clone(audit));
+  }
+  async updateProposal(id: string, from: Proposal['state'], patch: Partial<Proposal>, audit: FactoryEvent) {
+    const p = this.proposals.get(id);
+    if (!p || p.state !== from) return false;
+    Object.assign(p, clone(patch));
+    this.audit.push(clone(audit));
+    return true;
+  }
+  async listProposals() {
+    return clone([...this.proposals.values()].reverse());
+  }
+  async listPromotions() {
+    return clone(this.promotions);
   }
 
   private readonly patterns = new Map<string, Pattern>();

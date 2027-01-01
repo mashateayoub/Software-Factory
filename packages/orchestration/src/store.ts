@@ -40,6 +40,8 @@ import type {
   Quality,
   OperationalPlan,
   Pattern,
+  Promotion,
+  Proposal,
   SourceMaterial,
   TaskKind,
   TaskState,
@@ -748,6 +750,19 @@ export interface FactoryStore {
   /** Recurring problems (#24). Saving replaces the record with the same id. */
   savePatterns(patterns: Pattern[], audit: FactoryEvent): Promise<void>;
   listPatterns(filter?: { projectId?: string }): Promise<Pattern[]>;
+
+  /** Proposed changes to templates (#25). */
+  createProposal(proposal: Proposal, audit: FactoryEvent): Promise<void>;
+  /** False when the proposal is no longer in `from`: someone else moved it. */
+  updateProposal(
+    id: string,
+    from: Proposal['state'],
+    patch: Partial<Proposal>,
+    audit: FactoryEvent,
+  ): Promise<boolean>;
+  /** Newest first. */
+  listProposals(): Promise<Proposal[]>;
+  listPromotions(): Promise<Promotion[]>;
 
   /** What outcome metrics are computed from: small rows without texts, in one shape for every store. */
   outcomeFacts(filter?: { projectId?: string }): Promise<OutcomeFacts>;

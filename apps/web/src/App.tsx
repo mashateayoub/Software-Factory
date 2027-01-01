@@ -54,6 +54,7 @@ const ReleasesView = lazy(() => import('./features/Releases').then((m) => ({ def
 const Knowledge = lazy(() => import('./features/Knowledge').then((m) => ({ default: m.Knowledge })));
 const Metrics = lazy(() => import('./features/Metrics').then((m) => ({ default: m.Metrics })));
 const Benchmarks = lazy(() => import('./features/Benchmarks').then((m) => ({ default: m.Benchmarks })));
+const Improvements = lazy(() => import('./features/Improvements').then((m) => ({ default: m.Improvements })));
 const Specifications = lazy(() =>
   import('./features/Specifications').then((m) => ({ default: m.Specifications })),
 );
@@ -61,7 +62,8 @@ const TaskSheet = lazy(() => import('./features/TaskSheet').then((m) => ({ defau
 
 const PROJECT_KEY = 'factory.project';
 const VIEW_KEY = 'factory.view';
-type View = 'board' | 'graph' | 'specs' | 'knowledge' | 'releases' | 'metrics' | 'benchmarks';
+type View =
+  'board' | 'graph' | 'specs' | 'knowledge' | 'releases' | 'metrics' | 'benchmarks' | 'improvements';
 const taskFromHash = () => /^#task\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 function useTheme() {
@@ -98,7 +100,7 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(taskFromHash());
   const [events, setEvents] = useState<FactoryEvent[]>([]);
   const [view, setView] = useState<View>(
-    (['board', 'graph', 'specs', 'knowledge', 'releases', 'metrics', 'benchmarks'].includes(
+    (['board', 'graph', 'specs', 'knowledge', 'releases', 'metrics', 'benchmarks', 'improvements'].includes(
       localStorage.getItem(VIEW_KEY) ?? '',
     )
       ? localStorage.getItem(VIEW_KEY)
@@ -236,6 +238,9 @@ export function App() {
             <TabsTrigger value="benchmarks" aria-controls="view">
               Benchmarks
             </TabsTrigger>
+            <TabsTrigger value="improvements" aria-controls="view">
+              Improvements
+            </TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
@@ -292,7 +297,7 @@ export function App() {
         className={cn(
           'grid min-h-0 flex-1',
           // Metrics and benchmarks are read on their own and use the whole width, also on a phone.
-          view === 'metrics' || view === 'benchmarks'
+          view === 'metrics' || view === 'benchmarks' || view === 'improvements'
             ? 'grid-cols-[minmax(0,1fr)]'
             : 'grid-cols-[minmax(0,1fr)_320px]',
         )}
@@ -318,6 +323,10 @@ export function App() {
             <Suspense fallback={null}>
               <Benchmarks />
             </Suspense>
+          ) : view === 'improvements' ? (
+            <Suspense fallback={null}>
+              <Improvements key={project.id} projectId={project.id} onOpenTask={openTask} />
+            </Suspense>
           ) : view === 'releases' ? (
             <Suspense fallback={null}>
               <ReleasesView key={project.id} project={project} />
@@ -331,7 +340,7 @@ export function App() {
         <aside
           className={cn(
             'min-h-0 border-l bg-muted/20',
-            (view === 'metrics' || view === 'benchmarks') && 'hidden',
+            (view === 'metrics' || view === 'benchmarks' || view === 'improvements') && 'hidden',
           )}
         >
           <ScrollArea className="h-full">

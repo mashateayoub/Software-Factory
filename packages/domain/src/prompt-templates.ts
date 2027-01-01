@@ -68,6 +68,13 @@ const MODE_TEMPLATES: PromptTemplate[] = [
       'For each item, choose the one cause that its evidence supports: requirement-gap (the task did not say, or contradicted itself), missing-context (the agent was not told something the project knows), wrong-implementation, weak-test (tests missing or proving nothing), over-rated-finding, contrived-input (only an input nobody would send), environment (machine, network, container), provider-error, policy-refusal. Use unclassified when the evidence does not decide it. Your answer is a suggestion a person will see as such.',
   },
   {
+    id: 'analyze.improvement',
+    description: 'What an agent drafting a proposed change to a template is asked',
+    variables: [],
+    content:
+      'Draft one small change to the template below that could prevent the recurring problem described. Return the whole new text of the template, why you expect it to help, which metric should move and by how much, what could go wrong and how to undo it. Never ask an agent to skip, weaken or work around a check, review, approval, budget or policy.',
+  },
+  {
     id: 'mode.specify',
     description: 'What an agent writing a specification document is asked to do',
     variables: [],
@@ -163,7 +170,31 @@ ${SPEC_IDEA}`,
   },
 };
 
+/* Rules the orchestrator follows, versioned like prompts so that a change to one can be proposed,
+   evaluated and rolled back. `RULE_SCHEMAS` says what each may contain. */
+const RULE_TEMPLATES: PromptTemplate[] = [
+  {
+    id: 'rule.context',
+    description: 'How much project knowledge and history an execution is given',
+    variables: [],
+    content: '{"budgetChars":12000}',
+  },
+  {
+    id: 'rule.planning',
+    description: 'From which risk level a task is planned by two providers',
+    variables: [],
+    content: '{"dualFrom":"high"}',
+  },
+  {
+    id: 'rule.routing',
+    description: 'Which provider is tried first to implement each kind of task',
+    variables: [],
+    content: '{"prefer":{}}',
+  },
+];
+
 export const PROMPT_TEMPLATES: readonly PromptTemplate[] = [
+  ...RULE_TEMPLATES,
   ...MODE_TEMPLATES,
   {
     id: 'review.rubric',

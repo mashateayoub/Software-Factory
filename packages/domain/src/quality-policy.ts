@@ -33,10 +33,15 @@ const LEAST_PLANNING: Readonly<Record<RiskLevel, Planning>> = {
 };
 
 /** How a task is planned: `auto` follows its risk, and no choice goes below what an enforced policy needs. */
-export function planningFor(task: { risk: RiskLevel; planning: PlanningMode }, quality: Quality): Planning {
+export function planningFor(
+  task: { risk: RiskLevel; planning: PlanningMode },
+  quality: Quality,
+  dualFrom: 'medium' | 'high' | 'critical' = 'high',
+): Planning {
+  const levels: readonly RiskLevel[] = ['low', 'medium', 'high', 'critical'];
   const chosen =
     task.planning === 'auto'
-      ? task.risk === 'high' || task.risk === 'critical'
+      ? levels.indexOf(task.risk) >= levels.indexOf(dualFrom)
         ? 'dual'
         : 'none'
       : task.planning;

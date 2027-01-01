@@ -20,3 +20,4 @@ export * from './evaluation-scoring.js';
 export * from './evaluation-review.js';
 export * from './evaluation-report.js';
 export * from './patterns.js';
+export * from './improvements.js';

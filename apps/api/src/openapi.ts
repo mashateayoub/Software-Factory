@@ -42,6 +42,11 @@ import {
   PatternAnalysisSchema,
   PatternDismissSchema,
   PatternSchema,
+  ProposalCreateSchema,
+  ProposalDraftRequestSchema,
+  ProposalEditSchema,
+  ProposalRejectSchema,
+  ProposalSchema,
   OutcomeReportSchema,
   TaskCausesSchema,
 } from '@factory/contracts';
@@ -438,6 +443,48 @@ export function openApiDocument() {
     description: 'Dismiss a pattern with a reason; finding it again does not reopen it',
     request: { params: id, body: json(PatternDismissSchema) },
     responses: returns(pattern),
+  });
+  const proposal = returns(ProposalSchema.meta({ id: 'Proposal' }));
+  r.registerPath({
+    method: 'get',
+    path: '/improvements',
+    description: 'Proposed changes to prompts and rules, newest first',
+    responses: returns(z.array(ProposalSchema)),
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements',
+    description: 'Propose a change. A candidate that reaches into a protected area is refused',
+    request: { body: json(ProposalCreateSchema) },
+    responses: proposal,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements/draft',
+    description: 'One agent drafts a proposal for a pattern, read-only; uses quota',
+    request: { body: json(ProposalDraftRequestSchema) },
+    responses: proposal,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/improvements/{id}',
+    description: 'A proposal with its exact diff and the pattern that motivated it',
+    request: { params: id },
+    responses: proposal,
+  });
+  r.registerPath({
+    method: 'patch',
+    path: '/improvements/{id}',
+    description: 'Edit a draft',
+    request: { params: id, body: json(ProposalEditSchema) },
+    responses: proposal,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements/{id}/reject',
+    description: 'Reject with a reason; the same change is recognised if proposed again',
+    request: { params: id, body: json(ProposalRejectSchema) },
+    responses: proposal,
   });
   const taskCauses = returns(TaskCausesSchema.meta({ id: 'TaskCauses' }));
   r.registerPath({

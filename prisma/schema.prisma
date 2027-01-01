@@ -651,3 +651,40 @@ model Pattern {
 
   @@unique([projectId, signature])
 }
+
+/// A proposed change to a prompt or rule template (#25). The candidate lives only here until promotion.
+model ImprovementProposal {
+  id          String   @id @db.Uuid
+  target      String
+  title       String
+  baseVersion Int
+  baseContent String
+  content     String
+  checksum    String
+  patternId   String?  @db.Uuid
+  hypothesis  String
+  metric      String?
+  expected    Json?
+  risks       String
+  rollback    String
+  author      String
+  state       String
+  stateReason String?
+  createdAt   DateTime
+  updatedAt   DateTime
+}
+
+/// A template version from outside the repository that passed evaluation and a person (#27).
+model Promotion {
+  id           String    @id @db.Uuid
+  template     String
+  version      Int
+  checksum     String
+  proposalId   String    @db.Uuid
+  experimentId String    @db.Uuid
+  promotedBy   String
+  promotedAt   DateTime
+  rolledBackAt DateTime?
+
+  @@unique([template, version, proposalId])
+}

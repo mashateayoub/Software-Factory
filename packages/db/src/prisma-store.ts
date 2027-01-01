@@ -12,6 +12,8 @@ import {
   type AcceptedFinding,
   type CauseLabel,
   type Pattern,
+  type Promotion,
+  type Proposal,
   type ExecutionMode,
   type ProviderId,
   type AgentExecutionResult,
@@ -1309,6 +1311,53 @@ export class PrismaFactoryStore implements FactoryStore {
       where: { ownerId_runNumber: { ownerId, runNumber } },
     });
     return row.pins as PromptPins;
+  }
+
+  async createProposal({ createdAt, updatedAt, expected, ...p }: Proposal, audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      this.prisma.improvementProposal.create({
+        data: {
+          ...p,
+          expected: expected ?? Prisma.DbNull,
+          createdAt: new Date(createdAt),
+          updatedAt: new Date(updatedAt),
+        },
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+
+  async updateProposal(id: string, from: Proposal['state'], patch: Partial<Proposal>, audit: FactoryEvent) {
+    const { createdAt: _c, updatedAt, expected, ...p } = patch;
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.improvementProposal.updateMany({
+        where: { id, state: from },
+        data: {
+          ...p,
+          ...(expected !== undefined ? { expected: expected ?? Prisma.DbNull } : {}),
+          ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
+        },
+      });
+      if (count) await tx.auditEvent.create({ data: auditData(audit) });
+      return count > 0;
+    });
+  }
+
+  async listProposals(): Promise<Proposal[]> {
+    const rows = await this.prisma.improvementProposal.findMany({ orderBy: { createdAt: 'desc' } });
+    return rows.map(
+      (r) =>
+        ({ ...r, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() }) as Proposal,
+    );
+  }
+
+  async listPromotions(): Promise<Promotion[]> {
+    const rows = await this.prisma.promotion.findMany({ orderBy: { promotedAt: 'asc' } });
+    return rows.map((r) => ({
+      ...r,
+      promotedAt: r.promotedAt.toISOString(),
+      rolledBackAt: r.rolledBackAt?.toISOString() ?? null,
+    }));
   }
 
   async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
