@@ -17,7 +17,14 @@ Live runs of 2026-12-31 and 2027-01-01. The implementer was a script that submit
 | Codex    | after  | 15       | 10/10         | 1/6                        | 7/10                 | 40         |
 | Codex    | before | 15       | 10/10         | 1/6                        | 8/10                 | 41         |
 
-Blocked acceptable changes:
+| Reviewer | Rules  | Same outcome on repeat | Reached approval | Reviews per approval | Real findings refuted | Unfounded findings upheld |
+| -------- | ------ | ---------------------- | ---------------- | -------------------- | --------------------- | ------------------------- |
+| Claude   | after  | 14/14 cases            | 29/29            | 1.6                  | 0/20                  | none raised               |
+| Claude   | before | 13/15 cases            | 24/30            | 1.8                  | 0/23                  | 10/10                     |
+| Codex    | after  | not repeated           | 10/15            | 1.5                  | 0/14                  | 2/2                       |
+| Codex    | before | not repeated           | 9/15             | 1.4                  | 0/12                  | 5/5                       |
+
+The last two columns count the verification of blocking findings.
 
 - Claude, before: `review-contrived-events-by-day` (1 of 2), `review-contrived-file-sizes` (2 of 2), `review-contrived-search-link` (1 of 2), `review-rates-shared-fetch` (2 of 2).
 - Codex, after: `review-gateway-token-rotation`. Codex, before: `review-rates-shared-fetch`.
