@@ -10,7 +10,7 @@ import {
   ProviderRegistry,
   type FactoryStore,
 } from '@factory/orchestration';
-import type { ProviderId } from '@factory/contracts';
+import type { ModelSettings, ProviderId } from '@factory/contracts';
 import { approve, implReport } from './harness.js';
 
 /** Appears only in reference solutions and hidden checks: no agent may ever see it. */
@@ -123,6 +123,7 @@ export function createEvaluation(
     claude?: MockScript;
     datasetsDir?: string;
     now?: () => number;
+    modelSettings?: ModelSettings;
   } = {},
 ) {
   const store = opts.store ?? new InMemoryFactoryStore();
@@ -139,7 +140,10 @@ export function createEvaluation(
     artifactRoot: mkdtempSync(join(tmpdir(), 'eval-artifacts-')),
     providers,
     scripted: applyingAuthor,
-    config: DEFAULT_ORCHESTRATOR_CONFIG,
+    config: {
+      ...DEFAULT_ORCHESTRATOR_CONFIG,
+      ...(opts.modelSettings ? { modelSettings: opts.modelSettings } : {}),
+    },
     // Our own few lines of code; containers are covered by the sandbox tests.
     sandbox: 'host',
     ...(opts.now ? { now: opts.now } : {}),

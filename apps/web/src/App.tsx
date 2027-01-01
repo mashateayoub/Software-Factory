@@ -303,7 +303,12 @@ export function App() {
         )}
       >
         <main id="view" className="min-h-0 overflow-hidden">
-          {projects.isLoading ? null : !project ? (
+          {view === 'benchmarks' ? (
+            // Evaluation runs belong to no project.
+            <Suspense fallback={null}>
+              <Benchmarks />
+            </Suspense>
+          ) : projects.isLoading ? null : !project ? (
             <EmptyState />
           ) : view === 'board' ? (
             <Board tasks={tasks.data ?? []} selected={taskId} onSelect={openTask} />
@@ -318,10 +323,6 @@ export function App() {
           ) : view === 'metrics' ? (
             <Suspense fallback={null}>
               <Metrics key={project.id} projects={list} projectId={project.id} onOpenTask={openTask} />
-            </Suspense>
-          ) : view === 'benchmarks' ? (
-            <Suspense fallback={null}>
-              <Benchmarks />
             </Suspense>
           ) : view === 'improvements' ? (
             <Suspense fallback={null}>

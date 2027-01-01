@@ -240,8 +240,13 @@ export class ClaudeCodeProvider implements AgentProvider {
     // Implementers get a shell only inside Claude Code's sandbox; without one, no shell at all
     // (the factory's quality gates still run the tests). Read-only modes keep their git read commands.
     const sandboxedShell = !readOnly && this.shellSandbox;
+    // On the host, `Read` rules do not bind the shell (`git diff --no-index` reads any file). Where folders
+    // must stay unread and there is no shell sandbox around it, a read-only execution gets no shell.
+    const openShell = !this.opts.launcher && !!req.policy.deniedPaths?.length;
     const allowed = readOnly
-      ? requested.filter((t) => !WRITE_TOOLS.includes(t.split('(')[0]!))
+      ? requested.filter(
+          (t) => !WRITE_TOOLS.includes(t.split('(')[0]!) && !(openShell && t.split('(')[0] === 'Bash'),
+        )
       : sandboxedShell
         ? requested
         : requested.filter((t) => t.split('(')[0] !== 'Bash');

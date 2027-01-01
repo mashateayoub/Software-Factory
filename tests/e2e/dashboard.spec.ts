@@ -1065,7 +1065,6 @@ test('improvements: a proposal shows its exact change, and a rejected one is rec
   expect(protectedChange.ok()).toBe(false);
   expect((await page.request.post('/improvements', { data: proposal })).ok()).toBe(true);
 
-  await page.goto('/');
   await page.getByRole('tab', { name: 'Improvements' }).click();
   await page.getByRole('button', { name: /Give agents more project knowledge/ }).click();
   await expect(page.getByText('+{"budgetChars":16000}')).toBeVisible();
