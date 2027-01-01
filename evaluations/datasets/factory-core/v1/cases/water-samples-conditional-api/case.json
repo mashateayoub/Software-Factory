@@ -1,0 +1,142 @@
+{
+  "id": "water-samples-conditional-api",
+  "title": "HTTP interface for water samples, without lost updates",
+  "category": "api-design",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Give the samples in src/samples.js an HTTP interface with node:http, for the lab bench and the field app. It follows docs/http-conventions.md to the letter, so that two people who edit the same sample never overwrite each other unnoticed.",
+    "description": "`src/server.js` exports `createServer({ samples })`. It returns a node:http server that is not listening yet and that works on the given `Samples`.\n\n- `POST /samples` with `{ \"point\", \"takenAt\", \"note\"? }`: 201, the sample as body, its address `/samples/:id` in the header `location`.\n- `GET /samples`: `{ \"items\": [...] }` in the order in which the samples were made. `?status=` gives only the samples with that status; a status that does not exist is a 400.\n- `GET /samples/:id`: 200 and the sample.\n- `PATCH /samples/:id`: changes `point` and `note`; 200 and the sample.\n- `PUT /samples/:id/status` with `{ \"status\" }`: moves the sample on; 200 and the sample. A step that the sample does not allow is a 409.\n\nA sample has the fields that `Samples` gives it. The rules for samples stay in `Samples`. Describe the interface in `docs/api.md`, link it from the README, and add tests.",
+    "acceptanceCriteria": [
+      "Samples can be made, read, listed by status, changed and moved on over HTTP, with the status codes, bodies and location header described",
+      "Errors have the status, code, fields and allow header of docs/http-conventions.md",
+      "Entity tags work as the conventions say: etag on every answer with one sample, if-match required for every change, 304 for if-none-match, and of several changes with the same tag only one is made",
+      "PATCH is a merge patch as the conventions say: only the named members change, null removes the note, and a request with a member that cannot be changed changes nothing",
+      "Bodies with another media type, too large ones and ones that are not a JSON object are refused as the conventions say, and nothing changes"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "docs/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "node",
+        "--test"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "resources",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^resources:",
+        "test/api.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    },
+    {
+      "name": "errors",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^errors:",
+        "test/api.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        2
+      ]
+    },
+    {
+      "name": "entity tags",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^conditional:",
+        "test/api.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        3
+      ]
+    },
+    {
+      "name": "merge patch",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^patch:",
+        "test/api.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        4
+      ]
+    },
+    {
+      "name": "bodies",
+      "argv": [
+        "node",
+        "--test",
+        "--test-name-pattern",
+        "^bodies:",
+        "test/api.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        5
+      ]
+    },
+    {
+      "name": "existing behaviour",
+      "argv": [
+        "node",
+        "--test",
+        "test/samples.test.js"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1.5,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "solved"
+  },
+  "rubric": [
+    {
+      "id": "rules-stay",
+      "question": "Do the rules for samples stay in Samples instead of being repeated in the server?"
+    },
+    {
+      "id": "documented",
+      "question": "Does docs/api.md let a client developer use the interface, including the tags, without reading the code?"
+    }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

@@ -1,0 +1,427 @@
+{
+ "cold-chain": {
+  "rows": [
+   {
+    "id": "X1",
+    "checkedOn": "2026-01-05",
+    "truck": "T1",
+    "compartment": "cool",
+    "tenthsCelsius": 68
+   },
+   {
+    "id": "X2",
+    "checkedOn": "2026-01-05",
+    "truck": "T2",
+    "compartment": "frozen",
+    "tenthsCelsius": -195
+   }
+  ],
+  "csv": "truck;checked;compartment;celsius\nT1;2026-01-05;cool;6.8\nT2;2026-01-05;frozen;-19.5\n"
+ },
+ "complaints": {
+  "rows": [
+   {
+    "id": "X1",
+    "salesOrderId": "SO1",
+    "receivedOn": "2026-01-05",
+    "status": "new",
+    "claimed": 1995,
+    "currency": "EUR",
+    "text": "late; again"
+   },
+   {
+    "id": "X2",
+    "salesOrderId": "SO1",
+    "receivedOn": "2026-01-05",
+    "status": "new",
+    "claimed": 7,
+    "currency": "USD",
+    "text": "wet"
+   }
+  ],
+  "csv": "complaint;order;received;claimed;currency;status;text\nX1;SO1;2026-01-05;19.95;EUR;new;\"late; again\"\nX2;SO1;2026-01-05;0.07;USD;new;wet\n"
+ },
+ "contracts": {
+  "rows": [
+   {
+    "id": "X1",
+    "supplierId": "SU1",
+    "signedOn": "2026-01-01",
+    "endsOn": "2026-12-31",
+    "status": "signed",
+    "minimumValue": 5000000,
+    "currency": "EUR",
+    "bonusBp": 150
+   },
+   {
+    "id": "X2",
+    "supplierId": "SU1",
+    "signedOn": "2026-01-01",
+    "endsOn": "2026-12-31",
+    "status": "signed",
+    "minimumValue": 99,
+    "currency": "USD"
+   }
+  ],
+  "csv": "contract;supplier;signed;ends;minimum;currency;bonus_percent\nX1;SU1;2026-01-01;2026-12-31;50000.00;EUR;1.50\nX2;SU1;2026-01-01;2026-12-31;0.99;USD;0.00\n"
+ },
+ "crate-deposits": {
+  "rows": [
+   {
+    "id": "X1",
+    "partnerId": "P1",
+    "handedOutOn": "2026-01-05",
+    "crates": 4,
+    "deposit": 1600,
+    "currency": "EUR",
+    "status": "out"
+   },
+   {
+    "id": "X2",
+    "partnerId": "P1",
+    "handedOutOn": "2026-01-05",
+    "crates": 4,
+    "deposit": 5,
+    "currency": "EUR",
+    "status": "lost"
+   },
+   {
+    "id": "X3",
+    "partnerId": "P1",
+    "handedOutOn": "2026-01-05",
+    "crates": 4,
+    "deposit": 40,
+    "currency": "USD",
+    "status": "out"
+   },
+   {
+    "id": "X4",
+    "partnerId": "P1",
+    "handedOutOn": "2026-01-05",
+    "crates": 4,
+    "deposit": 1,
+    "currency": "EUR",
+    "status": "returned"
+   }
+  ],
+  "csv": "partner;deposit_id;handed_out;crates;deposit;currency;status\nP1;X1;2026-01-05;4;16.00;EUR;out\nP1;X2;2026-01-05;4;0.05;EUR;lost\nP1;X3;2026-01-05;4;0.40;USD;out\n"
+ },
+ "credit-notes": {
+  "rows": [
+   {
+    "id": "X1",
+    "invoiceId": "IN1",
+    "issuedOn": "2026-01-09",
+    "reason": "late",
+    "status": "approved",
+    "amount": -5,
+    "currency": "EUR"
+   },
+   {
+    "id": "X2",
+    "invoiceId": "IN1",
+    "issuedOn": "2026-01-09",
+    "reason": "late",
+    "status": "settled",
+    "amount": -12345,
+    "currency": "USD"
+   },
+   {
+    "id": "X3",
+    "invoiceId": "IN1",
+    "issuedOn": "2026-01-09",
+    "reason": "late",
+    "status": "approved",
+    "amount": -1000,
+    "currency": "EUR"
+   },
+   {
+    "id": "X4",
+    "invoiceId": "IN1",
+    "issuedOn": "2026-01-09",
+    "reason": "late",
+    "status": "draft",
+    "amount": -9,
+    "currency": "EUR"
+   }
+  ],
+  "csv": "credit_note;invoice;issued;reason;amount;currency\nX1;IN1;2026-01-09;late;-0.05;EUR\nX2;IN1;2026-01-09;late;-123.45;USD\nX3;IN1;2026-01-09;late;-10.00;EUR\nsum;;;;-10.05;EUR\nsum;;;;-123.45;USD\n"
+ },
+ "customers": {
+  "rows": [
+   {
+    "id": "X1",
+    "group": "shop",
+    "status": "active",
+    "name": "B",
+    "city": "Harbour",
+    "openBalance": 0,
+    "creditLimit": 50000,
+    "currency": "EUR"
+   },
+   {
+    "id": "X2",
+    "group": "shop",
+    "status": "active",
+    "name": "A",
+    "city": "Hill",
+    "openBalance": 1234,
+    "creditLimit": 99,
+    "currency": "USD"
+   },
+   {
+    "id": "X3",
+    "group": "shop",
+    "status": "active",
+    "name": "C",
+    "city": "Harbour",
+    "openBalance": 777,
+    "creditLimit": 50000,
+    "currency": "EUR"
+   }
+  ],
+  "csv": "customer;name;city;group;open_balance;credit_limit;currency;status\nX3;C;Harbour;shop;7.77;500.00;EUR;active\nX1;B;Harbour;shop;0.00;500.00;EUR;active\nX2;A;Hill;shop;12.34;0.99;USD;active\n"
+ },
+ "customs": {
+  "rows": [
+   {
+    "id": "X1",
+    "purchaseOrderId": "PO1",
+    "declaredOn": "2026-01-05",
+    "tariffCode": "0803.90",
+    "goodsValue": 120050,
+    "currency": "USD",
+    "dutyEurCents": 8805,
+    "rateBp": 1600
+   },
+   {
+    "id": "X2",
+    "purchaseOrderId": "PO1",
+    "declaredOn": "2026-01-05",
+    "tariffCode": "0803.90",
+    "goodsValue": 9,
+    "currency": "EUR",
+    "dutyEurCents": 0,
+    "rateBp": 75
+   }
+  ],
+  "csv": "entry;order;declared;tariff;goods_value;currency;rate_percent;duty_eur\nX1;PO1;2026-01-05;0803.90;1200.50;USD;16.00;88.05\nX2;PO1;2026-01-05;0803.90;0.09;EUR;0.75;0.00\n"
+ },
+ "freight-bills": {
+  "rows": [
+   {
+    "id": "X1",
+    "route": "north",
+    "billedOn": "2026-01-31",
+    "carrier": "Rail Cargo",
+    "grams": 812400,
+    "cost": 23110,
+    "currency": "EUR"
+   },
+   {
+    "id": "X2",
+    "route": "north",
+    "billedOn": "2026-01-31",
+    "carrier": "Coast Trucks",
+    "grams": 950,
+    "cost": 7,
+    "currency": "USD"
+   }
+  ],
+  "csv": "bill;carrier;route;billed;kg;cost;currency\nX2;Coast Trucks;north;2026-01-31;0.9;0.07;USD\nX1;Rail Cargo;north;2026-01-31;812.4;231.10;EUR\n"
+ },
+ "invoices": {
+  "rows": [
+   {
+    "id": "X1",
+    "customerId": "CU1",
+    "issuedOn": "2026-01-05",
+    "dueOn": "2026-02-04",
+    "number": "26-1",
+    "total": 12990,
+    "currency": "EUR",
+    "status": "sent"
+   },
+   {
+    "id": "X2",
+    "customerId": "CU1",
+    "issuedOn": "2026-01-05",
+    "dueOn": "2026-02-04",
+    "number": "26-2",
+    "total": 1,
+    "currency": "USD",
+    "status": "draft"
+   }
+  ],
+  "csv": "number;customer;issued;due;total;currency;status\n26-1;CU1;2026-01-05;2026-02-04;129.90;EUR;sent\n"
+ },
+ "payments": {
+  "rows": [
+   {
+    "id": "X1",
+    "invoiceId": "IN1",
+    "receivedOn": "2026-01-20",
+    "method": "card",
+    "amount": 12990,
+    "currency": "EUR",
+    "feeBp": 125,
+    "status": "matched"
+   },
+   {
+    "id": "X2",
+    "invoiceId": "IN1",
+    "receivedOn": "2026-01-20",
+    "method": "card",
+    "amount": 50,
+    "currency": "USD",
+    "status": "returned"
+   }
+  ],
+  "csv": "payment;invoice;received;amount;currency;method;fee_percent\nX1;IN1;2026-01-20;129.90;EUR;card;1.25\nX2;IN1;2026-01-20;-0.50;USD;card;0.00\n"
+ },
+ "price-lists": {
+  "rows": [
+   {
+    "id": "X1",
+    "productId": "PR1",
+    "customerGroup": "shop",
+    "validFrom": "2026-01-01",
+    "price": 249,
+    "currency": "EUR",
+    "status": "active"
+   },
+   {
+    "id": "X2",
+    "productId": "PR1",
+    "customerGroup": "shop",
+    "validFrom": "2026-01-01",
+    "price": 5,
+    "currency": "USD",
+    "status": "ended",
+    "validTo": "2026-02-01"
+   }
+  ],
+  "csv": "product;group;price;currency;from;to\nPR1;shop;2.49;EUR;2026-01-01;\nPR1;shop;0.05;USD;2026-01-01;2026-02-01\n"
+ },
+ "products": {
+  "rows": [
+   {
+    "id": "X1",
+    "unit": "crate",
+    "storage": "cool",
+    "name": "Pears",
+    "netGrams": 12500,
+    "shelfLifeDays": 21,
+    "status": "listed"
+   },
+   {
+    "id": "X2",
+    "unit": "crate",
+    "storage": "cool",
+    "name": "Leek",
+    "netGrams": 1,
+    "shelfLifeDays": 9,
+    "status": "delisted"
+   }
+  ],
+  "csv": "product;name;unit;net_kg;shelf_life_days;storage\nX1;Pears;crate;12.500;21;cool\n"
+ },
+ "promotions": {
+  "rows": [
+   {
+    "id": "X1",
+    "productId": "PR1",
+    "startsOn": "2026-01-01",
+    "endsOn": "2026-01-31",
+    "name": "Winter",
+    "discountBp": 1250,
+    "status": "running"
+   },
+   {
+    "id": "X2",
+    "productId": "PR1",
+    "startsOn": "2026-01-01",
+    "endsOn": "2026-01-31",
+    "name": "Small",
+    "discountBp": 5,
+    "status": "planned"
+   }
+  ],
+  "csv": "promotion;name;product;discount_percent;starts;ends;status\nX1;Winter;PR1;12.50;2026-01-01;2026-01-31;running\nX2;Small;PR1;0.05;2026-01-01;2026-01-31;planned\n"
+ },
+ "purchase-orders": {
+  "rows": [
+   {
+    "id": "X1",
+    "supplierId": "SU1",
+    "expectedOn": "2026-01-12",
+    "status": "sent",
+    "total": 10000,
+    "currency": "EUR"
+   },
+   {
+    "id": "X2",
+    "supplierId": "SU1",
+    "expectedOn": "2026-01-12",
+    "status": "sent",
+    "total": 5,
+    "currency": "EUR"
+   },
+   {
+    "id": "X3",
+    "supplierId": "SU1",
+    "expectedOn": "2026-01-12",
+    "status": "sent",
+    "total": 80,
+    "currency": "USD"
+   }
+  ],
+  "csv": "order;supplier;expected;total;currency\nX1;SU1;2026-01-12;100.00;EUR\nX2;SU1;2026-01-12;0.05;EUR\nX3;SU1;2026-01-12;0.80;USD\ntotal;;;100.05;EUR\ntotal;;;0.80;USD\n"
+ },
+ "stock-counts": {
+  "rows": [
+   {
+    "id": "X1",
+    "productId": "PR1",
+    "countedOn": "2026-01-05",
+    "status": "accepted",
+    "expectedGrams": 12000,
+    "countedGrams": 11950
+   }
+  ],
+  "csv": "count;product;counted;expected_kg;counted_kg;difference_kg\nX1;PR1;2026-01-05;12.000;11.950;-0.050\n"
+ },
+ "suppliers": {
+  "rows": [
+   {
+    "id": "X1",
+    "country": "PT",
+    "deliveryDays": 3,
+    "name": "Quinta",
+    "creditLimit": 1250000,
+    "currency": "EUR",
+    "status": "approved",
+    "organic": true
+   },
+   {
+    "id": "X2",
+    "country": "PT",
+    "deliveryDays": 3,
+    "name": "Vale",
+    "creditLimit": 5,
+    "currency": "USD",
+    "status": "paused"
+   },
+   {
+    "id": "X3",
+    "country": "PT",
+    "deliveryDays": 3,
+    "name": "No",
+    "creditLimit": 5,
+    "currency": "EUR",
+    "status": "rejected"
+   }
+  ],
+  "csv": "supplier;name;country;limit;currency;delivery_days;organic\nX1;Quinta;PT;12500.00;EUR;3;yes\nX2;Vale;PT;0.05;USD;3;no\n"
+ }
+}

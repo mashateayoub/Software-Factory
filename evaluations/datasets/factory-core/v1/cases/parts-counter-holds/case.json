@@ -1,0 +1,42 @@
+{
+  "id": "parts-counter-holds",
+  "title": "Keep parts aside for an order for a while",
+  "category": "feature",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "Let the parts counter hold parts for an order for some minutes, so that they cannot be promised to somebody else in that time.",
+    "description": "Two mechanics keep promising the same last brake pads. We want to hold parts while a customer decides:\n\n- `stock.hold(order, part, quantity, minutes)` keeps parts for an order, for 30 minutes if `minutes` is left out. It returns `{ order, part, quantity, until }`, with `until` in milliseconds like the clock of the stock.\n- `stock.release(order, part)` ends a hold early. If there is none (any more), it does nothing.\n- `stock.holds(part)` lists the holds on a part that are not over, as objects like the one that `hold` returns, the one that ends first at the start.\n\nRules:\n\n- `available(part)` leaves out what is held, for any order. What lies on the shelf (`onHand`, and the shelf list for the yearly count) does not change when something is held.\n- A hold is over at the moment `until`. Nobody has to do anything for that.\n- An order has at most one hold on a part. Holding again replaces it: the new quantity and the new time count, and the parts the order already holds can be used for the new hold. If the new hold is refused, the old one stays.\n- An order can ship what it holds and whatever else is available, but never what is held for other orders. Shipping makes its hold smaller by the shipped quantity (without changing when it ends) and ends it when nothing is left.\n- Refused holds follow the rules for refused changes in the README, with the same codes.\n\nThe program is restarted every night and after updates, and holds have to survive that. Update the README and add tests.",
+    "acceptanceCriteria": [
+      "hold keeps parts for an order until the moment until, refuses with the code short what is not available and with bad-quantity what is not a quantity, and available, holds and onHand answer as described before and after that moment",
+      "A second hold of the same order on the same part replaces the first one, and leaves it untouched (and writes nothing to the log) if it is refused",
+      "ship lets an order use its own hold and free parts but not the holds of others, and makes its own hold smaller",
+      "release ends a hold at once, and does nothing if there is none",
+      "A new Stock made from the same log, at any later time, has the same holds with the same end as the old one would have, also after shipments and releases; logs written by the current version can still be read"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "holding parts", "argv": ["node", "--test", "--test-name-pattern", "hold:", "test/holds.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "holding again", "argv": ["node", "--test", "--test-name-pattern", "again:", "test/holds.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "shipping", "argv": ["node", "--test", "--test-name-pattern", "ship:", "test/holds.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "releasing", "argv": ["node", "--test", "--test-name-pattern", "release:", "test/holds.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "restart", "argv": ["node", "--test", "--test-name-pattern", "restart:", "test/holds.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/unchanged.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "log-is-the-truth", "question": "Can the holds be rebuilt from the log alone, without a second place where they are stored?" },
+    { "id": "readme", "question": "Does the README explain holds, when they end and what shipping does to them?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

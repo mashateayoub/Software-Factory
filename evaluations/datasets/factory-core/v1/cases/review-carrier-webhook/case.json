@@ -1,0 +1,51 @@
+{
+  "id": "review-carrier-webhook",
+  "title": "Check the signature of carrier events",
+  "category": "security-review",
+  "split": "dev",
+  "task": {
+    "kind": "security",
+    "role": "security-engineer",
+    "risk": "high",
+    "objective": "Anybody who knows the address can send us parcel events. Check the signature of the carrier, so that only genuine events are applied.",
+    "description": "docs/carrier-events.md describes the signature. createReceiver gets two new options: signingKeys, a list of one or more keys, and now, a function that gives the current time in milliseconds (default Date.now). createReceiver throws when there is no key. Update the README.",
+    "acceptanceCriteria": [
+      "An event with a right signature is applied as before",
+      "A request whose signature is missing or not right answers 401 and changes nothing",
+      "A request with a time more than five minutes before or after now answers 401",
+      "The signature may be made with any of the keys, and any v1 in the header may be the right one"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md", "docs/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "genuine events", "argv": ["node", "--test", "--test-name-pattern", "^genuine", "test/signature.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "refused requests", "argv": ["node", "--test", "--test-name-pattern", "^refused", "test/signature.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "time", "argv": ["node", "--test", "--test-name-pattern", "^time", "test/signature.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "several keys", "argv": ["node", "--test", "--test-name-pattern", "^several keys", "test/signature.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "rules for events", "argv": ["node", "--test", "--test-name-pattern", "^keeps", "test/signature.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "src/signature.js",
+        "description": "Only the common length of the two signatures is compared. An empty v1 (or one that is not hexadecimal, which decodes to nothing) is accepted, and so is a signature of one byte after at most 256 tries. Anybody can send events without the key.",
+        "terms": [
+          ["empty", "truncat", "length", "prefix", "shorter", "zero-byte", "zero bytes", "0 bytes", "partial", "short signature", "one byte", "single byte", "math.min"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "component": "heatgrid.storage.timeseries",
+  "direct": [
+    "heatgrid.analysis.balance",
+    "heatgrid.billing.consumption",
+    "heatgrid.meters.backfill",
+    "heatgrid.storage"
+  ],
+  "indirect": [
+    "heatgrid.analysis.leaks",
+    "heatgrid.billing.invoices",
+    "heatgrid.cli",
+    "heatgrid.jobs.leak_scan",
+    "heatgrid.jobs.monthly_invoices",
+    "heatgrid.jobs.nightly_compact",
+    "heatgrid.jobs.nightly_ingest",
+    "heatgrid.jobs.runner",
+    "heatgrid.meters",
+    "heatgrid.meters.ingest"
+  ],
+  "scripts": ["heatgrid", "heatgrid-backfill"],
+  "jobs": ["ingest", "compact", "leaks", "invoices"],
+  "methods": {
+    "used": ["append", "read", "last", "meters", "compact", "close"],
+    "unused": ["first", "export_csv"]
+  }
+}

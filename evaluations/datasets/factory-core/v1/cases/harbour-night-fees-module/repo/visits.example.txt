@@ -1,0 +1,5 @@
+# arrivals of July
+Seeschwalbe;2026-07-04;94;3;EM
+Lotte;2026-07-05;71;8;
+seeschwalbe ;2026-07-19;94;1
+Old Tom;2026-06-30;120;2;E

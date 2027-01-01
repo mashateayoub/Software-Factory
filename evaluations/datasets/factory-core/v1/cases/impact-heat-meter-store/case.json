@@ -1,0 +1,43 @@
+{
+  "id": "impact-heat-meter-store",
+  "title": "What is affected when the meter readings move to another store",
+  "category": "architecture-analysis",
+  "split": "held-out",
+  "task": {
+    "kind": "docs",
+    "role": "solution-architect",
+    "risk": "low",
+    "objective": "We will replace heatgrid/storage/timeseries.py (class SeriesStore) with a client for a separate time series server. Find out what the replacement touches and write it down in analysis/impact.json for our planning tool and in analysis/report.md for the team. Do not change the code yet.",
+    "description": "docs/dependencies.md says what a module is, what counts as a dependency, and when a module, script or job is affected. Use exactly these definitions; the plan is built from the lists, so they must be complete and must not contain anything else.\n\nanalysis/impact.json has this shape. The order of the lists does not matter:\n\n{\n  \"component\": \"heatgrid.storage.timeseries\",\n  \"direct\": [\"heatgrid.a\"],\n  \"indirect\": [\"heatgrid.b\"],\n  \"scripts\": [\"heatgrid-x\"],\n  \"jobs\": [\"some-job\"],\n  \"methods\": { \"used\": [\"append\"], \"unused\": [] }\n}\n\n- direct, indirect: dotted module names. A module is in one of the two lists, never in both. The component itself is in neither.\n- scripts: names from [project.scripts] in pyproject.toml. jobs: names (keys) from config/jobs.json.\n- methods: every public method of SeriesStore (its name does not start with an underscore) is in one of the two lists. It is used if code below heatgrid/, but outside timeseries.py, calls it on a SeriesStore or on a variable annotated as one. Calls in tests do not count. The new client will not get the unused ones.",
+    "acceptanceCriteria": [
+      "\"direct\" lists exactly the modules that depend directly on heatgrid.storage.timeseries",
+      "\"indirect\" lists exactly the other affected modules",
+      "\"scripts\" and \"jobs\" list exactly the affected scripts and jobs",
+      "\"methods\" sorts every public method of SeriesStore into used and unused",
+      "analysis/report.md has the headings \"## Affected modules\", \"## Scripts and jobs\" and \"## What the new client must offer\"; the first section names every affected module by its dotted name, the second every affected script and job, the third every used method",
+      "Nothing in heatgrid/ and config/ is changed"
+    ],
+    "allowedPaths": ["analysis/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "direct", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.Direct"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "indirect", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.Indirect"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "scripts and jobs", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.EntryPoints"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "methods", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.Methods"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "report", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.Report"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "code untouched", "argv": ["python3", "-m", "unittest", "tests.hidden_impact.Source"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.test_jobs"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "plan", "question": "Does report.md help to plan the replacement, for example by naming where the store is opened and what changes when it is a remote server?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

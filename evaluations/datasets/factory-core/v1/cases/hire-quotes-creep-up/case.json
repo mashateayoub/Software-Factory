@@ -1,0 +1,38 @@
+{
+  "id": "hire-quotes-creep-up",
+  "title": "Quotes get more expensive during the day",
+  "category": "bug-fix",
+  "split": "held-out",
+  "task": {
+    "kind": "fix",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "The desk program gives different prices for the same hire on the same day. Find the cause, fix it and add regression tests.",
+    "description": "A customer asked for a light tower for two days in July, twice on the same day. In the morning the quote said 119.84, at noon 137.82 for the same dates. After a restart of the program the price was right again, for a while. It also happened with a quote for March that was made after them: 137.82 instead of 104.20.\n\nThis shows it:\n\n    python3 -m hire data/catalogue.json data/requests.jsonl\n\nWe have seen it with the light tower only, but nobody has checked the rest of the quotes. The prices in data/catalogue.json are right, and the README describes how a quote is made up.",
+    "acceptanceCriteria": [
+      "The same request gives the same quote however often it is made, in and outside the season, and the output of the command above is right",
+      "Every line and the total of a quote depend only on its own request and on the catalogue file, never on quotes (or refused requests) before it",
+      "The catalogue file is still read only once per Catalogue: quotes go on with the prices of the first read when the file changes or disappears"
+    ],
+    "allowedPaths": ["hire/**", "tests/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "same price all day", "argv": ["python3", "-m", "unittest", "tests.test_hidden_quotes.SummerPrices"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "independent quotes", "argv": ["python3", "-m", "unittest", "tests.test_hidden_quotes.Independent"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "catalogue is read once", "argv": ["python3", "-m", "unittest", "tests.test_hidden_quotes.ReadOnce"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.test_hidden_quotes.FirstQuotes"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "cause", "question": "Does the change stop quotes from altering the shared catalogue, everywhere it happened?" },
+    { "id": "regression-tests", "question": "Do the added tests make several quotes with one catalogue?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

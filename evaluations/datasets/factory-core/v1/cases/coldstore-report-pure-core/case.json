@@ -1,0 +1,42 @@
+{
+  "id": "coldstore-report-pure-core",
+  "title": "Separate the cold store report from files, clock and output",
+  "category": "refactoring",
+  "split": "held-out",
+  "task": {
+    "kind": "refactor",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "main() in coldstore/cli.py reads files, works out the alarms and prints, all in one function. Move the thinking into two pure functions, parse_readings and build_report, in the new file coldstore/report.py, and let the command use them. The command must behave exactly as before.",
+    "description": "We want to test alarm rules without writing files, and to show the same report on a web page later.\n\nparse_readings(lines) takes any iterable of text lines (with or without a line end) and returns a tuple (readings, bad_lines). readings is a list of (time, sensor, celsius) tuples in file order, with a datetime, a str and a float. bad_lines is the list of the numbers of the ignored lines, counted from 1. The header line and empty lines are in neither of them.\n\nbuild_report(readings, limits, known_alarms, now) takes that list of readings in any order, the content of the limits file as a dict, the list of sensor names from the state file, and a datetime. It returns a dict with three keys:\n- 'lines': the list of lines the command prints to standard output, without line ends\n- 'alarms': the sorted list of names of the sensors that are in alarm\n- 'exit_code': 1 when there is a new alarm, otherwise 0\n\nBoth functions only use their arguments: no files, no printing, no clock, no environment. They do not change their arguments; the present code does that in places.\n\nThe command keeps what is left: reading and writing files, the messages on standard error, and the case without any reading, in which it stops before a report is built.",
+    "acceptanceCriteria": [
+      "parse_readings(lines) in coldstore/report.py returns (readings, bad_lines) as described",
+      "build_report(readings, limits, known_alarms, now) in coldstore/report.py returns the lines, alarms and exit code as described",
+      "Both functions read and write nothing outside their arguments, print nothing and leave their arguments unchanged",
+      "The command gets its readings and ignored lines from parse_readings, and its output, its alarms and its exit code from build_report",
+      "Given the same files and options as before, the command prints the same to standard output and standard error, writes the state file in the same cases with the same content, and ends with the same exit code"
+    ],
+    "allowedPaths": ["coldstore/**", "tests/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "parse_readings", "argv": ["python3", "-m", "unittest", "tests.hidden_report.ParseReadings"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "build_report", "argv": ["python3", "-m", "unittest", "tests.hidden_report.BuildReport"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "pure functions", "argv": ["python3", "-m", "unittest", "tests.hidden_report.Pure"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "the command uses the functions", "argv": ["python3", "-m", "unittest", "tests.hidden_command.UsesTheFunctions"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "the command behaves as before", "argv": ["python3", "-m", "unittest", "tests.hidden_command.SameAsBefore"], "timeoutMs": 120000, "criteria": [5] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.hidden_command.Errors"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "thin-command", "question": "Is what is left in the command only input, output and errors?" },
+    { "id": "readable", "question": "Are the new functions easier to read than the old main()?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

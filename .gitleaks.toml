@@ -1,0 +1,15 @@
+# The default rules, with one narrow exception.
+[extend]
+useDefault = true
+
+# A dataset manifest lists `"cases/…/auth.js": "<sha256>"`, which looks like a key to the generic rule.
+# The exception needs both: a manifest, and a value that is such a checksum on a line of that shape.
+# It belongs to that one rule (a global exception would skip the whole file).
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Checksums in evaluation dataset manifests"
+condition = "AND"
+regexTarget = "line"
+paths = ['''evaluations/datasets/[^/]+/v\d+/manifest\.json$''']
+regexes = ['''"cases/[^"\n]+": "[0-9a-f]{64}"''']

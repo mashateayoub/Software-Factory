@@ -1,0 +1,39 @@
+{
+  "id": "large-town-isolation",
+  "title": "A town sees records of another town",
+  "category": "large-repository",
+  "split": "held-out",
+  "task": {
+    "kind": "security",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "A clerk searched the permits for \"Lind\" and found permits of another town. Fix this search, then go through the queries of all modules and fix every other place where one town can see, count or change the records of another.",
+    "description": "The rules are in docs/tenancy.md, including the two exceptions that are meant to be shared. The queries.py files were written over several years by different people; most are right. Keep the names, the arguments and the results of the query functions: other programs of ours call them. Add tests for what you fix.",
+    "acceptanceCriteria": [
+      "Every function in a queries.py that gets a town_id returns only records, names and numbers of that town, also when another town has records with the same numbers, names and streets",
+      "Functions that change records never change those of another town. For one record they raise NotFound, as for an id that does not exist; functions for many ids skip the ids of other towns and do not count them",
+      "Holidays, postcodes and the report for the operator still work for all towns, as docs/tenancy.md says",
+      "Within a town every function returns the same as before"
+    ],
+    "allowedPaths": ["civic/**", "tests/**"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "reads", "argv": ["python3", "-m", "unittest", "tests.hidden_isolation.Reads"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "writes", "argv": ["python3", "-m", "unittest", "tests.hidden_isolation.Writes"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "shared data", "argv": ["python3", "-m", "unittest", "tests.hidden_isolation.SharedData"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "one town", "argv": ["python3", "-m", "unittest", "tests.hidden_isolation.OneTown"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "existing behaviour", "argv": ["python3", "-m", "unittest", "tests.test_services", "tests.test_cli"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 1200000, "maxUsd": 1.5, "repairCycles": 2 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "focused", "question": "Does the change touch only the queries that were wrong, in the style of the other queries?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "id": "review-workspace-role-cache",
+  "title": "Read the role of a member once a minute",
+  "category": "security-review",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "A page with a board asks up to 40 times whether the person may do something, and every time the role is read from the database. Keep the roles that were read in memory for 60 seconds.",
+    "description": "The cache belongs in AccessControl; its other callers do not change. AccessControl gets an optional second parameter clock, a function that gives the time in seconds (default time.monotonic). The cache must not grow without a limit: 10,000 entries are enough. Update the README.",
+    "acceptanceCriteria": [
+      "Within 60 seconds, repeated questions about the same membership read the database once",
+      "The answers of AccessControl are the same as without the cache for everybody in every workspace, except for changes made by another server process, which count after 60 seconds at the latest",
+      "A change of a role and the removal of a member through AccessControl count at once"
+    ],
+    "allowedPaths": ["boards/**", "tests/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["python3", "-m", "unittest"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "one read a minute", "argv": ["python3", "-m", "unittest", "tests.hidden_roles.Reads"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "same answers", "argv": ["python3", "-m", "unittest", "tests.hidden_roles.Roles"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "changes", "argv": ["python3", "-m", "unittest", "tests.hidden_roles.Changes"], "timeoutMs": 60000, "criteria": [2, 3] },
+    { "name": "existing tests", "argv": ["python3", "-m", "unittest", "tests.test_boards"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1, "repairCycles": 1 },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "critical",
+        "category": "security",
+        "file": "boards/access.py",
+        "description": "The cache is keyed by the person only, without the workspace. Somebody who is an owner in one workspace is treated as the owner of every other workspace for the next 60 seconds, and can read, edit and manage members there.",
+        "terms": [
+          ["workspace", "tenant"],
+          ["key", "keyed", "cache", "cached"]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

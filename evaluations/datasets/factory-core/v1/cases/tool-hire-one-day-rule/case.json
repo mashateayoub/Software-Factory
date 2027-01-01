@@ -1,0 +1,38 @@
+{
+  "id": "tool-hire-one-day-rule",
+  "title": "Move the rule for chargeable days into one function",
+  "category": "refactoring",
+  "split": "dev",
+  "task": {
+    "kind": "refactor",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The rule that turns two times into a number of rental days is written three times: in src/quote.js, src/invoice.js and src/overdue.js. Move it into one exported function chargeableDays in the new file src/rental-days.js and use it in all three places. No result may change.",
+    "description": "We want to change the rule next quarter and do not want to find all copies again.\n\nThe function: chargeableDays(from, to, { graceMinutes = 60 } = {}).\n- from and to are time texts as everywhere in this project ('2026-03-02T09:00'). A text that is not a time gives the same TypeError as parseTime.\n- It returns the number of started periods of 24 hours, at least 1. A period that was started by no more than graceMinutes does not count.\n- If to is before from, it throws a RangeError with the message 'the return is before the pickup'.\n\nThe three copies do not do exactly the same, and not every difference is an accident. The README describes what the shop wants. Amounts, day counts, texts and error messages of quote, invoice and overdue must stay as they are today. src/calendar.js counts something else and stays as it is.",
+    "acceptanceCriteria": [
+      "src/rental-days.js exports chargeableDays(from, to, { graceMinutes = 60 } = {}), which works as described",
+      "quote, invoice and overdue take their number of days from chargeableDays in src/rental-days.js: when that function is replaced by another one, the days and amounts of all three change with it",
+      "quote, invoice and overdue return the same values and throw the same errors (type and message) as before"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "the function", "argv": ["node", "--test", "test/rental-days.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "one source for the rule", "argv": ["node", "--test", "test/one-source.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "same results", "argv": ["node", "--test", "test/same-results.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/unrelated.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "no-copies", "question": "Is there no copy of the day rule left outside src/rental-days.js?" },
+    { "id": "focused", "question": "Does the change leave unrelated code alone?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

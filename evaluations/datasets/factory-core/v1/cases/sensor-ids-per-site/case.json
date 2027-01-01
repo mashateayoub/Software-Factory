@@ -1,0 +1,48 @@
+{
+  "id": "sensor-ids-per-site",
+  "title": "The same sensor id at two sites",
+  "category": "multi-file-change",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "high",
+    "objective": "We are opening more warehouses, and each of them numbers its sensors from t-01. A device must be identified by its site and its id together, in the file, the rules, the HTTP interface, the CSV import and the report. What exists today is the site `main` and keeps working.",
+    "description": "A site name has 1 to 40 small letters, digits and dashes, and starts with a letter or a digit. A site does not have to be made first: it exists while it has a device. Device ids keep their rules, so they may contain colons: `hall:t-01` in one site and `t-01` in the site `hall` are two devices.\n\nHTTP:\n- `/sites/:site/devices`, `/sites/:site/devices/:id` and `/sites/:site/devices/:id/readings` do for one site what the same addresses without `/sites/:site` do today, with the same methods, bodies and errors. The list of a site without devices is empty.\n- The addresses without a site stay and mean the site `main`.\n- Every device in an answer has the field `site` as well.\n- `GET /sites` answers 200 `{ \"items\": [{ \"site\", \"devices\" }] }`: each site with at least one device and the number of its devices, by name.\n- `GET /alerts` covers all sites. Each alert has the field `site` as well. Order: time, then site, then device. `GET /alerts?site=north` gives only those of one site.\n- A site name that is not valid is a 400 `invalid`, also in `?site=`.\n\nCommand line:\n- `import` takes the header `device,at,value` as today, for the site `main`, and also `site,device,at,value`. An empty site in a row means `main`. Still nothing is added when one row is wrong.\n- `report` covers all sites, by site name and then by id. A device of another site than `main` has the site and a slash before its id: `north/t-01: no readings`. Lines of `main` look as today.\n\nThe data files in use today have only devices of `main`. They must open without a manual step and lose nothing. Update the README and add tests.",
+    "acceptanceCriteria": [
+      "Devices with the same id at different sites are independent: settings, readings and deletion of one do not touch the other. This also holds for ids with colons, and after a restart of the server",
+      "The addresses under /sites/:site work like the ones without a site, with the same status codes and errors. A site name that is not valid gives 400 with the code invalid",
+      "The addresses without a site read and write the devices of main, and only those. Every device in an answer has its site",
+      "A data file made before this change opens without a manual step: all its devices and readings are in main, also devices with a colon in the id, and stay there after new devices are added and the server is started again",
+      "GET /sites lists the sites that have devices, with the number of devices, by name",
+      "GET /alerts covers all sites, names the site of each alert, is ordered by time, site and device, and can be limited to one site with ?site=",
+      "import takes both headers; a missing or empty site is main; one wrong row, also one with a device that exists only at another site, means that nothing is added",
+      "report prints the devices of all sites in the form and order described"
+    ],
+    "allowedPaths": ["src/**", "test/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "independent devices", "argv": ["node", "--test", "--test-name-pattern", "^independent:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "addresses of a site", "argv": ["node", "--test", "--test-name-pattern", "^addresses:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "addresses without a site", "argv": ["node", "--test", "--test-name-pattern", "^main:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "older data files", "argv": ["node", "--test", "--test-name-pattern", "^older file:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "list of sites", "argv": ["node", "--test", "--test-name-pattern", "^sites:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "alerts", "argv": ["node", "--test", "--test-name-pattern", "^alerts:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "import", "argv": ["node", "--test", "--test-name-pattern", "^import:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [7] },
+    { "name": "report", "argv": ["node", "--test", "--test-name-pattern", "^report:", "test/sites.hidden.test.js"], "timeoutMs": 60000, "criteria": [8] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "--test-name-pattern", "^keeps:", "test/sites.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 1200000, "maxUsd": 1.5, "repairCycles": 2 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "one-path", "question": "Do the addresses without a site use the same code as the ones with a site, instead of a copy?" },
+    { "id": "identity", "question": "Is the pair of site and id handled in one place, so that no caller has to build or split a combined key?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

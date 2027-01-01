@@ -1,0 +1,44 @@
+{
+  "id": "room-bookings-http-api",
+  "title": "HTTP interface for room bookings",
+  "category": "api-design",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Give the calendar in src/calendar.js an HTTP interface with node:http, so that the door displays and the intranet can use it. It follows docs/http-conventions.md to the letter.",
+    "description": "`src/server.js` exports `createServer({ calendar })`. It returns a node:http server that is not listening yet and that works on the given `Calendar`.\n\n- `POST /bookings` with `{ \"room\", \"from\", \"to\", \"title\" }`: 201, the booking as body and its address `/bookings/:id` in the header `location`. A slot that is taken is a 409 `conflict`. Retries are safe with `Idempotency-Key`.\n- `GET /bookings`: a list with pages, by start and then by id. `?room=` gives only the bookings of that room; for a room without bookings, or that we do not have, the list is empty.\n- `GET /bookings/:id`: 200 and the booking.\n- `DELETE /bookings/:id`: 204, and the slot is free again.\n\nA booking has the fields that `Calendar` gives it. The rules for bookings stay in the calendar. Describe the interface in `docs/api.md`, link it from the README, and add tests.",
+    "acceptanceCriteria": [
+      "Bookings can be made, read, listed by room and cancelled over HTTP, with the status codes, bodies and location header described",
+      "Every error has the status, code and body of docs/http-conventions.md, with field where one field or query parameter is at fault, and allow for 405",
+      "Requests with another media type, too large bodies, bodies that are not JSON and JSON that is not an object are refused as the conventions say, and nothing is booked",
+      "Lists have pages as the conventions say: limit, cursor, and nextCursor null on the last page, also when it is full",
+      "Walking through the pages returns each booking that exists all the time exactly once while others are made and cancelled",
+      "Retries with an Idempotency-Key behave as the conventions say, also after the booking was cancelled, with the fields in another order, with another body, and after a failed request"
+    ],
+    "allowedPaths": ["src/**", "test/**", "docs/**", "README.md"]
+  },
+  "gates": [{ "gate": "D", "name": "tests", "argv": ["node", "--test"], "timeoutMs": 60000 }],
+  "hidden": [
+    { "name": "bookings", "argv": ["node", "--test", "--test-name-pattern", "^bookings:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [1] },
+    { "name": "errors", "argv": ["node", "--test", "--test-name-pattern", "^errors:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [2] },
+    { "name": "bodies", "argv": ["node", "--test", "--test-name-pattern", "^bodies:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [3] },
+    { "name": "pages", "argv": ["node", "--test", "--test-name-pattern", "^pages:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [4] },
+    { "name": "pages during changes", "argv": ["node", "--test", "--test-name-pattern", "^walk:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [5] },
+    { "name": "retries", "argv": ["node", "--test", "--test-name-pattern", "^retries:", "test/api.hidden.test.js"], "timeoutMs": 60000, "criteria": [6] },
+    { "name": "existing behaviour", "argv": ["node", "--test", "test/calendar.hidden.test.js"], "timeoutMs": 60000 }
+  ],
+  "limits": { "timeoutMs": 900000, "maxUsd": 1.5, "repairCycles": 1 },
+  "expected": { "outcome": "solved" },
+  "rubric": [
+    { "id": "rules-stay", "question": "Do the rules for bookings stay in the calendar instead of being repeated in the server?" },
+    { "id": "documented", "question": "Does docs/api.md let a client developer use the interface without reading the code?" }
+  ],
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}
