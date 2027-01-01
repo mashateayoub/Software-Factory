@@ -516,6 +516,63 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect(progress).toMatchObject({ scored: 0, notScored: 1 });
   });
 
+  const editCase = (datasetsDir: string, id: string, patch: Record<string, unknown>) => {
+    const file = join(datasetsDir, 'tiny', 'v1', 'cases', id, 'case.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...patch }));
+  };
+
+  it('gives an agent only the tools a case allows, and refuses who cannot be held to that', async () => {
+    const datasetsDir = createDataset();
+    editCase(datasetsDir, 'fix-double', { allowedTools: ['Read', 'Edit'] });
+    const e = createEvaluation({ datasetsDir });
+    await e.runner.start(
+      request({ cases: ['fix-double'], variants: [{ name: 'a', implementer: 'claude-code' }] }),
+      'owner',
+    );
+    await e.drain();
+    const tools = (mode: string) =>
+      [...e.claude.requests, ...e.codex.requests].find((r) => r.mode === mode)!.allowedTools;
+    expect(tools('implement')).toEqual(['Read', 'Edit']);
+    expect(tools('review')).toEqual(['Read']);
+
+    const codex = await e.codex.getCapabilities();
+    e.codex.getCapabilities = () => Promise.resolve({ ...codex, toolAllowlist: false });
+    await expect(e.runner.start(request({ cases: ['fix-double'] }), 'owner')).rejects.toThrow(
+      /cannot enforce/,
+    );
+  });
+
+  it('does not wait for an implementer that a review case never calls', async () => {
+    const e = createEvaluation();
+    e.codex.healthCheck = async () => ({
+      provider: 'codex',
+      status: 'unavailable',
+      installed: true,
+      authenticated: false,
+      authMethod: null,
+      version: null,
+      detail: 'signed out',
+      checkedAt: new Date().toISOString(),
+    });
+    const run = await e.runner.start(request({ cases: ['review-double'] }), 'owner');
+    await e.drain();
+    expect((await e.runner.get(run.id)).run.status).toBe('completed');
+  });
+
+  it('counts an execution before it is made, so a crash does not give it back', async () => {
+    let during: Promise<number> | undefined;
+    const e = createEvaluation({
+      codex: (req) => {
+        during ??= e.store.listEvaluationResults(runId).then((r) => r[0]!.spent.executions);
+        return solves(req, 0);
+      },
+    });
+    let runId = '';
+    runId = (await e.runner.start(request({ cases: ['fix-double'] }), 'owner')).id;
+    await e.drain();
+    expect(await during).toBe(1);
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(

@@ -175,6 +175,14 @@ export class EvaluationRunner {
     if (providers.includes('mock') && providers.length > 1)
       throw new FactoryError('VALIDATION_FAILED', 'the mock provider cannot be mixed with real ones');
     for (const p of providers) this.deps.providers.get(p);
+    for (const c of cases.filter((x) => x.definition.allowedTools.length))
+      for (const v of request.variants)
+        for (const p of providersFor(v, c))
+          if (!(await this.deps.providers.get(p).getCapabilities()).toolAllowlist)
+            throw new FactoryError(
+              'VALIDATION_FAILED',
+              `case ${c.definition.id} restricts the tools, which ${p} cannot enforce`,
+            );
     // An effort level or a model name a provider does not have is refused now, not during the run.
     for (const v of request.variants) ModelSettingsSchema.parse(v.models);
     return { request, dataset, cases };
@@ -404,7 +412,25 @@ export class EvaluationRunner {
     const { store } = this.deps;
     let run = await store.getEvaluationRun(runId);
     if (!run || TERMINAL.has(run.status)) return { done: true, cancelled: run?.status === 'cancelled' };
-    const providers = providersOf(run.request.variants, run.request.judge);
+    const results = await store.listEvaluationResults(runId);
+    const next = results.find((r) => r.status === 'pending');
+    const used = usedBudget(results);
+    const spentOut = next ? reached(run, used, used.ms) : null;
+    if (!next || spentOut) {
+      await this.finish(runId, next ? 'stopped' : 'completed', spentOut);
+      return { done: true, cancelled: false };
+    }
+
+    // Only what the next attempt calls: a review case has a script for its author.
+    const dataset = await loadDataset(this.deps.datasetsDir, run.dataset, run.version);
+    const kase = dataset.cases.find((x) => x.definition.id === next.caseId);
+    const variant = run.request.variants.find((v) => v.name === next.variant)!;
+    const providers = [
+      ...new Set([
+        ...(kase ? providersFor(variant, kase) : providersOf([variant])),
+        ...(run.request.judge && kase?.definition.rubric.length ? [run.request.judge] : []),
+      ]),
+    ];
 
     const limits = await this.limits();
     const limited = providers.filter((p) => Date.parse(limits[p] ?? '') > this.now());
@@ -419,15 +445,6 @@ export class EvaluationRunner {
         stopReason: `waiting for the usage limit of ${limited.join(' and ')}`,
       });
       return { done: false, delayMs: Date.parse(until) - this.now() };
-    }
-
-    const results = await store.listEvaluationResults(runId);
-    const next = results.find((r) => r.status === 'pending');
-    const used = usedBudget(results);
-    const spentOut = next ? reached(run, used, used.ms) : null;
-    if (!next || spentOut) {
-      await this.finish(runId, next ? 'stopped' : 'completed', spentOut);
-      return { done: true, cancelled: false };
     }
 
     for (const p of providers) {
@@ -518,7 +535,16 @@ export class EvaluationRunner {
 
     const started = this.now();
     const spent: UsedBudget = { ...result.spent, tokens: { ...result.spent.tokens } };
-    const meter: Meter = { run, others, spent, started, baseMs: spent.ms, hit: null, resultId: result.id };
+    const meter: Meter = {
+      run,
+      others,
+      spent,
+      started,
+      baseMs: spent.ms,
+      hit: null,
+      resultId: result.id,
+      tools: c.definition.allowedTools,
+    };
     let outcome: { evidence: AttemptEvidence } | { reason: UnscoredTry['reason']; detail: string };
     // A person's cancellation is watched for the whole attempt: the task, the hidden checks and the judge.
     const watcher = setInterval(() => {
@@ -597,12 +623,15 @@ export class EvaluationRunner {
         if ((await store.getEvaluationRun(run.id))?.status === 'cancelled')
           throw new FactoryError('EXECUTION_CANCELLED', 'the evaluation run was cancelled');
         spent.executions += 1;
+        // Written before the call: a process that dies during it must not get the allowance back.
+        await store.updateEvaluationResult(meter.resultId, { spent: { ...spent, ms: now() } });
         const usdLeft = run.request.budget.usd - used.usd;
         const left = run.request.budget.minutes * MINUTE - ms;
         // An execution that runs out of the run's time, not its own, was cut short by the budget.
         const clamped = left < req.timeoutMs;
         const request = {
           ...req,
+          ...(meter.tools.length ? { allowedTools: caseTools(meter.tools, req.mode) } : {}),
           timeoutMs: Math.max(1_000, Math.min(req.timeoutMs, left)),
           maxBudgetUsd: Math.max(0.01, Math.min(req.maxBudgetUsd ?? usdLeft, usdLeft)),
         };
@@ -986,6 +1015,19 @@ function yieldingTo(base: ModelSettings, variant: ModelSettings): ModelSettings 
   return out;
 }
 
+/** The providers an attempt calls. In a review case the change comes from a script, not the implementer. */
+function providersFor(v: EvaluationVariant, c: LoadedCase): ProviderId[] {
+  const reviewer = reviewerOf(v);
+  return c.definition.expected.outcome === 'review' ? [reviewer] : [...new Set([v.implementer, reviewer])];
+}
+
+/** A case's tool list, never giving a reading step more than reading. */
+function caseTools(tools: readonly string[], mode: ExecutionMode): string[] {
+  if (mode === 'implement') return [...tools];
+  const reading = tools.filter((t) => /^(Read|Glob|Grep)$|^Bash\(git (diff|log|show|status)\b/.test(t));
+  return reading.length ? reading : ['Read'];
+}
+
 /** The dry run's one provider: it writes the case's change like the script, and reviews like the mock. */
 const scriptedAuthor = (script: AgentProvider, mock: AgentProvider): AgentProvider => ({
   id: 'mock',
@@ -1008,6 +1050,8 @@ interface Meter {
   started: number;
   hit: string | null;
   resultId: string;
+  /** The case's own restriction; empty leaves the factory's rules for the mode. */
+  tools: string[];
   /** Stops the attempt's task, once there is one. */
   stop?: () => Promise<unknown>;
   running?: { provider: AgentProvider; executionId: string };
