@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentExecutionRequest } from '@factory/contracts';
@@ -294,6 +294,108 @@ describe('benchmark runner', () => {
       ['fix-double', false],
       ['review-double', false],
     ]);
+  });
+
+  it('leaves an attempt that the time budget cut short unscored', async () => {
+    let time = Date.now();
+    const datasetsDir = createDataset();
+    // A case that may take longer than the whole run has left, so the run's limit is what stops it.
+    const file = join(datasetsDir, 'tiny', 'v1', 'cases', 'fix-double', 'case.json');
+    const c = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...c, limits: { ...c.limits, timeoutMs: 120_000 } }));
+    const e = createEvaluation({
+      datasetsDir,
+      now: () => time,
+      codex: () => {
+        time += 60_000;
+        return { status: 'timed_out' };
+      },
+    });
+    const run = await e.runner.start(
+      request({ cases: ['fix-double'], budget: { ...BUDGET, minutes: 1 } }),
+      'owner',
+    );
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.status).toBe('stopped');
+    expect(done.stopReason).toMatch(/time/);
+    expect(progress.scored).toBe(0);
+  });
+
+  it('waits when the verification of a finding is refused for a usage limit', async () => {
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    const e = createEvaluation({
+      claude: (req) =>
+        req.mode === 'verify'
+          ? {
+              status: 'failed',
+              error: {
+                code: 'PROVIDER_RATE_LIMITED',
+                message: 'usage limit',
+                retryable: true,
+                retryAt: reset,
+              },
+            }
+          : finds(req),
+    });
+    const run = await e.runner.start(request({ cases: ['review-double'] }), 'owner');
+    await e.drain();
+    await e.runner.step(run.id);
+    const { run: now } = await e.runner.get(run.id);
+    expect(now.status).toBe('paused');
+    expect(Date.parse(now.pausedUntil!)).toBeGreaterThanOrEqual(Date.parse(reset));
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result!.tries.map((t) => t.reason)).toEqual(['rate-limited']);
+  });
+
+  it('does not keep what was being judged when the run was cancelled', async () => {
+    const datasetsDir = createDataset();
+    const file = join(datasetsDir, 'tiny', 'v1', 'cases', 'fix-double', 'case.json');
+    const c = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...c, rubric: [{ id: 'q1', question: 'Is it small?' }] }));
+    let runId = '';
+    const e = createEvaluation({
+      datasetsDir,
+      claude: (req) => {
+        if (req.mode === 'analyze') void e.runner.cancel(runId, 'owner');
+        return solves(req, 0);
+      },
+    });
+    runId = (await e.runner.start(request({ cases: ['fix-double'], judge: 'claude-code' }), 'owner')).id;
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(runId);
+    expect(done.status).toBe('cancelled');
+    expect(progress.scored).toBe(0);
+  });
+
+  it('keeps a relative link as it is in the copy the hidden checks see', async () => {
+    const datasetsDir = createDataset();
+    writeFileSync(
+      join(datasetsDir, 'tiny', 'v1', 'cases', 'fix-double', 'hidden', 'test', 'hidden.test.js'),
+      `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readlinkSync } from 'node:fs';
+test('the link still points beside itself', () => assert.equal(readlinkSync('src/alias.js'), 'double.js'));
+`,
+    );
+    const e = createEvaluation({
+      datasetsDir,
+      codex: (req) => {
+        if (req.mode === 'implement') symlinkSync('double.js', join(req.workspacePath, 'src', 'alias.js'));
+        return solves(req, 0);
+      },
+    });
+    const run = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.drain();
+    const report = await e.runner.report(run.id);
+    expect(report.results[0]!.score!.failures).toEqual([]);
+  });
+
+  it('estimates planning and verification too', async () => {
+    const e = createEvaluation();
+    const { executions } = await e.runner.estimate(request());
+    // fix: implement 1-2, review 1-2, verify 0-2. review case: review 1-2, verify 1 (up to 2).
+    expect(executions).toEqual({ low: 3, expected: 4, high: 10 });
   });
 
   it('calls a difference of a configuration with itself noise', async () => {

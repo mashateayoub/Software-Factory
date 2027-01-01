@@ -23,6 +23,8 @@ import {
 import {
   buildReport,
   inputTokensOf,
+  classifyRisk,
+  planningFor,
   reportMarkdown,
   type EvaluationReport,
   type ReportCase,
@@ -56,6 +58,7 @@ import {
   type FactoryStore,
   type UsedBudget,
 } from './store.js';
+import { nextWait } from './waiting.js';
 
 /*
  * The benchmark runner (ADR 0031). Every attempt is a real run of the orchestrator on a store, a
@@ -131,6 +134,13 @@ function reached(run: EvaluationRunRecord, used: UsedBudget, ms: number): string
   return null;
 }
 
+const BENCHMARK_QUALITY = {
+  ...DEFAULT_QUALITY,
+  risk: { ...DEFAULT_QUALITY.risk, mode: 'advise' as const },
+};
+
+const CANCELLED = { reason: 'cancelled' as const, detail: 'the run was cancelled' };
+
 export class EvaluationRunner {
   private readonly now: () => number;
   constructor(private readonly deps: EvaluationRunnerDeps) {
@@ -191,23 +201,41 @@ export class EvaluationRunner {
       for (const c of cases) {
         const d = c.definition;
         const review = d.expected.outcome === 'review';
-        const steps: Array<[ProviderId, ExecutionMode]> = [
-          ...(review ? [] : [[v.implementer, 'implement'] as [ProviderId, ExecutionMode]]),
-          [reviewerOf(v), 'review'],
-        ];
-        if (request.judge && d.rubric.length) steps.push([request.judge, 'analyze']);
+        const reviewer = reviewerOf(v);
         // One repair cycle costs an implementation, a review and a verification of the findings.
         const worst = 1 + d.limits.repairCycles;
+        // How often each step runs in one attempt: at least, usually and at most.
+        const steps: Array<{ p: ProviderId; mode: ExecutionMode; times: EstimateRange }> = [];
+        const step = (p: ProviderId, mode: ExecutionMode, low: number, expected: number, high: number) =>
+          steps.push({ p, mode, times: { low, expected, high } });
+        if (!review) {
+          const { level } = classifyRisk({ ...d.task, title: d.title, risk: undefined });
+          const planning = planningFor({ risk: level, planning: 'auto' }, BENCHMARK_QUALITY);
+          if (planning !== 'none') step(v.implementer, 'plan', 1, 1, 1);
+          if (planning === 'dual' && reviewer !== v.implementer) step(reviewer, 'plan', 1, 1, 1);
+          step(v.implementer, 'implement', 1, 1, worst);
+        }
+        step(reviewer, 'review', 1, 1, worst);
+        // Only blocking findings are verified, and only by a provider that did not write the change.
+        if (review || reviewer !== v.implementer)
+          step(
+            reviewer,
+            'verify',
+            0,
+            d.expected.outcome === 'review' && d.expected.kind === 'defective' ? 1 : 0,
+            worst,
+          );
+        if (request.judge && d.rubric.length) step(request.judge, 'analyze', 1, 1, 1);
         const n = request.repetitions;
-        for (const [p, mode] of steps) {
+        for (const { p, mode, times } of steps) {
           const seen = await usage(p, mode);
-          executions.low += n;
-          executions.expected += n;
-          executions.high += n * (mode === 'analyze' ? 1 : worst);
+          executions.low += n * times.low;
+          executions.expected += n * times.expected;
+          executions.high += n * times.high;
           const stats = (values: number[]) => ({
-            low: Math.min(...values),
-            expected: values.reduce((a, b) => a + b, 0) / values.length,
-            high: Math.max(...values) * (mode === 'analyze' ? 1 : worst),
+            low: Math.min(...values) * times.low,
+            expected: (values.reduce((a, b) => a + b, 0) / values.length) * times.expected,
+            high: Math.max(...values) * times.high,
           });
           const add = (to: EstimateRange, s: EstimateRange) => {
             to.low += n * s.low;
@@ -215,6 +243,12 @@ export class EvaluationRunner {
             to.high += n * s.high;
           };
           if (!seen.length) {
+            // A step that may not happen at all does not make the whole figure unknown.
+            if (!times.expected) {
+              const note = `no past ${mode} execution of ${p}: the high figure leaves it out`;
+              if (!notes.includes(note)) notes.push(note);
+              continue;
+            }
             tokens[p] = null;
             usdKnown = false;
             msKnown = false;
@@ -486,6 +520,16 @@ export class EvaluationRunner {
     const spent: UsedBudget = { ...result.spent, tokens: { ...result.spent.tokens } };
     const meter: Meter = { run, others, spent, started, baseMs: spent.ms, hit: null, resultId: result.id };
     let outcome: { evidence: AttemptEvidence } | { reason: UnscoredTry['reason']; detail: string };
+    // A person's cancellation is watched for the whole attempt: the task, the hidden checks and the judge.
+    const watcher = setInterval(() => {
+      void this.cancelled(meter)
+        .then(async (yes) => {
+          if (!yes) return;
+          await meter.stop?.();
+          await meter.running?.provider.cancel(meter.running.executionId);
+        })
+        .catch(() => {});
+    }, 2_000);
     try {
       await rm(scratch, { recursive: true, force: true });
       await mkdir(artifacts, { recursive: true });
@@ -502,6 +546,7 @@ export class EvaluationRunner {
         detail: redactSecrets(err.message),
       };
     } finally {
+      clearInterval(watcher);
       await rm(scratch, { recursive: true, force: true });
     }
     spent.ms = meter.baseMs + (this.now() - started);
@@ -549,15 +594,23 @@ export class EvaluationRunner {
           meter.hit = why;
           throw new FactoryError('BUDGET_EXHAUSTED', `the evaluation's limit is reached (${why})`);
         }
+        if ((await store.getEvaluationRun(run.id))?.status === 'cancelled')
+          throw new FactoryError('EXECUTION_CANCELLED', 'the evaluation run was cancelled');
         spent.executions += 1;
         const usdLeft = run.request.budget.usd - used.usd;
+        const left = run.request.budget.minutes * MINUTE - ms;
+        // An execution that runs out of the run's time, not its own, was cut short by the budget.
+        const clamped = left < req.timeoutMs;
         const request = {
           ...req,
-          timeoutMs: Math.max(1_000, Math.min(req.timeoutMs, run.request.budget.minutes * MINUTE - ms)),
+          timeoutMs: Math.max(1_000, Math.min(req.timeoutMs, left)),
           maxBudgetUsd: Math.max(0.01, Math.min(req.maxBudgetUsd ?? usdLeft, usdLeft)),
         };
+        meter.running = { provider, executionId: req.executionId };
         for await (const event of provider.execute(request)) {
           if (event.type === 'completed') {
+            if (clamped && event.result.status === 'timed_out')
+              meter.hit = `time: the run's ${run.request.budget.minutes} minutes ran out`;
             const u = event.result.usage;
             spent.usd += u.costUsd ?? 0;
             spent.tokens[provider.id] =
@@ -655,7 +708,7 @@ export class EvaluationRunner {
         gates: d.gates,
         sandbox,
         // A case brings its own checks; the scanners a real high-risk project needs are not under test.
-        quality: { ...DEFAULT_QUALITY, risk: { ...DEFAULT_QUALITY.risk, mode: 'advise' } },
+        quality: BENCHMARK_QUALITY,
       },
       ACTOR,
     );
@@ -677,28 +730,19 @@ export class EvaluationRunner {
       ACTOR,
     );
 
-    const cancelled = setInterval(() => {
-      void this.deps.store
-        .getEvaluationRun(meter.run.id)
-        .then((r) =>
-          r?.status === 'cancelled' ? orchestrator.cancel(task.id, ACTOR, 'run cancelled') : null,
-        )
-        .catch(() => {});
-    }, 2_000);
+    // The task is known only now; the watcher in `attempt` stops it through this.
+    meter.stop = () => orchestrator.cancel(task.id, ACTOR, 'run cancelled');
     const began = this.now();
-    let done;
-    try {
-      done = await service.runNow(task.id);
-    } finally {
-      clearInterval(cancelled);
-    }
+    const done = await service.runNow(task.id);
     const durationMs = this.now() - began;
-    if ((await this.deps.store.getEvaluationRun(meter.run.id))?.status === 'cancelled')
-      return { reason: 'cancelled', detail: 'the run was cancelled' };
+    if (await this.cancelled(meter)) return CANCELLED;
 
     const detail = await service.taskDetail(task.id);
     const failedWith = (code: string) => detail.executions.find((e) => e.result?.error?.code === code);
-    const limited = done.waiting ?? null;
+    // The task itself waits after most refusals; a refused verification only leaves a finding unverified.
+    const refused = failedWith('PROVIDER_RATE_LIMITED');
+    const limited =
+      done.waiting ?? (refused?.result ? nextWait(refused.provider, refused.result, null) : null);
     if (limited) {
       const tries = (await this.deps.store.listEvaluationResults(meter.run.id))
         .find((r) => r.id === meter.resultId)!
@@ -713,8 +757,6 @@ export class EvaluationRunner {
         detail: `${limited.provider} until ${until}: ${redactSecrets(limited.reason)}`,
       };
     }
-    if (failedWith('PROVIDER_RATE_LIMITED'))
-      return { reason: 'rate-limited', detail: 'the provider refused work because of its usage limit' };
     const unavailable = failedWith('PROVIDER_UNAVAILABLE');
     if (unavailable)
       return { reason: 'infrastructure', detail: redactSecrets(unavailable.result?.error?.message ?? '') };
@@ -746,6 +788,8 @@ export class EvaluationRunner {
       const from = done.worktreePath ?? repo;
       await cp(from, folder, {
         recursive: true,
+        // A relative link stays relative: rewritten, it would point outside the folder the checks see.
+        verbatimSymlinks: true,
         filter: (source) => relative(from, source).split(sep)[0] !== '.git',
       });
       try {
@@ -817,7 +861,13 @@ export class EvaluationRunner {
     if (review && !mockOnly) evidence.executions = evidence.executions.filter((e) => e.provider !== 'mock');
     if (meter.run.request.judge && d.rubric.length)
       evidence.subjective = await this.judge(meter, c, evidence, repo, artifacts);
+    // Cancelled while the hidden checks ran or the judge answered: nothing of it is kept.
+    if (await this.cancelled(meter)) return CANCELLED;
     return { evidence: redactDeep(evidence) };
+  }
+
+  private async cancelled(meter: Meter) {
+    return (await this.deps.store.getEvaluationRun(meter.run.id))?.status === 'cancelled';
   }
 
   private async filesOf(c: LoadedCase, parts: Parameters<typeof assemble>[1]) {
@@ -914,4 +964,7 @@ interface Meter {
   started: number;
   hit: string | null;
   resultId: string;
+  /** Stops the attempt's task, once there is one. */
+  stop?: () => Promise<unknown>;
+  running?: { provider: AgentProvider; executionId: string };
 }
