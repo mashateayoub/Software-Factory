@@ -19,3 +19,4 @@
 17. **Prompts changed on 2026-12-13.** Agents now also get code context, and product managers name sources. Quality and cost of this have not been measured with live providers.
 18. **Services for the gates (ADR 0028)** do not run images that insist on root, are shared by all commands of one run, and cannot be part of a generated Jenkinsfile.
 19. **Symbols, architecture rules and code context** know TypeScript and JavaScript only.
+20. **A dry run with the mock provider cannot review high-risk benchmark cases.** High risk needs an independent reviewer, and a mock-only run has one provider, so those cases end blocked and are reported as failed. A dry run is not a measurement.
