@@ -674,7 +674,7 @@ export class EvaluationRunner {
     const config: OrchestratorConfig = {
       autonomyLevel: this.deps.config.autonomyLevel,
       approvalTtlMs: this.deps.config.approvalTtlMs,
-      ...(this.deps.config.modelSettings ? { modelSettings: this.deps.config.modelSettings } : {}),
+      modelSettings: yieldingTo(this.deps.config.modelSettings ?? {}, models),
       providerPreference: [author],
       reviewerPreference: [reviewer],
       maxRepairCycles: d.limits.repairCycles,
@@ -792,15 +792,25 @@ export class EvaluationRunner {
         verbatimSymlinks: true,
         filter: (source) => relative(from, source).split(sep)[0] !== '.git',
       });
+      // The checks have their own timeouts; the run's time limit ends them too.
+      const used = meter.others.ms + meter.baseMs + (this.now() - meter.started);
+      const deadline = AbortSignal.timeout(Math.max(1, meter.run.request.budget.minutes * MINUTE - used));
       try {
         await assemble(c, ['hidden'], folder);
         hidden = await runHidden(d, folder, `${folder}-out`, {
+          signal: deadline,
           ...(this.deps.sandbox ? { sandbox: this.deps.sandbox } : {}),
           ...(this.deps.docker ? { docker: this.deps.docker } : {}),
         });
+      } catch (e) {
+        if (!deadline.aborted) throw e;
       } finally {
         await rm(folder, { recursive: true, force: true });
         await rm(`${folder}-out`, { recursive: true, force: true });
+      }
+      if (deadline.aborted) {
+        meter.hit = `time: the run's ${meter.run.request.budget.minutes} minutes ran out`;
+        return { reason: 'budget', detail: meter.hit };
       }
     }
 
@@ -934,12 +944,31 @@ export class EvaluationRunner {
         },
         (ev) => appendFile(log, JSON.stringify(redactDeep(ev)) + '\n'),
       );
+      // Optional, but a refusal for a usage limit holds for the attempts that follow.
+      const refused = nextWait(judge, result, null);
+      if (refused) await this.limit(judge, refused.until, meter.run.id);
       const parsed = RubricAnswersSchema.safeParse(result.structuredOutput);
       return parsed.success ? { judge, answers: parsed.data.answers } : null;
     } catch {
       return null;
     }
   }
+}
+
+/**
+ * The environment's settings without what a variant sets itself: a model chosen for one mode would
+ * otherwise win over the variant's, and two variants would run the same model.
+ */
+function yieldingTo(base: ModelSettings, variant: ModelSettings): ModelSettings {
+  const out = structuredClone(base);
+  for (const provider of ['codex', 'claude-code'] as const) {
+    const chosen = variant[provider];
+    for (const mode of Object.values(out[provider]?.modes ?? {})) {
+      if (chosen?.model) delete mode.model;
+      if (chosen?.effort) delete mode.effort;
+    }
+  }
+  return out;
 }
 
 /** The dry run's one provider: it writes the case's change like the script, and reviews like the mock. */

@@ -398,6 +398,76 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect(executions).toEqual({ low: 3, expected: 4, high: 10 });
   });
 
+  it('does not score an attempt whose hidden checks the time budget cut short', async () => {
+    let time = Date.now();
+    const e = createEvaluation({
+      now: () => time,
+      codex: (req) => {
+        time += 59_990;
+        return solves(req, 0);
+      },
+      claude: (req) => solves(req, 0),
+    });
+    const run = await e.runner.start(
+      request({
+        variants: [{ name: 'alone', implementer: 'codex', reviewer: 'codex' }],
+        cases: ['fix-double'],
+        budget: { ...BUDGET, minutes: 1 },
+      }),
+      'owner',
+    );
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.stopReason).toMatch(/time/);
+    expect(progress.scored).toBe(0);
+  });
+
+  it('holds back a provider whose judging was refused for a usage limit', async () => {
+    const datasetsDir = createDataset();
+    const file = join(datasetsDir, 'tiny', 'v1', 'cases', 'fix-double', 'case.json');
+    const c = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...c, rubric: [{ id: 'q1', question: 'Is it small?' }] }));
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    const e = createEvaluation({
+      datasetsDir,
+      claude: (req) =>
+        req.mode === 'analyze'
+          ? {
+              status: 'failed',
+              error: { code: 'PROVIDER_RATE_LIMITED', message: 'limit', retryable: true, retryAt: reset },
+            }
+          : solves(req, 0),
+    });
+    const run = await e.runner.start(
+      request({ cases: ['fix-double'], repetitions: 2, judge: 'claude-code' }),
+      'owner',
+    );
+    await e.drain();
+    const { progress } = await e.runner.get(run.id);
+    // Judging is optional: the attempt stands. The next one waits for the reset.
+    expect(progress).toMatchObject({ scored: 1, pending: 1 });
+    await e.runner.step(run.id);
+    expect((await e.runner.get(run.id)).run.status).toBe('paused');
+  });
+
+  it('gives a variant the model it asks for, whatever the environment sets for one mode', async () => {
+    const e = createEvaluation({
+      modelSettings: { codex: { modes: { implement: { model: 'from-env', effort: 'low' } } } },
+    });
+    const run = await e.runner.start(
+      request({
+        cases: ['fix-double'],
+        variants: [{ name: 'a', implementer: 'codex', models: { codex: { model: 'asked-for' } } }],
+      }),
+      'owner',
+    );
+    await e.drain();
+    const implement = e.codex.requests.find((r) => r.mode === 'implement')!;
+    // The effort the variant left unset is still the environment's.
+    expect(implement).toMatchObject({ model: 'asked-for', effort: 'low' });
+    expect((await e.runner.get(run.id)).run.status).toBe('completed');
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(
