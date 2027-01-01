@@ -194,6 +194,17 @@ describe('the committed datasets', async () => {
       const dataset = await loadDataset(committed, name, version);
       expect(dataset.cases.length).toBeGreaterThan(0);
       if (existsSync(join(dataset.dir, 'manifest.json'))) expect(dataset.manifest).not.toBeNull();
-      expect(await validateDataset(dataset, { sandbox: 'host', concurrency: 6 })).toEqual([]);
-    }, 600_000);
+    });
+
+  // Runs every case's checks against its starting and reference files. ci/run-ci.sh leaves this
+  // out on a branch that changes nothing the result depends on.
+  for (const { name, version } of await listDatasets(committed))
+    it.skipIf(process.env.FACTORY_SKIP_DATASET_CHECK === '1')(
+      `${name}@${version}: every case holds`,
+      async () => {
+        const dataset = await loadDataset(committed, name, version);
+        expect(await validateDataset(dataset, { sandbox: 'host', concurrency: 6 })).toEqual([]);
+      },
+      600_000,
+    );
 });

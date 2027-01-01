@@ -90,7 +90,7 @@ test('a task that waits for a usage limit says so, and a person can try it now',
   await expect(sheet.getByText(/planning changed from auto to none/)).toBeVisible();
 
   await sheet.getByRole('button', { name: 'Run' }).click();
-  await expect(sheet.getByText(/Waiting for .+ until \d.*It continues by itself/)).toBeVisible();
+  await expect(sheet.getByText(/Waiting for .+ until .*\d{2}:\d{2}\. It continues by itself/)).toBeVisible();
   await expect(card(page, 'In progress', 'Waits for a usage limit')).toContainText('Waiting for');
   await expect(sheet.getByRole('combobox', { name: 'Planning' })).toHaveCount(0);
 

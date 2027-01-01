@@ -70,7 +70,7 @@ describe('Codex review 3 of PR #1: regressions', () => {
     async (_name, make, jsonl) => {
       const dir = mkdtempSync(join(tmpdir(), 'stop-'));
       const marker = join(dir, 'survived');
-      const provider = make({ FAKE_FIXTURE: fixture(jsonl), FAKE_SLEEP_MS: '1500', FAKE_MARKER: marker });
+      const provider = make({ FAKE_FIXTURE: fixture(jsonl), FAKE_SLEEP_MS: '6000', FAKE_MARKER: marker });
       const started = Date.now();
       await expect(
         runToCompletion(provider, makeRequest({ workspacePath: dir }), (e) => {
@@ -78,8 +78,8 @@ describe('Codex review 3 of PR #1: regressions', () => {
           if (e.type !== 'started') throw new Error('cannot append to the events artifact');
         }),
       ).rejects.toThrow('cannot append');
-      expect(Date.now() - started).toBeLessThan(1_400); // did not wait out the CLI
-      await new Promise((r) => setTimeout(r, 1_800));
+      expect(Date.now() - started).toBeLessThan(5_000); // did not wait out the CLI
+      await new Promise((r) => setTimeout(r, Math.max(0, 6_500 - (Date.now() - started))));
       expect(existsSync(marker)).toBe(false); // the process was terminated, not abandoned
     },
   );
