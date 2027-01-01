@@ -647,6 +647,18 @@ export class InsightsController {
   outcomeTasks(@Param('metric') metric: string, @Query() query: unknown) {
     return this.c.insights.outcomeTasks(metric, query);
   }
+  @Get('patterns')
+  patterns(@Query('project') project?: string) {
+    return this.c.insights.patterns(project);
+  }
+  @Post('patterns/analyze')
+  analyzePatterns(@Body() body: unknown, @Headers() h: H) {
+    return this.c.insights.analyzePatterns(body, actorOf(h));
+  }
+  @Post('patterns/:id/dismiss')
+  dismissPattern(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.insights.dismissPattern(id, body, actorOf(h));
+  }
   @Get('tasks/:id/causes')
   causes(@Param('id') id: string) {
     return this.c.insights.causes(id);

@@ -11,6 +11,7 @@ import {
   SchedulingSchema,
   type AcceptedFinding,
   type CauseLabel,
+  type Pattern,
   type ExecutionMode,
   type ProviderId,
   type AgentExecutionResult,
@@ -1308,6 +1309,27 @@ export class PrismaFactoryStore implements FactoryStore {
       where: { ownerId_runNumber: { ownerId, runNumber } },
     });
     return row.pins as PromptPins;
+  }
+
+  async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      ...patterns.map(({ firstSeenAt, lastSeenAt, ...p }) => {
+        const data = { ...p, firstSeenAt: new Date(firstSeenAt), lastSeenAt: new Date(lastSeenAt) };
+        return this.prisma.pattern.upsert({ where: { id: p.id }, create: data, update: data });
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async listPatterns(filter: { projectId?: string } = {}): Promise<Pattern[]> {
+    const rows = await this.prisma.pattern.findMany({ where: filter, orderBy: { firstSeenAt: 'asc' } });
+    return rows.map(
+      (r) =>
+        ({
+          ...r,
+          firstSeenAt: r.firstSeenAt.toISOString(),
+          lastSeenAt: r.lastSeenAt.toISOString(),
+        }) as Pattern,
+    );
   }
 
   async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {

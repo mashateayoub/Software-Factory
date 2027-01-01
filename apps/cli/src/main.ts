@@ -1691,6 +1691,44 @@ program
     });
   });
 
+const patterns = program.command('patterns').description('Problems that come back across tasks');
+const printPatterns = (list: Json[]) =>
+  out(list, () => {
+    if (!list.length) return console.log('No patterns.');
+    for (const p of list) {
+      console.log(`\n${p.title} [${p.detector}, ${p.confidence} confidence, ${p.status}]\n  ${p.summary}`);
+      const price = p.size.costUsd === null ? 'no price reported' : `$${p.size.costUsd.toFixed(2)} reported`;
+      console.log(`  ${p.size.tasks} tasks, ${p.size.executions} executions, ${price}  (${p.id})`);
+      if (p.dismissReason) console.log(`  dismissed by ${p.dismissedBy}: ${p.dismissReason}`);
+    }
+  });
+patterns
+  .command('list')
+  .option('--project <id>')
+  .action(async (o) => {
+    const q = o.project ? `?project=${encodeURIComponent(o.project)}` : '';
+    printPatterns(await client().get<Json[]>(`/patterns${q}`));
+  });
+patterns
+  .command('analyze')
+  .description('Look for recurring problems now; no agent is asked and no quota is used')
+  .option('--project <id>')
+  .option('--days <n>', 'only tasks created in this many days')
+  .action(async (o) => {
+    const body = {
+      ...(o.project ? { project: o.project } : {}),
+      ...(o.days ? { days: Number(o.days) } : {}),
+    };
+    printPatterns(await client().post<Json[]>('/patterns/analyze', body));
+  });
+patterns
+  .command('dismiss <id>')
+  .requiredOption('--reason <text>', 'why this is not worth acting on')
+  .action(async (id: string, o) => {
+    await client().post<Json>(`/patterns/${encodeURIComponent(id)}/dismiss`, { reason: o.reason });
+    console.log('Dismissed.');
+  });
+
 const causes = program.command('causes').description('Why a task failed or was sent back');
 const causesPath = (taskId: string) => `/tasks/${encodeURIComponent(taskId)}/causes`;
 const printCauses = (r: Json) =>

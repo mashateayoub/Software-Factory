@@ -39,6 +39,7 @@ import type {
   Scanners,
   Quality,
   OperationalPlan,
+  Pattern,
   SourceMaterial,
   TaskKind,
   TaskState,
@@ -743,6 +744,10 @@ export interface FactoryStore {
   /** Corrections and suggestions about causes, oldest first. They are only ever added. */
   addCauseLabels(labels: CauseLabel[], audit: FactoryEvent): Promise<void>;
   listCauseLabels(taskId: string): Promise<CauseLabel[]>;
+
+  /** Recurring problems (#24). Saving replaces the record with the same id. */
+  savePatterns(patterns: Pattern[], audit: FactoryEvent): Promise<void>;
+  listPatterns(filter?: { projectId?: string }): Promise<Pattern[]>;
 
   /** What outcome metrics are computed from: small rows without texts, in one shape for every store. */
   outcomeFacts(filter?: { projectId?: string }): Promise<OutcomeFacts>;

@@ -267,4 +267,38 @@ describe.each(stores)('insights on %s', (_name, store) => {
     await insights.suggestCauses(task.id, 'alice');
     expect(asked).toHaveLength(1);
   }, 60_000);
+
+  it('reports a recurring problem once, keeps it dismissed, and links its tasks', async () => {
+    let reviews = 0;
+    const h = await createHarness({
+      store: store(),
+      implement: writes,
+      // Every task is sent back once for the same kind of defect.
+      review: (req) => ({
+        structuredOutput: reviews++ % 2 === 0 ? changesRequired() : approve(req.acceptanceCriteria),
+      }),
+    });
+    const ids: string[] = [];
+    for (const key of ['TASK-001', 'TASK-002']) {
+      const task = await h.service.createTask({ ...multiplyTask(h.projectId), key }, 'test');
+      await h.service.runNow(task.id);
+      ids.push(task.id);
+      // Closed without merging, so the next task may work on the same file.
+      const [approval] = (await h.service.taskDetail(task.id)).approvals;
+      await h.service.decideApproval(approval!.id, 'reject', 'alice', 'not wanted');
+    }
+    const insights = insightsFor(h);
+    const first = await insights.analyzePatterns({ project: h.projectId }, 'alice');
+    const p = first[0]!;
+    expect(p.taskIds).toEqual([...ids].sort());
+
+    await insights.dismissPattern(p.id, { reason: 'known and accepted' }, 'alice');
+    const again = await insights.analyzePatterns({ project: h.projectId }, 'scheduler');
+    expect(again.find((x) => x.id === p.id)).toMatchObject({
+      status: 'dismissed',
+      dismissReason: 'known and accepted',
+      firstSeenAt: p.firstSeenAt,
+    });
+    expect(await insights.patterns(h.projectId)).toHaveLength(first.length);
+  }, 60_000);
 });

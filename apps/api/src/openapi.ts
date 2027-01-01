@@ -39,6 +39,9 @@ import {
   MetricIdSchema,
   MetricTasksSchema,
   OutcomeQuerySchema,
+  PatternAnalysisSchema,
+  PatternDismissSchema,
+  PatternSchema,
   OutcomeReportSchema,
   TaskCausesSchema,
 } from '@factory/contracts';
@@ -413,6 +416,28 @@ export function openApiDocument() {
     description: 'The tasks behind one metric value',
     request: { params: z.object({ metric: MetricIdSchema }), query: MetricFilterSchema },
     responses: returns(MetricTasksSchema.meta({ id: 'MetricTasks' })),
+  });
+  const pattern = PatternSchema.meta({ id: 'Pattern' });
+  r.registerPath({
+    method: 'get',
+    path: '/patterns',
+    description: 'Problems that come back across tasks, open ones first',
+    request: { query: z.object({ project: z.string().optional() }) },
+    responses: returns(z.array(pattern)),
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/patterns/analyze',
+    description: 'Look for recurring problems now; no agent is asked and no quota is used',
+    request: { body: json(PatternAnalysisSchema) },
+    responses: returns(z.array(pattern)),
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/patterns/{id}/dismiss',
+    description: 'Dismiss a pattern with a reason; finding it again does not reopen it',
+    request: { params: id, body: json(PatternDismissSchema) },
+    responses: returns(pattern),
   });
   const taskCauses = returns(TaskCausesSchema.meta({ id: 'TaskCauses' }));
   r.registerPath({

@@ -631,3 +631,23 @@ model EvaluationResult {
 
   @@unique([runId, position])
 }
+
+/// A problem that came back across tasks (#24). Found again, it updates the same row.
+model Pattern {
+  id            String   @id @db.Uuid
+  projectId     String   @db.Uuid
+  detector      String
+  signature     String
+  title         String
+  summary       String
+  taskIds       String[]
+  size          Json
+  confidence    String
+  status        String
+  dismissedBy   String?
+  dismissReason String?
+  firstSeenAt   DateTime
+  lastSeenAt    DateTime
+
+  @@unique([projectId, signature])
+}

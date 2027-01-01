@@ -62,3 +62,23 @@ Each failed blocking check, blocking finding and failure of a task gets one caus
 - **A problem several reviews reported** is one thread; a cause seen in more than one review or check run is shown as recurring.
 - **A person can correct a cause** (`factory causes set <task> <item> <cause> --note …`). The rule's answer and earlier corrections stay on record.
 - **`factory causes suggest <task>`** asks one agent about the `unclassified` items only. It uses quota, works read-only in an empty folder, and its answers are marked as suggestions.
+
+## Recurring problems
+
+The factory looks across tasks for what keeps coming back: once a day, and on request (`factory patterns analyze [--project <id>] [--days <n>]`, then `factory patterns list`). It reads its own records, asks no agent and uses no quota. `FACTORY_PATTERN_SCAN_MS` changes the interval; `0` turns the daily scan off.
+
+| Detector          | Reports                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recurring-cause` | The same cause on tasks of the same kind.                                                                                                                |
+| `severity-drift`  | Findings rated higher than another review or the verifier rated them.                                                                                    |
+| `missing-context` | Findings about project knowledge the agent did not have.                                                                                                 |
+| `repair-loop`     | Tasks with 3 or more repairs, or 10 or more executions.                                                                                                  |
+| `task-too-large`  | Executions that timed out or reached their budget.                                                                                                       |
+| `silent-gate`     | A check with 20 or more results that never failed.                                                                                                       |
+| `weak-provider`   | A provider accepted without repair clearly less often than another on the same kind of task (95 % intervals that do not overlap, at least 5 tasks each). |
+
+- A pattern needs two tasks. One task is reported only if it is expensive: 15 or more executions, or $5 or more reported cost.
+- Each pattern lists its tasks, their number of executions, reported cost, tokens and elapsed time. Confidence depends only on the number of tasks: low below 4, medium from 4, high from 8.
+- Running the analysis again updates the same record. `factory patterns dismiss <id> --reason …` keeps it dismissed.
+- Mock executions and factory-generated tasks are not counted.
+- Titles and summaries are built from task keys, cause names, check names and provider names, not from text an agent wrote.

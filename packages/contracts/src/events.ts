@@ -9,6 +9,8 @@ export const FACTORY_EVENT_TYPES = [
   'knowledge.confirmed',
   'knowledge.deleted',
   'knowledge.proposed',
+  'patterns.analyzed',
+  'pattern.dismissed',
   'task.created',
   'task.transitioned',
   'task.assigned',

@@ -4,6 +4,7 @@ import {
   FactoryError,
   type AcceptedFinding,
   type CauseLabel,
+  type Pattern,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
@@ -126,6 +127,16 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone([...this.projects.values()]);
   }
 
+  private readonly patterns = new Map<string, Pattern>();
+  async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
+    for (const p of patterns) this.patterns.set(p.id, clone(p));
+    await this.appendAudit(audit);
+  }
+  async listPatterns(filter: { projectId?: string } = {}) {
+    return clone(
+      [...this.patterns.values()].filter((p) => !filter.projectId || p.projectId === filter.projectId),
+    );
+  }
   async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {
     this.causeLabels.push(...clone(labels));
     await this.appendAudit(audit);

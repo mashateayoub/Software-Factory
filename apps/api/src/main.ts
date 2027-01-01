@@ -45,6 +45,15 @@ const expiry =
     ? setInterval(() => void container.service.expireApprovals().catch(() => undefined), 5 * 60_000)
     : null;
 if (expiry) void container.service.expireApprovals().catch(() => undefined);
+// Looks for recurring problems once a day (#24); it reads the factory's own records and asks no agent.
+const scanMs = Number(process.env.FACTORY_PATTERN_SCAN_MS ?? 24 * 60 * 60_000);
+const patternScan =
+  process.env.FACTORY_WORKER !== '0' && scanMs > 0
+    ? setInterval(
+        () => void container.insights.analyzePatterns({}, 'scheduler').catch(() => undefined),
+        scanMs,
+      )
+    : null;
 // Which model and effort each provider runs with, so it never has to be inferred from logs.
 for (const line of describeModelSettings(container.config.modelSettings ?? {}))
   console.log(`models: ${line}`);
@@ -55,6 +64,7 @@ console.log(
 const shutdown = async () => {
   if (prSync) clearInterval(prSync);
   if (expiry) clearInterval(expiry);
+  if (patternScan) clearInterval(patternScan);
   await container.close();
   await app.close();
   process.exit(0);
