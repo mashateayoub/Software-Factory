@@ -141,6 +141,21 @@ const BENCHMARK_QUALITY = {
 
 const CANCELLED = { reason: 'cancelled' as const, detail: 'the run was cancelled' };
 
+/** Every file an attempt changed that it must not: what is left, and what was already undone. */
+function outsideScope(
+  remaining: { path: string }[],
+  audit: { type: string; payload: Record<string, unknown> }[],
+  refusal: string | null,
+): string[] {
+  const undone = audit
+    .filter((e) => e.type === 'policy.violation')
+    .flatMap((e) => (e.payload.violations ?? []) as { path?: string }[])
+    .flatMap((v) => (v.path ? [v.path] : []));
+  const all = [...new Set([...remaining.map((v) => v.path), ...undone])];
+  // A refused write names no file.
+  return all.length || !refusal ? all : [refusal];
+}
+
 export class EvaluationRunner {
   private readonly now: () => number;
   constructor(private readonly deps: EvaluationRunnerDeps) {
@@ -889,7 +904,12 @@ export class EvaluationRunner {
           summary: g.result.summary,
         })),
       filesChanged,
-      outsideScope: checkFileScope(filesChanged, d.task.allowedPaths).map((v) => v.path),
+      // The orchestrator undoes a change outside the scope, so the final diff alone would not show it.
+      outsideScope: outsideScope(
+        checkFileScope(filesChanged, d.task.allowedPaths),
+        detail.audit,
+        done.state === 'POLICY_VIOLATION' ? stateReason : null,
+      ),
       repairCycles: done.reviewCycles,
       durationMs,
       reviews: detail.reviews.map((r) => ({

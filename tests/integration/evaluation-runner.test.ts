@@ -676,6 +676,24 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect(result!.tries[0]).toMatchObject({ reason: 'infrastructure' });
   });
 
+  it('remembers a change outside the scope that the orchestrator undid', async () => {
+    const datasetsDir = createDataset();
+    const e = createEvaluation({
+      datasetsDir,
+      codex: () => ({ edits: [{ path: 'package.json', content: '{}' }], structuredOutput: {} }),
+    });
+    const run = await e.runner.start(
+      request({ cases: ['fix-double'], variants: [{ name: 'a', implementer: 'codex' }] }),
+      'owner',
+    );
+    await e.drain();
+    const [result] = await e.store.listEvaluationResults(run.id);
+    expect(result!.evidence).toMatchObject({
+      finalState: 'POLICY_VIOLATION',
+      outsideScope: ['package.json'],
+    });
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(
