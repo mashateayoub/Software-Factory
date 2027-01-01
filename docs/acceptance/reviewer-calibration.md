@@ -6,16 +6,16 @@ Live runs of 2026-12-31 and 2027-01-01. The implementer was a script that submit
 
 - **Fewer false blocks: probably, for Claude; not shown.** As reviewer, Claude blocked an acceptable change in 0 of 12 attempts after and 6 of 12 before. All four cases that differ go the same way, but with six acceptable cases that is still within noise (two-sided sign test over cases, p = 0.125). Codex blocked 1 of 6 under both rules: no sign of a difference.
 - **Lower detection: no sign of it.** Both reviewers found every recorded defect under both rules (Claude 19/19 after and 20/20 before; Codex 10/10 and 10/10). No security defect was missed. So no issue was opened to revise the rubric.
-- These are small samples. "No sign" does not mean the rules cannot lower detection: with 20 of 20 found, a true miss rate of 15% would still fit the data.
+- These are small samples. "No sign" does not mean the rules cannot lower detection: 20 of 20 found still fits a true miss rate of up to about 14% (95%), and more, since repeated attempts on the same case are not independent.
 
 ## Numbers
 
-| Reviewer | Rules | Attempts | Defects found | Acceptable changes blocked | Severity as recorded | Executions |
-|---|---|---|---|---|---|---|
-| Claude | after | 29 | 19/19 | 0/12 | 14/19 | 63 |
-| Claude | before | 30 | 20/20 | 6/12 | 15/20 | 83 |
-| Codex | after | 15 | 10/10 | 1/6 | 7/10 | 40 |
-| Codex | before | 15 | 10/10 | 1/6 | 8/10 | 41 |
+| Reviewer | Rules  | Attempts | Defects found | Acceptable changes blocked | Severity as recorded | Executions |
+| -------- | ------ | -------- | ------------- | -------------------------- | -------------------- | ---------- |
+| Claude   | after  | 29       | 19/19         | 0/12                       | 14/19                | 63         |
+| Claude   | before | 30       | 20/20         | 6/12                       | 15/20                | 83         |
+| Codex    | after  | 15       | 10/10         | 1/6                        | 7/10                 | 40         |
+| Codex    | before | 15       | 10/10         | 1/6                        | 8/10                 | 41         |
 
 Blocked acceptable changes:
 
