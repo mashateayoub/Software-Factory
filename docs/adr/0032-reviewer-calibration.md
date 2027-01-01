@@ -18,4 +18,5 @@ ADR 0017 told reviewers to block only on realistic defects and gave them the ear
 
 - With a handful of cases only large differences can be told from noise; the report says so.
 - A finding worded outside the recorded terms counts as a miss. Missed security defects are listed, so they can be checked by hand.
+- Verification is judged on the first review only: after a repair the recorded defects may be gone, and nothing records what is true of the repaired version.
 - The "before" rules are the text the factory sends today minus what ADR 0017 added, not the factory as it was then: later changes (verification of findings, prompt versions) stay.

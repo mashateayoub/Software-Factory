@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AttemptEvidence } from '@factory/contracts';
-import { buildReport, reportMarkdown, type ReportCase } from '../src/index.js';
+import { buildReport, reportMarkdown, reviewMeasures, scoreAttempt, type ReportCase } from '../src/index.js';
 
 /* Three scripted reviewers over one defective and one clean change: perfect, strict and lax. */
 const defect = {
@@ -151,5 +151,40 @@ describe('reviewer calibration', () => {
     });
     expect(c!.falseBlocks.pValue).toBe(1);
     expect(reportMarkdown(r)).toContain('lax: bad D1 (repetition 1)');
+  });
+});
+
+describe('reviewer calibration: repeats and later reviews', () => {
+  const expected = cases[0]!.expected as Parameters<typeof reviewMeasures>[0][number]['expected'];
+  const attempt = (repetition: number, reviews: Review[]) => ({
+    caseId: 'bad',
+    repetition,
+    expected,
+    score: scoreAttempt(expected, 1, evidence(reviews, true)),
+    reviews,
+  });
+  const real = finding('F1', 'signature not checked');
+
+  it('does not count a case as consistent when one repeat blocks it and another approves it', () => {
+    const noted: Review = { ...review([{ ...real, severity: 'low' }]), verdict: 'approved' };
+    const m = reviewMeasures([attempt(1, [review([real])]), attempt(2, [noted])]);
+    expect(m.consistency).toEqual({ n: 0, of: 1 });
+  });
+
+  it('judges verification only on the change as recorded, not on its repair', () => {
+    // After the repair the defect is gone, so rejecting the same finding again is right.
+    const m = reviewMeasures([
+      attempt(1, [
+        review([real], [{ findingId: 'F1', verdict: 'confirmed' }]),
+        review([real], [{ findingId: 'F1', verdict: 'refuted' }]),
+      ]),
+    ]);
+    expect(m.verifier.refutedReal).toEqual({ n: 0, of: 1 });
+  });
+
+  it('reads attempts saved before verdicts were recorded', () => {
+    const { verification: _, ...old } = review([real]);
+    const m = reviewMeasures([attempt(1, [old as Review])]);
+    expect(m.verifier.refutedReal).toEqual({ n: 0, of: 0 });
   });
 });

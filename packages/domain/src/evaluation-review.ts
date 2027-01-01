@@ -35,7 +35,7 @@ export interface ReviewMeasures {
 
 /** The outcome of a first review that repeated reviews of a case should agree on. */
 const outcomeOf = (a: ReviewedAttempt) =>
-  JSON.stringify([a.score.review!.falseBlock, [...a.score.review!.found].sort()]);
+  JSON.stringify([a.reviews[0]!.verdict, a.score.review!.falseBlock, [...a.score.review!.found].sort()]);
 
 export function reviewMeasures(attempts: readonly ReviewedAttempt[]): ReviewMeasures {
   const count = (): Count => ({ n: 0, of: 0 });
@@ -65,21 +65,23 @@ export function reviewMeasures(attempts: readonly ReviewedAttempt[]): ReviewMeas
       m.converged.n++;
       m.converged.reviews += a.reviews.length;
     }
-    for (const review of a.reviews)
-      for (const { findingId, verdict } of review.verification) {
-        const finding = review.findings.find((f) => f.id === findingId);
-        if (!finding || !BLOCKING_SEVERITIES.includes(finding.severity)) continue;
-        const real = a.expected.defects.some((d) => findingMatches(finding, d));
-        // A finding about nothing recorded is only known to be unfounded when the change is acceptable.
-        const unfounded = !real && a.expected.kind !== 'defective';
-        if (real) {
-          m.verifier.refutedReal.of++;
-          m.verifier.refutedReal.n += Number(verdict === 'refuted');
-        } else if (unfounded) {
-          m.verifier.confirmedUnfounded.of++;
-          m.verifier.confirmedUnfounded.n += Number(verdict === 'confirmed');
-        }
+    // Only the first review sees the change as recorded: after a repair, its defects may be gone.
+    // Attempts saved before verdicts were recorded have none.
+    const first = a.reviews[0]!;
+    for (const { findingId, verdict } of first.verification ?? []) {
+      const finding = first.findings.find((f) => f.id === findingId);
+      if (!finding || !BLOCKING_SEVERITIES.includes(finding.severity)) continue;
+      const real = a.expected.defects.some((d) => findingMatches(finding, d));
+      // A finding about nothing recorded is only known to be unfounded when the change is acceptable.
+      const unfounded = !real && a.expected.kind !== 'defective';
+      if (real) {
+        m.verifier.refutedReal.of++;
+        m.verifier.refutedReal.n += Number(verdict === 'refuted');
+      } else if (unfounded) {
+        m.verifier.confirmedUnfounded.of++;
+        m.verifier.confirmedUnfounded.n += Number(verdict === 'confirmed');
       }
+    }
   }
   for (const seen of outcomes.values())
     if (seen.length > 1) {
