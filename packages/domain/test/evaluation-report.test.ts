@@ -79,6 +79,7 @@ const evidence = (passed: boolean, variant: string): AttemptEvidence => ({
     },
   ],
   diffArtifact: `art/${variant}.patch`,
+  subjective: null,
 });
 
 describe('the report', () => {
