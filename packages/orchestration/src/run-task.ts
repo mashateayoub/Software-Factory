@@ -153,6 +153,8 @@ export interface OrchestratorDeps {
   config: OrchestratorConfig;
   /** Docker binary (tests). */
   docker?: string;
+  /** Ends gate commands when the time for the whole run is up (benchmarks). Asked each time gates start. */
+  gateSignal?: () => AbortSignal;
   /** Required only for projects in pull-request integration mode. */
   pullRequests?: PullRequestHost;
 }
@@ -1387,6 +1389,7 @@ class TaskRun {
       const { patch, headSha } = await this.deps.workspaces.diff(this.ws!);
       let weakened: string[] = [];
       const results: GateResult[] = await runGates({
+        ...(this.deps.gateSignal ? { signal: this.deps.gateSignal() } : {}),
         workspacePath: this.ws!.path,
         commands: this.project.gates,
         artifactDir: this.artifactDir(cycle),

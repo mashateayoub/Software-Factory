@@ -690,7 +690,14 @@ export class EvaluationRunner {
       this.audit('evaluation.configured', meter.run.id, ACTOR, {}),
     );
     const workspaces = new WorkspaceManager(join(scratch, 'workspaces'));
+    // Gate commands have their own timeouts; the run's time limit ends them too.
+    const deadlines: AbortSignal[] = [];
     const orchestrator = new Orchestrator({
+      gateSignal: () => {
+        const signal = AbortSignal.timeout(this.timeLeft(meter));
+        deadlines.push(signal);
+        return signal;
+      },
       store,
       providers,
       workspaces,
@@ -734,6 +741,7 @@ export class EvaluationRunner {
     meter.stop = () => orchestrator.cancel(task.id, ACTOR, 'run cancelled');
     const began = this.now();
     const done = await service.runNow(task.id);
+    if (deadlines.some((s) => s.aborted)) return this.outOfTime(meter);
     const durationMs = this.now() - began;
     if (await this.cancelled(meter)) return CANCELLED;
 
@@ -757,7 +765,8 @@ export class EvaluationRunner {
         detail: `${limited.provider} until ${until}: ${redactSecrets(limited.reason)}`,
       };
     }
-    const unavailable = failedWith('PROVIDER_UNAVAILABLE');
+    // A login that stopped working says nothing about the configuration either.
+    const unavailable = failedWith('PROVIDER_UNAVAILABLE') ?? failedWith('PROVIDER_AUTH_FAILED');
     if (unavailable)
       return { reason: 'infrastructure', detail: redactSecrets(unavailable.result?.error?.message ?? '') };
 
@@ -793,8 +802,7 @@ export class EvaluationRunner {
         filter: (source) => relative(from, source).split(sep)[0] !== '.git',
       });
       // The checks have their own timeouts; the run's time limit ends them too.
-      const used = meter.others.ms + meter.baseMs + (this.now() - meter.started);
-      const deadline = AbortSignal.timeout(Math.max(1, meter.run.request.budget.minutes * MINUTE - used));
+      const deadline = AbortSignal.timeout(this.timeLeft(meter));
       try {
         await assemble(c, ['hidden'], folder);
         hidden = await runHidden(d, folder, `${folder}-out`, {
@@ -808,10 +816,7 @@ export class EvaluationRunner {
         await rm(folder, { recursive: true, force: true });
         await rm(`${folder}-out`, { recursive: true, force: true });
       }
-      if (deadline.aborted) {
-        meter.hit = `time: the run's ${meter.run.request.budget.minutes} minutes ran out`;
-        return { reason: 'budget', detail: meter.hit };
-      }
+      if (deadline.aborted) return this.outOfTime(meter);
     }
 
     const lastCycle = Math.max(0, ...detail.gates.map((g) => g.cycle));
@@ -874,6 +879,16 @@ export class EvaluationRunner {
     // Cancelled while the hidden checks ran or the judge answered: nothing of it is kept.
     if (await this.cancelled(meter)) return CANCELLED;
     return { evidence: redactDeep(evidence) };
+  }
+
+  /** Milliseconds left of the whole run's time, at least 1. */
+  private timeLeft({ run, others, baseMs, started }: Meter) {
+    return Math.max(1, run.request.budget.minutes * MINUTE - (others.ms + baseMs + this.now() - started));
+  }
+
+  private outOfTime(meter: Meter) {
+    meter.hit = `time: the run's ${meter.run.request.budget.minutes} minutes ran out`;
+    return { reason: 'budget' as const, detail: meter.hit };
   }
 
   private async cancelled(meter: Meter) {

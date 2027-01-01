@@ -468,6 +468,54 @@ test('the link still points beside itself', () => assert.equal(readlinkSync('src
     expect((await e.runner.get(run.id)).run.status).toBe('completed');
   });
 
+  it('ends a gate that outlasts the time budget, and leaves the attempt unscored', async () => {
+    let time = Date.now();
+    const datasetsDir = createDataset();
+    const file = join(datasetsDir, 'tiny', 'v1', 'cases', 'fix-double', 'case.json');
+    const c = JSON.parse(readFileSync(file, 'utf8'));
+    const slow = {
+      name: 'slow',
+      gate: 'D',
+      argv: ['node', '-e', 'setTimeout(() => {}, 60000)'],
+      criteria: [],
+      timeoutMs: 90_000,
+    };
+    writeFileSync(file, JSON.stringify({ ...c, gates: [slow] }));
+    const e = createEvaluation({
+      datasetsDir,
+      now: () => time,
+      codex: (req) => {
+        time += 59_000;
+        return solves(req, 0);
+      },
+    });
+    const run = await e.runner.start(
+      request({
+        variants: [{ name: 'alone', implementer: 'codex', reviewer: 'codex' }],
+        cases: ['fix-double'],
+        budget: { ...BUDGET, minutes: 1 },
+      }),
+      'owner',
+    );
+    await e.drain();
+    const { run: done, progress } = await e.runner.get(run.id);
+    expect(done.stopReason).toMatch(/time/);
+    expect(progress.scored).toBe(0);
+  }, 30_000);
+
+  it('does not hold a failed sign-in against a variant', async () => {
+    const e = createEvaluation({
+      codex: () => ({
+        status: 'failed',
+        error: { code: 'PROVIDER_AUTH_FAILED', message: 'signed out', retryable: false },
+      }),
+    });
+    const run = await e.runner.start(request({ cases: ['fix-double'] }), 'owner');
+    await e.drain();
+    const { progress } = await e.runner.get(run.id);
+    expect(progress).toMatchObject({ scored: 0, notScored: 1 });
+  });
+
   it('calls a difference of a configuration with itself noise', async () => {
     const e = createEvaluation();
     const run = await e.runner.start(
