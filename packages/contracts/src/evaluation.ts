@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TestReportSchema } from './quality.js';
 import { AgentRoleSchema, RiskLevelSchema } from './common.js';
 import { CommandSpecSchema, GateCommandSchema, SandboxSchema, TaskKindSchema } from './task.js';
 import { ReviewFindingSchema, SeveritySchema } from './review.js';
@@ -100,7 +101,11 @@ export const EvaluationCaseSchema = z
     /** Checks copied in after the agent has finished. */
     hidden: z
       .array(
-        CommandSpecSchema.extend({ criteria: criterionNumbers.describe('criteria this command proves') }),
+        CommandSpecSchema.extend({
+          criteria: criterionNumbers.describe('criteria this command proves'),
+          /** Where the command writes its results, when its exit code does not tell. */
+          report: TestReportSchema.optional(),
+        }),
       )
       .default([]),
     sandbox: SandboxSchema,

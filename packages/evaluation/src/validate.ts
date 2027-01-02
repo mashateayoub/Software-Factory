@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type EvaluationCase, type GateCommandSpec, type GateResult, type Sandbox } from '@factory/contracts';
@@ -145,6 +145,7 @@ export async function validateCase(c: LoadedCase, opts: CheckOptions = {}): Prom
   const problems = await staticProblems(c);
   if (problems.length) return problems;
   const d = c.definition;
+  if (opts.scratchRoot) await mkdir(opts.scratchRoot, { recursive: true });
   const scratch = await mkdtemp(join(opts.scratchRoot ?? tmpdir(), 'factory-case-'));
   try {
     const state = async (name: string, parts: CasePart[]) => {

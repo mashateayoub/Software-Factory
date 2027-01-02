@@ -19,7 +19,16 @@ import { double } from '../src/double.js';
 test('doubles zero', () => assert.equal(double(0), 0));
 `;
 
-async function finishedTask(change: Record<string, string>) {
+const COMMAND = { gate: 'D', name: 'tests', argv: ['node', '--test'], timeoutMs: 60_000 };
+
+async function finishedTask(
+  change: Record<string, string>,
+  opts: {
+    gate?: Record<string, unknown>;
+    files?: Record<string, string>;
+    executables?: Record<string, string>;
+  } = {},
+) {
   const repo = mkdtempSync(join(tmpdir(), 'replay-repo-'));
   const git = async (...args: string[]) => {
     const r = await runProcess(['git', ...args], { cwd: repo, timeoutMs: 30_000 });
@@ -32,6 +41,7 @@ async function finishedTask(change: Record<string, string>) {
       writeFileSync(join(repo, path), text);
     }
     await git('add', '-A');
+    for (const path of Object.keys(opts.executables ?? {})) await git('update-index', '--chmod=+x', path);
     await git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'c');
     return git('rev-parse', 'HEAD');
   };
@@ -40,6 +50,8 @@ async function finishedTask(change: Record<string, string>) {
     'package.json': '{"type":"module"}\n',
     'src/double.js': 'export const double = (n) => n;\n',
     'test/double.test.js': OLD_TEST,
+    ...opts.files,
+    ...opts.executables,
   });
   const head = await commit(change);
 
@@ -49,7 +61,7 @@ async function finishedTask(change: Record<string, string>) {
     {
       name: 'doubles',
       repositoryPath: repo,
-      gates: [{ gate: 'D', name: 'tests', argv: ['node', '--test'], timeoutMs: 60_000 }],
+      gates: [opts.gate ?? COMMAND],
     },
     'owner',
   );
@@ -118,6 +130,32 @@ describe('replaying a past task', () => {
     expect(await e.runner.estimate(request({ dataset: made.dataset, version: made.version }))).toMatchObject({
       attempts: 1,
     });
+  }, 120_000);
+
+  it('keeps what the tests need: an executable helper, and the report that says what failed', async () => {
+    // The wrapper always exits 0, so only its report tells a failing test.
+    const x = await finishedTask(
+      { 'src/double.js': FIXED, 'test/double.test.js': NEW_TEST },
+      {
+        files: { 'package.json': '{"type":"module","scripts":{"test":"./scripts/test.sh"}}\n' },
+        executables: {
+          'scripts/test.sh':
+            '#!/bin/sh\nnode --test --test-reporter=junit --test-reporter-destination=report.xml\nexit 0\n',
+        },
+        gate: { ...COMMAND, argv: ['npm', 'test'], report: { format: 'junit', path: 'report.xml' } },
+      },
+    );
+    await expect(replayTask(x.deps, x.task.id)).resolves.toMatchObject({ version: 'v1' });
+  }, 120_000);
+
+  it('gives two requests for one task the same dataset, on an installation that never validated', async () => {
+    const x = await finishedTask({ 'src/double.js': FIXED, 'test/double.test.js': NEW_TEST });
+    const scratchRoot = join(x.replayDir, '..', `never-made-${x.task.id}`, 'scratch');
+    const deps = { ...x.deps, check: { sandbox: 'host' as const, scratchRoot } };
+    const [a, b] = await Promise.all([replayTask(deps, x.task.id), replayTask(deps, x.task.id)]);
+    expect(a).toEqual(b);
+    const dataset = await loadDataset(x.replayDir, a.dataset, a.version);
+    expect(dataset.manifest).not.toBeNull();
   }, 120_000);
 
   it.each([

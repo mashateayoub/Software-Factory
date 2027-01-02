@@ -5,6 +5,7 @@ export interface TreeFile {
   path: string;
   oid: string;
   size: number;
+  executable: boolean;
 }
 export type Tree = ReadonlyMap<string, TreeFile>;
 
@@ -25,8 +26,8 @@ export async function readTree(repoPath: string, sha: string): Promise<Map<strin
   const files = new Map<string, TreeFile>();
   const out = await git(repoPath, ['ls-tree', '-r', '-z', '--long', sha]);
   for (const line of Buffer.from(out, 'latin1').toString('utf8').split('\0')) {
-    const m = /^100(?:644|755) blob ([0-9a-f]+)\s+(\d+)\t([\s\S]+)$/.exec(line);
-    if (m) files.set(m[3]!, { path: m[3]!, oid: m[1]!, size: Number(m[2]) });
+    const m = /^100(644|755) blob ([0-9a-f]+)\s+(\d+)\t([\s\S]+)$/.exec(line);
+    if (m) files.set(m[4]!, { path: m[4]!, oid: m[2]!, size: Number(m[3]), executable: m[1] === '755' });
   }
   return files;
 }

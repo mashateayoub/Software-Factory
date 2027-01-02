@@ -1,4 +1,5 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isTestFile, readBlobs, readTree } from '@factory/code-index';
 import { FactoryError, type CaseCategory, type TaskKind } from '@factory/contracts';
@@ -83,20 +84,22 @@ export async function replayTask(deps: ReplayDeps, taskId: string): Promise<Repl
   if ([...contents.values()].some((c) => c.includes('\0') || c.includes('�')))
     throw unsuitable(task, 'the repository has files that are not text');
 
-  const dir = join(deps.replayDir, name, 'v1');
-  const caseDir = join(dir, 'cases', name);
-  const write = async (part: string, path: string, oid: string) => {
-    const target = join(caseDir, part, path);
+  // Each request builds in a folder of its own and moves the finished dataset into place in one step, so
+  // two requests for one task cannot write into, or remove, each other's files.
+  const staging = join(`${deps.replayDir}.staging`, randomUUID());
+  const caseDir = join(staging, name, 'v1', 'cases', name);
+  const write = async (part: string, file: { path: string; oid: string; executable: boolean }) => {
+    const target = join(caseDir, part, file.path);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, contents.get(oid)!);
+    await writeFile(target, contents.get(file.oid)!);
+    if (file.executable) await chmod(target, 0o755);
   };
-  await rm(dir, { recursive: true, force: true });
   try {
     await mkdir(caseDir, { recursive: true });
-    for (const f of start) await write('repo', f.path, f.oid);
+    for (const f of start) await write('repo', f);
     // The whole accepted change is the reference solution, its tests included.
-    for (const p of changed) await write('solution', p, after.get(p)!.oid);
-    for (const p of checks) await write('hidden', p, after.get(p)!.oid);
+    for (const p of changed) await write('solution', after.get(p)!);
+    for (const p of checks) await write('hidden', after.get(p)!);
     const criteria = task.acceptanceCriteria.map((_, i) => i + 1);
     await writeFile(
       join(caseDir, 'case.json'),
@@ -117,7 +120,13 @@ export async function replayTask(deps: ReplayDeps, taskId: string): Promise<Repl
             requiredTests: task.requiredTests,
           },
           gates: project.gates,
-          hidden: tests.map((g) => ({ name: g.name, argv: g.argv, timeoutMs: g.timeoutMs, criteria })),
+          hidden: tests.map((g) => ({
+            name: g.name,
+            argv: g.argv,
+            timeoutMs: g.timeoutMs,
+            criteria,
+            ...(g.report ? { report: g.report } : {}),
+          })),
           sandbox: project.sandbox,
           limits: { timeoutMs: 900_000, maxUsd: 2, repairCycles: 1 },
           expected: { outcome: 'solved' },
@@ -132,13 +141,17 @@ export async function replayTask(deps: ReplayDeps, taskId: string): Promise<Repl
         2,
       ),
     );
-    const [c] = (await loadDataset(deps.replayDir, name, 'v1')).cases;
+    const [c] = (await loadDataset(staging, name, 'v1')).cases;
     const problems = await validateCase(c!, deps.check);
     if (problems.length) throw unsuitable(task, problems.join('; '));
-    await publishDataset(deps.replayDir, name, 'v1');
-  } catch (e) {
-    await rm(join(deps.replayDir, name), { recursive: true, force: true });
-    throw e;
+    await publishDataset(staging, name, 'v1');
+    await mkdir(deps.replayDir, { recursive: true });
+    await rename(join(staging, name), join(deps.replayDir, name)).catch((e: NodeJS.ErrnoException) => {
+      // Another request got there first; its dataset was validated the same way.
+      if (e.code !== 'ENOTEMPTY' && e.code !== 'EEXIST') throw e;
+    });
+  } finally {
+    await rm(staging, { recursive: true, force: true });
   }
   return made;
 }
