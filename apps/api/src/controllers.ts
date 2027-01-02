@@ -684,6 +684,24 @@ export class InsightsController {
   rejectProposal(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
     return this.c.improvements.reject(id, body, actorOf(h));
   }
+  /** The experiments of a proposal with what each one shows (#26). */
+  @Get('improvements/:id/experiments')
+  experiments(@Param('id') id: string) {
+    return this.c.experiments.list(id);
+  }
+  /** Runs baseline and candidate on the benchmark. Uses quota, within the budget given. */
+  @Post('improvements/:id/experiments')
+  startExperiment(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.experiments.start(id, body, actorOf(h));
+  }
+  @Post('improvements/:id/approve')
+  approveProposal(@Param('id') id: string, @Headers() h: H) {
+    return this.c.experiments.approve(id, actorOf(h));
+  }
+  @Post('improvements/:id/promote')
+  promoteProposal(@Param('id') id: string, @Headers() h: H) {
+    return this.c.experiments.promote(id, actorOf(h));
+  }
   @Get('tasks/:id/causes')
   causes(@Param('id') id: string) {
     return this.c.insights.causes(id);

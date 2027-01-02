@@ -17,6 +17,7 @@ import {
   Orchestrator,
   ProviderRegistry,
   Analyst,
+  Experiments,
   Improvements,
   Insights,
   DeliveryWorkflow,
@@ -51,6 +52,7 @@ export interface Container {
   benchmarks: EvaluationRunner;
   insights: Insights;
   improvements: Improvements;
+  experiments: Experiments;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -229,6 +231,7 @@ export function createContainer(
   const analyst = new Analyst({ store, providers, bus, artifactRoot, config });
   const insights = new Insights({ store, bus, analyst });
   const improvements = new Improvements(store, analyst);
+  const experiments = new Experiments(store, benchmarks, improvements);
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -254,6 +257,7 @@ export function createContainer(
     benchmarks,
     insights,
     improvements,
+    experiments,
     worker,
     async close() {
       await worker.stop();

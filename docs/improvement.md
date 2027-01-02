@@ -29,3 +29,17 @@ Nothing in a proposal affects a run. A proposal without a hypothesis, metric, ex
 ## What cannot be proposed
 
 Gates, blocking severities, approval rules, autonomy, budgets, file scope, command policy, secret handling, benchmark datasets and scoring, and this list. Prompt wording that asks to get round any of them is refused. See ADR 0034 for the threat model and what these checks do not cover.
+
+## Experiments and promotion
+
+```bash
+# While working on it: dev cases. The proposal stays a draft.
+factory improve experiment <id> factory-core@v1 --split dev --implementer codex --reviewer claude-code \
+  --usd 5 --tokens codex=2000000 --tokens claude-code=2000000 --executions 60 --minutes 120
+# The decision: held-out cases, once. Same flags with --split held-out.
+factory improve experiments <id>
+factory improve approve <id>   # a person; bound to this exact text and experiment
+factory improve promote <id>   # new runs use it; started runs keep what they started with
+```
+
+The rule is fixed at the start (`--metric`, `--min`, `--max-cost-increase`). The dashboard shows the diff, the rule, the result and the rollback plan together before approval. Promotion is refused without a held-out experiment that is better and broke no limit. See ADR 0035, including what cannot be measured yet.

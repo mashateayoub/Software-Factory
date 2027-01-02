@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -34,6 +34,16 @@ function dataset(): string {
   rmSync(join(cases, 'review-double'), { recursive: true });
   return root;
 }
+
+/** Takes away, or gives back, the right to write anywhere under a folder. */
+const setWritable = (path: string, change: 'a-w' | 'u+w') => {
+  const mode = statSync(path).mode;
+  const next = change === 'a-w' ? mode & ~0o222 : mode | 0o200;
+  if (change === 'u+w') chmodSync(path, next);
+  if (statSync(path).isDirectory())
+    for (const name of readdirSync(path)) setWritable(`${path}/${name}`, change);
+  if (change === 'a-w') chmodSync(path, next);
+};
 
 /** Solves the task only when its instructions say what `knows` asks for. */
 const agent =
@@ -93,57 +103,63 @@ describe.each([
     return (await x.experiments.list(x.proposal.id))[0]!;
   };
 
-  it('promotes a better candidate only after a held-out experiment and a person', async () => {
-    const x = await setup((hasIt) => hasIt);
-    const { experiments, proposal } = x;
-    await expect(experiments.approve(proposal.id, 'bob')).rejects.toThrow(/no held-out experiment/);
-    await expect(experiments.promote(proposal.id, 'bob')).rejects.toThrow(/only an approved one/);
+  // Promotion changes the active template of the whole store, which other test files share on PostgreSQL;
+  // the store's own promotion step is tested there on a template of its own (prompt-versions.test.ts).
+  it.runIf(_name === 'memory')(
+    'promotes a better candidate only after a held-out experiment and a person',
+    async () => {
+      const x = await setup((hasIt) => hasIt);
+      const { experiments, proposal } = x;
+      await expect(experiments.approve(proposal.id, 'bob')).rejects.toThrow(/no held-out experiment/);
+      await expect(experiments.promote(proposal.id, 'bob')).rejects.toThrow(/only an approved one/);
 
-    // While working on it: a dev run leaves the proposal a draft and proves nothing.
-    await experiments.start(proposal.id, start({ split: 'dev' }), 'alice');
-    expect((await finish(x)).passed).toBe(false);
-    expect((await x.improvements.find(proposal.id)).state).toBe('draft');
+      // While working on it: a dev run leaves the proposal a draft and proves nothing.
+      await experiments.start(proposal.id, start({ split: 'dev' }), 'alice');
+      expect((await finish(x)).passed).toBe(false);
+      expect((await x.improvements.find(proposal.id)).state).toBe('draft');
 
-    // A run that keeps the version it started with, across the promotion.
-    const running = randomUUID();
-    await RunPrompts.forRun(x.store, running, 1);
+      // A run that keeps the version it started with, across the promotion.
+      const running = randomUUID();
+      await RunPrompts.forRun(x.store, running, 1);
 
-    await experiments.start(proposal.id, start(), 'alice');
-    await expect(experiments.approve(proposal.id, 'bob')).rejects.toThrow(/still running/);
-    const view = await finish(x);
-    expect(view.decision).toMatchObject({ outcome: 'better', failedLimits: [], cases: 6 });
-    expect(view.differences).toHaveLength(1);
-    expect(view.differences[0]).toMatch(/^mode\.implement: /);
-    expect((await x.improvements.find(proposal.id)).state).toBe('evaluated');
-    await expect(experiments.start(proposal.id, start(), 'alice')).rejects.toThrow(/cannot be tried/);
+      await experiments.start(proposal.id, start(), 'alice');
+      await expect(experiments.approve(proposal.id, 'bob')).rejects.toThrow(/still running/);
+      const view = await finish(x);
+      expect(view.decision).toMatchObject({ outcome: 'better', failedLimits: [], cases: 6 });
+      expect(view.differences).toHaveLength(1);
+      expect(view.differences[0]).toMatch(/^mode\.implement: /);
+      expect((await x.improvements.find(proposal.id)).state).toBe('evaluated');
+      await expect(experiments.start(proposal.id, start(), 'alice')).rejects.toThrow(/cannot be tried/);
 
-    await expect(experiments.approve(proposal.id, 'agent:codex')).rejects.toThrow(/only a person/);
-    const approved = await experiments.approve(proposal.id, 'bob');
-    expect(approved.approval).toMatchObject({ by: 'bob', experimentId: view.run.id });
-    const done = await experiments.promote(proposal.id, 'bob');
-    expect(done).toMatchObject({
-      template: 'mode.implement',
-      proposalId: proposal.id,
-      checksum: proposal.checksum,
-    });
+      await expect(experiments.approve(proposal.id, 'agent:codex')).rejects.toThrow(/only a person/);
+      const approved = await experiments.approve(proposal.id, 'bob');
+      expect(approved.approval).toMatchObject({ by: 'bob', experimentId: view.run.id });
+      const done = await experiments.promote(proposal.id, 'bob');
+      expect(done).toMatchObject({
+        template: 'mode.implement',
+        proposalId: proposal.id,
+        checksum: proposal.checksum,
+      });
 
-    const before = (await RunPrompts.forRun(x.store, running, 1)).compose();
-    before.render('mode.implement');
-    const fresh = (await RunPrompts.forRun(x.store, randomUUID(), 1)).compose();
-    expect(fresh.render('mode.implement')).toBe(proposal.content);
-    const old = (await RunPrompts.forRun(x.store, running, 1)).compose();
-    expect(old.render('mode.implement')).toBe(x.base);
-    // From an execution's prompt version back to the problem it came from.
-    const audit = (
-      await x.store.listAudit({ projectId: '00000000-0000-0000-0000-000000000001', limit: 500 })
-    ).find((a) => a.type === 'improvement.promoted' && a.payload.proposalId === proposal.id)!;
-    expect(audit.payload).toMatchObject({
-      experimentId: view.run.id,
-      approvedBy: 'bob',
-      template: 'mode.implement',
-    });
-    await x.store.activatePromptVersion('mode.implement', before.refs()[0]!.version!);
-  }, 180_000);
+      const before = (await RunPrompts.forRun(x.store, running, 1)).compose();
+      before.render('mode.implement');
+      const fresh = (await RunPrompts.forRun(x.store, randomUUID(), 1)).compose();
+      expect(fresh.render('mode.implement')).toBe(proposal.content);
+      const old = (await RunPrompts.forRun(x.store, running, 1)).compose();
+      expect(old.render('mode.implement')).toBe(x.base);
+      // From an execution's prompt version back to the problem it came from.
+      const audit = (
+        await x.store.listAudit({ projectId: '00000000-0000-0000-0000-000000000001', limit: 500 })
+      ).find((a) => a.type === 'improvement.promoted' && a.payload.proposalId === proposal.id)!;
+      expect(audit.payload).toMatchObject({
+        experimentId: view.run.id,
+        approvedBy: 'bob',
+        template: 'mode.implement',
+      });
+      await x.store.activatePromptVersion('mode.implement', before.refs()[0]!.version!);
+    },
+    180_000,
+  );
 
   it.each([
     ['worse', (hasIt: boolean) => !hasIt, 'worse'],
@@ -202,5 +218,29 @@ describe.each([
         'alice',
       ),
     ).rejects.toThrow(/started from its proposal/);
+  }, 60_000);
+});
+
+describe('the evaluation and its answers', () => {
+  it('runs on a dataset nobody can write to', async () => {
+    const datasetsDir = dataset();
+    setWritable(datasetsDir, 'a-w');
+    try {
+      const e = createEvaluation({ datasetsDir });
+      const run = await e.runner.start(
+        {
+          dataset: 'tiny',
+          version: 'v1',
+          cases: ['dev-1'],
+          variants: [{ name: 'a', implementer: 'codex' }],
+          budget: BUDGET,
+        },
+        'alice',
+      );
+      await e.drain();
+      expect((await e.runner.get(run.id)).progress).toEqual({ scored: 1, notScored: 0, pending: 0 });
+    } finally {
+      setWritable(datasetsDir, 'u+w');
+    }
   }, 60_000);
 });

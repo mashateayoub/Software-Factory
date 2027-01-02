@@ -42,6 +42,8 @@ import {
   PatternAnalysisSchema,
   PatternDismissSchema,
   PatternSchema,
+  ExperimentStartSchema,
+  PromotionSchema,
   ProposalCreateSchema,
   ProposalDraftRequestSchema,
   ProposalEditSchema,
@@ -485,6 +487,34 @@ export function openApiDocument() {
     description: 'Reject with a reason; the same change is recognised if proposed again',
     request: { params: id, body: json(ProposalRejectSchema) },
     responses: proposal,
+  });
+  r.registerPath({
+    method: 'get',
+    path: '/improvements/{id}/experiments',
+    description: 'Experiments of a proposal, what they show and whether they passed',
+    request: { params: id },
+    responses: returns(z.array(z.record(z.string(), z.unknown()))),
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements/{id}/experiments',
+    description: 'Compare the candidate with the baseline on the benchmark; uses quota within the budget',
+    request: { params: id, body: json(ExperimentStartSchema) },
+    responses: returns(z.record(z.string(), z.unknown())),
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements/{id}/approve',
+    description: 'A person approves the exact text on the evidence of a successful held-out experiment',
+    request: { params: id },
+    responses: proposal,
+  });
+  r.registerPath({
+    method: 'post',
+    path: '/improvements/{id}/promote',
+    description: 'Make the approved text the active version for new runs',
+    request: { params: id },
+    responses: returns(PromotionSchema),
   });
   const taskCauses = returns(TaskCausesSchema.meta({ id: 'TaskCauses' }));
   r.registerPath({
