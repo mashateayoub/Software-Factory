@@ -62,6 +62,7 @@ import {
   type FactoryStore,
   type UsedBudget,
 } from './store.js';
+import { isReplayDataset } from './replay.js';
 import { nextWait } from './waiting.js';
 
 /*
@@ -74,6 +75,8 @@ import { nextWait } from './waiting.js';
 export interface EvaluationRunnerDeps {
   store: FactoryStore;
   datasetsDir: string;
+  /** Datasets made from past tasks; see `replayTask`. */
+  replayDir?: string;
   /** Attempts are laid out here. Docker must be able to mount it. */
   scratchDir: string;
   /** Where the evidence of attempts is kept. */
@@ -172,15 +175,25 @@ export class EvaluationRunner {
   }
 
   /** What no agent of a benchmark may read: the cases, the checks and what other attempts left. */
+  private load(name: string, version: string) {
+    const root = isReplayDataset(name) && this.deps.replayDir;
+    return loadDataset(root || this.deps.datasetsDir, name, version);
+  }
+
   private deniedPaths(datasetsDir = this.deps.datasetsDir) {
-    return [datasetsDir, this.checksDir, join(this.deps.artifactRoot, 'evaluations')];
+    return [
+      datasetsDir,
+      ...(this.deps.replayDir ? [this.deps.replayDir] : []),
+      this.checksDir,
+      join(this.deps.artifactRoot, 'evaluations'),
+    ];
   }
 
   // ---------------------------------------------------------------- starting and looking
 
   private async plan(input: unknown) {
     const request = EvaluationRunRequestSchema.parse(input);
-    const dataset = await loadDataset(this.deps.datasetsDir, request.dataset, request.version);
+    const dataset = await this.load(request.dataset, request.version);
     const unknown = (request.cases ?? []).filter((id) => !dataset.cases.some((c) => c.definition.id === id));
     if (unknown.length) throw new FactoryError('VALIDATION_FAILED', `no such case: ${unknown.join(', ')}`);
     const cases = dataset.cases.filter(
@@ -403,7 +416,7 @@ export class EvaluationRunner {
 
   async report(id: string): Promise<EvaluationReport> {
     const { run } = await this.get(id);
-    const dataset = await loadDataset(this.deps.datasetsDir, run.dataset, run.version);
+    const dataset = await this.load(run.dataset, run.version);
     if ((dataset.manifest?.checksum ?? null) !== run.checksum)
       throw new FactoryError('VALIDATION_FAILED', 'the dataset is not the one this run used');
     const cases: ReportCase[] = dataset.cases.map(({ definition: c }) => ({
@@ -453,7 +466,7 @@ export class EvaluationRunner {
     }
 
     // Only what the next attempt calls: a review case has a script for its author.
-    const dataset = await loadDataset(this.deps.datasetsDir, run.dataset, run.version);
+    const dataset = await this.load(run.dataset, run.version);
     const kase = dataset.cases.find((x) => x.definition.id === next.caseId);
     const variant = run.request.variants.find((v) => v.name === next.variant)!;
     const providers = [
@@ -552,7 +565,7 @@ export class EvaluationRunner {
 
   private async attempt(run: EvaluationRunRecord, result: EvaluationResultRecord, others: UsedBudget) {
     const { store } = this.deps;
-    const dataset = await loadDataset(this.deps.datasetsDir, run.dataset, run.version);
+    const dataset = await this.load(run.dataset, run.version);
     const c = dataset.cases.find((x) => x.definition.id === result.caseId);
     if (!c || (dataset.manifest?.checksum ?? null) !== run.checksum)
       throw new FactoryError(
@@ -863,7 +876,8 @@ export class EvaluationRunner {
     // Nothing an agent did may have touched the folder that holds the answers.
     for (const e of detail.executions) {
       const log = e.eventsArtifact ? await readFile(e.eventsArtifact, 'utf8').catch(() => '') : '';
-      if ([this.deps.datasetsDir, this.checksDir].some((p) => log.includes(p)))
+      const answers = [this.deps.datasetsDir, this.deps.replayDir, this.checksDir];
+      if (answers.some((p) => p && log.includes(p)))
         return { reason: 'contaminated', detail: `execution ${e.id} reached the dataset folder` };
     }
 

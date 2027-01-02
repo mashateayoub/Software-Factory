@@ -6,6 +6,8 @@ import { validateCase } from './validate.js';
 export interface EvaluationDeps {
   /** Folder with `<name>/<version>/`. */
   datasetsDir: string;
+  /** Datasets made from past tasks (`replay-…`), kept outside the factory's repository. */
+  replayDir?: string;
   /** Where cases are laid out while their checks run. Docker must be able to mount it. */
   scratchDir: string;
   docker?: string;
@@ -33,7 +35,10 @@ export class EvaluationService {
   /** Every dataset version. One that cannot be loaded is listed with the reason. */
   async datasets() {
     const out = [];
-    for (const { name, version } of await listDatasets(this.deps.datasetsDir))
+    for (const { name, version } of [
+      ...(await listDatasets(this.deps.datasetsDir)),
+      ...(this.deps.replayDir ? await listDatasets(this.deps.replayDir) : []),
+    ])
       try {
         out.push({ ...summary(await this.load(name, version)), problem: null });
       } catch (e) {
@@ -74,6 +79,7 @@ export class EvaluationService {
   }
 
   private load(name: string, version: string) {
-    return loadDataset(this.deps.datasetsDir, name, version);
+    const root = name.startsWith('replay-') && this.deps.replayDir;
+    return loadDataset(root || this.deps.datasetsDir, name, version);
   }
 }

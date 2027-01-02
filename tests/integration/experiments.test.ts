@@ -1,6 +1,5 @@
-import { chmodSync, cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { PrismaFactoryStore } from '@factory/db';
@@ -12,29 +11,12 @@ import {
   makeEvent,
   type FactoryStore,
 } from '@factory/orchestration';
-import type { MockScript } from '@factory/mock-provider';
 import { actorOf } from '../../apps/api/src/http.js';
-import { BROKEN, BUDGET, FIXED, createDataset, createEvaluation } from '../support/evaluation.js';
-import { approve, implReport } from '../support/harness.js';
+import { BUDGET, createEvaluation } from '../support/evaluation.js';
+import { agent, dataset, start } from '../support/experiments.js';
 
 const enabled = Boolean(process.env.DATABASE_URL);
 const prisma = enabled ? new PrismaClient() : undefined;
-
-/** Six held-out cases of one task, and one `dev` case: enough that a clear difference is not chance. */
-function dataset(): string {
-  const root = createDataset();
-  const cases = join(root, 'tiny', 'v1', 'cases');
-  const source = join(cases, 'fix-double');
-  const definition = JSON.parse(readFileSync(join(source, 'case.json'), 'utf8'));
-  for (const id of ['dev-1', 'held-1', 'held-2', 'held-3', 'held-4', 'held-5', 'held-6']) {
-    cpSync(source, join(cases, id), { recursive: true });
-    const split = id.startsWith('dev') ? 'dev' : 'held-out';
-    writeFileSync(join(cases, id, 'case.json'), JSON.stringify({ ...definition, id, title: id, split }));
-  }
-  rmSync(source, { recursive: true });
-  rmSync(join(cases, 'review-double'), { recursive: true });
-  return root;
-}
 
 /** Takes away, or gives back, the right to write anywhere under a folder. */
 const setWritable = (path: string, change: 'a-w' | 'u+w') => {
@@ -45,32 +27,6 @@ const setWritable = (path: string, change: 'a-w' | 'u+w') => {
     for (const name of readdirSync(path)) setWritable(`${path}/${name}`, change);
   if (change === 'a-w') chmodSync(path, next);
 };
-
-/** Solves the task only when its instructions say what `knows` asks for. */
-const agent =
-  (knows: (everything: string) => boolean): MockScript =>
-  (req) =>
-    req.mode === 'review'
-      ? { structuredOutput: approve(req.acceptanceCriteria) }
-      : {
-          edits: [
-            {
-              path: 'src/double.js',
-              content: knows(JSON.stringify(req)) ? FIXED : `// not yet\n${BROKEN}`,
-            },
-          ],
-          structuredOutput: implReport(),
-        };
-
-const start = (over: Record<string, unknown> = {}) => ({
-  split: 'held-out',
-  dataset: 'tiny',
-  version: 'v1',
-  implementer: 'codex',
-  reviewer: 'claude-code',
-  budget: BUDGET,
-  ...over,
-});
 
 describe.each([
   ['memory', () => new InMemoryFactoryStore() as FactoryStore],

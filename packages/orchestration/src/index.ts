@@ -27,5 +27,6 @@ export { nextWait } from './waiting.js';
 export * from './analyst.js';
 export * from './insights.js';
 export * from './experiments.js';
+export * from './replay.js';
 export * from './improvements.js';
 export * from './evaluation-runner.js';

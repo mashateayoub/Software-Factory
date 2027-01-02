@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type EvaluationCase, type GateCommandSpec, type GateResult, type Sandbox } from '@factory/contracts';
@@ -32,6 +32,8 @@ export interface HiddenResult {
   /** Acceptance criteria this command proves. */
   criteria: number[];
   detail: string;
+  /** A `C` command prepares for the checks; it does not prove the work was needed. */
+  prepares: boolean;
 }
 
 const sandboxFor = (c: EvaluationCase, mode: CheckOptions['sandbox']): Sandbox => ({
@@ -70,14 +72,16 @@ export async function runHidden(
   const out: HiddenResult[] = [];
   // One at a time, so each command has a verdict of its own (a runner that runs no test is a failure).
   for (const [i, h] of c.hidden.entries()) {
+    const gate = h.gate ?? 'D';
     const [r] = (
-      await commandResults(c, [{ ...h, gate: 'D' }], folder, join(scratch, `hidden-${i}`), opts)
-    ).filter((x) => x.gate === 'D');
+      await commandResults(c, [{ ...h, gate }], folder, join(scratch, `hidden-${i}`), opts)
+    ).filter((x) => x.gate === gate);
     out.push({
       name: h.name,
       passed: !!r && !r.blocking,
       criteria: h.criteria,
       detail: r?.summary ?? 'did not run',
+      prepares: gate === 'C',
     });
   }
   return out;
@@ -111,6 +115,8 @@ export async function staticProblems(c: LoadedCase): Promise<string[]> {
   for (const path of await listFiles(c.dir)) {
     const text = await readFile(join(c.dir, path), 'utf8');
     if (redactSecrets(text) !== text) problems.push(`${path} contains something that looks like a secret`);
+    // A private case stays on this machine and holds the project's own code, which may name its people.
+    if (d.origin.licence === 'private') continue;
     const mail = (text.match(EMAIL) ?? []).find((m) => !EXAMPLE.test(m));
     if (mail) problems.push(`${path} contains an e-mail address that is not an example address`);
     if (HOME.test(text)) problems.push(`${path} names a home folder`);
@@ -119,7 +125,9 @@ export async function staticProblems(c: LoadedCase): Promise<string[]> {
   const files = async (part: CasePart) =>
     c.parts.has(part) ? await listFiles(join(c.dir, CASE_PARTS[part])) : [];
   const visible = new Set([...(await files('repo')), ...(await files('change'))]);
-  for (const f of await files('hidden')) {
+  // A private case is a past task: its hidden tests are the ones the task wrote, so they are part of the
+  // accepted change, and may be newer forms of tests the agent starts with.
+  for (const f of d.origin.licence === 'private' ? [] : await files('hidden')) {
     if (visible.has(f)) problems.push(`hidden/${f} is also in repo/ or change/`);
     if ((await files('solution')).includes(f)) problems.push(`hidden/${f} is also in solution/`);
   }
@@ -141,6 +149,7 @@ export async function validateCase(c: LoadedCase, opts: CheckOptions = {}): Prom
   const problems = await staticProblems(c);
   if (problems.length) return problems;
   const d = c.definition;
+  if (opts.scratchRoot) await mkdir(opts.scratchRoot, { recursive: true });
   const scratch = await mkdtemp(join(opts.scratchRoot ?? tmpdir(), 'factory-case-'));
   try {
     const state = async (name: string, parts: CasePart[]) => {
@@ -196,7 +205,8 @@ export async function validateCase(c: LoadedCase, opts: CheckOptions = {}): Prom
       await visible('the change', ['repo', 'change']);
     } else {
       const start = await hidden('the starting state', ['repo']);
-      if (!start.failed.length) problems.push('every hidden check passes before any work is done');
+      if (!start.failed.some((r) => !r.prepares))
+        problems.push('every hidden check passes before any work is done');
     }
     for (const part of ['solution', 'alternative'] as const) {
       if (!c.parts.has(part)) continue;

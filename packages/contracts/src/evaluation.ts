@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TestReportSchema } from './quality.js';
 import { AgentRoleSchema, RiskLevelSchema } from './common.js';
 import { CommandSpecSchema, GateCommandSchema, SandboxSchema, TaskKindSchema } from './task.js';
 import { ReviewFindingSchema, SeveritySchema } from './review.js';
@@ -100,7 +101,13 @@ export const EvaluationCaseSchema = z
     /** Checks copied in after the agent has finished. */
     hidden: z
       .array(
-        CommandSpecSchema.extend({ criteria: criterionNumbers.describe('criteria this command proves') }),
+        CommandSpecSchema.extend({
+          criteria: criterionNumbers.describe('criteria this command proves'),
+          /** `C` prepares for the checks after it, such as a build; it need not run a test. */
+          gate: z.enum(['C', 'D']).optional(),
+          /** Where the command writes its results, when its exit code does not tell. */
+          report: TestReportSchema.optional(),
+        }),
       )
       .default([]),
     sandbox: SandboxSchema,
@@ -121,7 +128,8 @@ export const EvaluationCaseSchema = z
       author: z.string().min(1).max(120),
       /** Who read the reference solution and the hidden checks; "claude (on the owner's instruction)" is said so. */
       reviewedBy: z.string().min(1).max(200),
-      licence: z.enum(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'ISC', 'CC0-1.0']),
+      /** `private`: made from a project's own past task and never published with the factory. */
+      licence: z.enum(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'ISC', 'CC0-1.0', 'private']),
     }),
   })
   .superRefine((c, ctx) => {

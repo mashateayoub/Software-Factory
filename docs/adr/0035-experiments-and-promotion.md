@@ -20,5 +20,5 @@ A proposal (ADR 0033) is a guess. It may only reach real work when a fair test s
 
 - An improvement to a specification prompt or to routing has no way to promotion yet. That is deliberate: no measurement, no promotion.
 - A held-out set is spent by use. New cases are needed over time.
-- Replaying past tasks as extra evidence is not built: a past task has no hidden checks to score it by.
+- A finished task can be replayed (`factory eval replay <taskId>`). It becomes a private `dev` dataset: the agent starts from the task's baseline, and the tests the accepted change added or edited are the hidden checks. It is kept only if those tests fail on the baseline and pass on the change, so tasks without such tests, with deleted or renamed files or with binary files cannot be replayed. Being `dev`, it is extra evidence and never promotes anything. Nobody reviewed such a case, and it holds project code, so it stays out of the factory's repository.
 - Promotion applies to all new runs; there is no gradual start.

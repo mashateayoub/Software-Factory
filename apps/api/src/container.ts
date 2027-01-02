@@ -30,6 +30,7 @@ import {
   makeEvent,
   type FactoryStore,
   type OrchestratorConfig,
+  replayTask,
 } from '@factory/orchestration';
 import { ContainerLauncher, type AgentProvider } from '@factory/provider-sdk';
 import { modelSettingsFromEnv } from './model-settings.js';
@@ -53,6 +54,7 @@ export interface Container {
   insights: Insights;
   improvements: Improvements;
   experiments: Experiments;
+  replay: (taskId: string) => ReturnType<typeof replayTask>;
   worker: JobWorker;
   close(): Promise<void>;
 }
@@ -215,13 +217,17 @@ export function createContainer(
   const datasetsDir = resolve(
     env.FACTORY_EVALUATIONS_DIR ?? fileURLToPath(new URL('../../../evaluations/datasets', import.meta.url)),
   );
+  // Not under the artifacts: housekeeping removes those, and these hold copies of project code.
+  const replayDir = resolve(env.FACTORY_REPLAY_DIR ?? join(artifactRoot, '..', 'replay-datasets'));
   const evaluations = new EvaluationService({
     datasetsDir,
+    replayDir,
     scratchDir: join(workspaces.root, '.evaluations'),
   });
   const benchmarks = new EvaluationRunner({
     store,
     datasetsDir,
+    replayDir,
     scratchDir: join(workspaces.root, '.evaluations', 'runs'),
     artifactRoot,
     providers,
@@ -232,6 +238,8 @@ export function createContainer(
   const insights = new Insights({ store, bus, analyst });
   const improvements = new Improvements(store, analyst);
   const experiments = new Experiments(store, benchmarks, improvements);
+  const replay = (taskId: string) =>
+    replayTask({ store, replayDir, check: { scratchRoot: join(workspaces.root, '.evaluations') } }, taskId);
   const intake = new IntakeWorkflow({ service, artifactRoot });
   const maintenance = new MaintenanceWorkflow({ store, service, artifactRoot });
   const worker = new JobWorker(store, orchestrator, {
@@ -258,6 +266,7 @@ export function createContainer(
     insights,
     improvements,
     experiments,
+    replay,
     worker,
     async close() {
       await worker.stop();
