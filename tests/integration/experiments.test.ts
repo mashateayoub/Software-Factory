@@ -13,6 +13,7 @@ import {
   type FactoryStore,
 } from '@factory/orchestration';
 import type { MockScript } from '@factory/mock-provider';
+import { actorOf } from '../../apps/api/src/http.js';
 import { BROKEN, BUDGET, FIXED, createDataset, createEvaluation } from '../support/evaluation.js';
 import { approve, implReport } from '../support/harness.js';
 
@@ -196,6 +197,52 @@ describe.each([
     await expect(x.experiments.promote(p.id, 'bob')).rejects.toThrow(
       /no held-out|does not support|another text/,
     );
+  }, 180_000);
+
+  it('treats a caller who says it is an agent as one, however it arrives', async () => {
+    const x = await setup((hasIt) => hasIt);
+    await x.experiments.start(x.proposal.id, start(), 'alice');
+    await finish(x);
+    for (const name of ['agent:codex', 'agent:claude-code'])
+      await expect(
+        x.experiments.approve(x.proposal.id, actorOf({ 'x-factory-actor': name })),
+      ).rejects.toThrow(/only a person/);
+    await expect(
+      x.improvements.create({ target: 'mode.plan', content: 'x', title: 't' }, 'repository'),
+    ).rejects.toThrow(/not a name/);
+  }, 180_000);
+
+  it('lets only one of two retries use the held-out cases', async () => {
+    const x = await setup((hasIt) => hasIt);
+    const first = await x.experiments.start(x.proposal.id, start(), 'alice');
+    await x.runner.cancel(first.id, 'alice');
+    const both = await Promise.allSettled([
+      x.experiments.start(x.proposal.id, start(), 'alice'),
+      x.experiments.start(x.proposal.id, start(), 'alice'),
+    ]);
+    const live = (await x.runner.list()).filter(
+      (r) => r.request.experiment?.proposalId === x.proposal.id && r.status === 'queued',
+    );
+    expect(live.length).toBeLessThanOrEqual(1);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(live.length);
+  }, 180_000);
+
+  it('counts a model used by one variant only as a difference', async () => {
+    const x = await setup((hasIt) => hasIt);
+    await x.experiments.start(x.proposal.id, start(), 'alice');
+    await finish(x);
+    const run = (await x.runner.list()).find((r) => r.request.experiment?.proposalId === x.proposal.id)!;
+    const [row] = (await x.store.listEvaluationResults(run.id)).filter((r) => r.variant === 'candidate');
+    const [execution] = row!.evidence!.executions;
+    await x.store.updateEvaluationResult(row!.id, {
+      evidence: {
+        ...row!.evidence!,
+        executions: [...row!.evidence!.executions, { ...execution!, model: 'another-model' }],
+      },
+    });
+    const view = await x.experiments.view(run);
+    expect(view.differences.length).toBeGreaterThan(1);
+    expect(view.passed).toBe(false);
   }, 180_000);
 
   it('refuses what cannot be measured, and a reviewer judging its own proposal', async () => {

@@ -42,6 +42,8 @@ export interface AttemptScore {
   outputTokens: number;
   /** Null when no execution reported a price. */
   costUsd: number | null;
+  /** Every execution of a real agent named its price, so `costUsd` is the whole of it. */
+  costComplete: boolean;
   review: ReviewScore | null;
 }
 
@@ -139,6 +141,8 @@ export function scoreAttempt(
     inputTokens: e.executions.reduce((n, x) => n + inputTokensOf(x.provider, x.usage), 0),
     outputTokens: usage.reduce((n, u) => n + (u.outputTokens ?? 0), 0),
     costUsd: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
+    // The mock is the script that hands over a review case's change: it costs nothing and says nothing.
+    costComplete: e.executions.every((x) => x.provider === 'mock' || x.usage.costUsd !== undefined),
     review,
   };
 }

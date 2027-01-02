@@ -149,11 +149,12 @@ export class InMemoryFactoryStore implements FactoryStore {
     candidate: Omit<PromptVersion, 'version' | 'status' | 'createdAt'>,
     promotion: Omit<Promotion, 'version' | 'template' | 'checksum'>,
     audit: FactoryEvent,
-    claim?: { proposalId: string },
+    claim?: { proposalId: string; baseChecksum: string },
   ) {
     if (claim) {
       const proposal = this.proposals.get(claim.proposalId);
-      if (!proposal || proposal.state !== 'approved') return null;
+      const active = this.prompts.find((v) => v.template === candidate.template && v.status === 'active');
+      if (proposal?.state !== 'approved' || active?.checksum !== claim.baseChecksum) return null;
       Object.assign(proposal, { state: 'promoted', updatedAt: promotion.promotedAt });
     }
     const mine = this.prompts.filter((p) => p.template === candidate.template);

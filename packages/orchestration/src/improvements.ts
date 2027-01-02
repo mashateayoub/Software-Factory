@@ -11,7 +11,14 @@ import {
   type Proposal,
   type ProposalState,
 } from '@factory/contracts';
-import { canMove, lineDiff, missingForExperiment, promptChecksum, protectedViolation } from '@factory/domain';
+import {
+  REPOSITORY_AUTHOR,
+  canMove,
+  lineDiff,
+  missingForExperiment,
+  promptChecksum,
+  protectedViolation,
+} from '@factory/domain';
 import type { Analyst } from './analyst.js';
 import { makeEvent } from './events.js';
 import { FACTORY_SCOPE, ensurePrompts } from './prompts.js';
@@ -101,6 +108,9 @@ export class Improvements {
 
   async create(input: unknown, author: string): Promise<Proposal> {
     const p = ProposalCreateSchema.parse(input);
+    // Versions under this name are the code's own; a proposal may not pass for one.
+    if (author === REPOSITORY_AUTHOR)
+      throw new FactoryError('VALIDATION_FAILED', `"${author}" is not a name a proposal can have`);
     await this.guard(p.target, p.content, 'proposal', author);
     const base = await this.active(p.target);
     if (!base) throw new FactoryError('NOT_FOUND', `template ${p.target} has no active version`);

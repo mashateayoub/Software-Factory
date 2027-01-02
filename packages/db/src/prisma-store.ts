@@ -1357,12 +1357,14 @@ export class PrismaFactoryStore implements FactoryStore {
     candidate: Omit<PromptVersion, 'version' | 'status' | 'createdAt'>,
     promotion: Omit<Promotion, 'version' | 'template' | 'checksum'>,
     audit: FactoryEvent,
-    claim?: { proposalId: string },
+    claim?: { proposalId: string; baseChecksum: string },
   ): Promise<Promotion | null> {
     const { template, checksum, content, variables, description, author } = candidate;
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('factory.prompts'))`;
       if (claim) {
+        const active = await tx.promptVersion.findFirst({ where: { template, status: 'active' } });
+        if (active?.checksum !== claim.baseChecksum) return null;
         const { count } = await tx.improvementProposal.updateMany({
           where: { id: claim.proposalId, state: 'approved' },
           data: { state: 'promoted', updatedAt: new Date(promotion.promotedAt) },

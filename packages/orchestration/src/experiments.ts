@@ -30,7 +30,7 @@ const ENDED = new Set(['completed', 'stopped', 'cancelled', 'failed']);
 const NOT_MEASURABLE =
   /^(specify\.|analyze\.|mode\.specify$|mode\.analyze$|rule\.routing$|rule\.context$|role\.(product-manager|business-analyst|solution-architect|architecture-reviewer)$)/;
 
-const isPerson = (actor: string) => !/^(agent:|factory$|scheduler$|evaluation$)/.test(actor);
+const isPerson = (actor: string) => !/^(agent($|:)|factory$|scheduler$|evaluation$)/i.test(actor);
 
 export interface ExperimentView {
   run: Pick<EvaluationRunRecord, 'id' | 'dataset' | 'version' | 'status' | 'stopReason' | 'createdAt'> & {
@@ -131,11 +131,22 @@ export class Experiments {
       },
       actor,
     );
-    if (heldOut && p.state === 'draft') {
+    if (heldOut) {
+      // Two starts at once may both have passed the check above. Each looks again now that its run
+      // exists, and gives way to any other: at worst both do, and one of them is started again.
       try {
-        await this.improvements.move(p, 'experiment', actor);
+        for (const other of await this.runsOf(p.id))
+          if (
+            other.id !== run.id &&
+            other.request.experiment!.split === 'held-out' &&
+            (await this.used(other))
+          )
+            throw new FactoryError(
+              'INVALID_TRANSITION',
+              `another held-out run was started at the same time (${other.id}); this one was cancelled`,
+            );
+        if (p.state === 'draft') await this.improvements.move(p, 'experiment', actor);
       } catch (e) {
-        // Two starts at once: only one may use the held-out cases.
         await this.runner.cancel(run.id, actor);
         throw e;
       }
@@ -296,7 +307,7 @@ export class Experiments {
         approvedBy: p.approval.by,
         patternId: p.patternId,
       }),
-      { proposalId: p.id },
+      { proposalId: p.id, baseChecksum: active.checksum },
     );
     if (!done) throw new FactoryError('INVALID_TRANSITION', 'the proposal was changed meanwhile; look again');
     return done;
@@ -314,7 +325,8 @@ function attemptsOf(report: EvaluationReport): ExperimentAttempt[] {
             passed: r.score.passed,
             repairCycles: r.score.repairCycles,
             executions: r.score.executions,
-            costUsd: r.score.costUsd,
+            // A total that leaves out a provider without prices would hide what that provider used.
+            costUsd: r.score.costComplete ? r.score.costUsd : null,
             tokens: r.score.inputTokens + r.score.outputTokens,
             regressions: r.score.regressions,
             missedSecurityDefects: report.missedSecurityDefects.filter(
@@ -341,19 +353,32 @@ function differencesOf(report: EvaluationReport, spec: ExperimentSpec): string[]
   const out = new Set<string>([
     `${spec.template}: ${spec.baseChecksum.slice(0, 12)} → ${spec.checksum.slice(0, 12)}`,
   ]);
-  // Only what both used can differ: one variant may need a step, such as a repair, that the other did not.
-  for (const a of base.prompts) {
-    const others = cand.prompts.filter((b) => b.template === a.template);
-    if (a.template !== spec.template && others.length && !others.some((b) => b.checksum === a.checksum))
-      out.add(`prompt ${a.template}`);
-  }
-  for (const a of base.executions) {
-    const others = cand.executions.filter((b) => b.mode === a.mode && b.provider === a.provider);
-    if (
-      others.length &&
-      !others.some((b) => b.version === a.version && b.model === a.model && b.effort === a.effort)
-    )
-      out.add(`${a.provider} ${a.mode}: CLI version, model or effort`);
-  }
+  // Only a step both variants ran can differ: one may need a step, such as a repair, that the other did
+  // not. For such a step, what either used and the other did not counts.
+  const compare = <T>(a: readonly T[], b: readonly T[], step: (x: T) => string, used: (x: T) => string) => {
+    const steps = new Set(a.map(step).filter((s) => b.some((x) => step(x) === s)));
+    const of = (xs: readonly T[], s: string) =>
+      JSON.stringify(
+        xs
+          .filter((x) => step(x) === s)
+          .map(used)
+          .sort(),
+      );
+    return [...steps].filter((s) => of(a, s) !== of(b, s));
+  };
+  for (const template of compare(
+    base.prompts,
+    cand.prompts,
+    (p) => p.template,
+    (p) => p.checksum,
+  ))
+    if (template !== spec.template) out.add(`prompt ${template}`);
+  for (const step of compare(
+    base.executions,
+    cand.executions,
+    (x) => `${x.provider} ${x.mode}`,
+    (x) => JSON.stringify([x.version, x.model, x.effort]),
+  ))
+    out.add(`${step}: CLI version, model or effort`);
   return [...out];
 }

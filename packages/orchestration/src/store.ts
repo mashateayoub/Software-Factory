@@ -768,13 +768,13 @@ export interface FactoryStore {
   /**
    * Makes a candidate text the active version of its template, with the record that lets a run load it.
    * With `claim`, the proposal moves to `promoted` in the same step; null, and nothing changes, when it
-   * is no longer approved.
+   * is no longer approved or the active version is no longer the text it was compared with.
    */
   promotePrompt(
     candidate: Omit<PromptVersion, 'version' | 'status' | 'createdAt'>,
     promotion: Omit<Promotion, 'version' | 'template' | 'checksum'>,
     audit: FactoryEvent,
-    claim?: { proposalId: string },
+    claim?: { proposalId: string; baseChecksum: string },
   ): Promise<Promotion | null>;
 
   /** What outcome metrics are computed from: small rows without texts, in one shape for every store. */

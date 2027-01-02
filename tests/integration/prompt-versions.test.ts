@@ -184,7 +184,7 @@ describe.each(stores)('promotion: %s', (_name, make) => {
       },
       event(),
     );
-    const promote = () =>
+    const promote = (baseChecksum = promptChecksum('a')) =>
       store.promotePrompt(
         {
           template: id,
@@ -203,8 +203,11 @@ describe.each(stores)('promotion: %s', (_name, make) => {
           rolledBackAt: null,
         },
         event(),
-        { proposalId },
+        { proposalId, baseChecksum },
       );
+    // The text the experiment compared with is no longer the active one: nothing changes.
+    expect(await promote(promptChecksum('something else'))).toBeNull();
+    expect((await store.listProposals()).find((p) => p.id === proposalId)!.state).toBe('approved');
     const both = await Promise.all([promote(), promote()]);
     expect(both.filter(Boolean)).toHaveLength(1);
     const versions = (await store.listPromptVersions()).filter((v) => v.template === id);

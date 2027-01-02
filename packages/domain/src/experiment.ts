@@ -62,7 +62,7 @@ function brokenLimits(attempts: readonly ExperimentAttempt[], rule: SuccessRule)
   const baseline = attempts.filter((a) => !a.candidate);
   const out: string[] = [];
   const security = candidate.filter(
-    (a) => a.missedSecurityDefects > 0 || (a.category === 'security' && !a.passed),
+    (a) => a.missedSecurityDefects > 0 || (a.category === 'security-review' && !a.passed),
   );
   if (security.length)
     out.push(`a security case failed: ${[...new Set(security.map((a) => a.caseId))].sort().join(', ')}`);

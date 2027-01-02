@@ -55,8 +55,8 @@ describe('the decision of an experiment', () => {
   it('fails a candidate that improves the metric but fails a security case', () => {
     const attempts = [
       ...cases(8).flatMap((c) => [attempt(c, false, { passed: false }), attempt(c, true)]),
-      attempt('auth', false, { category: 'security' }),
-      attempt('auth', true, { category: 'security', passed: false }),
+      attempt('auth', false, { category: 'security-review' }),
+      attempt('auth', true, { category: 'security-review', passed: false }),
     ];
     const d = decide(attempts, rule);
     expect(d.outcome).toBe('better');

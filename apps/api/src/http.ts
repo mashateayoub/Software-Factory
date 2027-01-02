@@ -82,5 +82,6 @@ export class TokenGuard implements CanActivate {
 export const actorOf = (headers: Record<string, string | string[] | undefined>) => {
   const v = headers['x-factory-actor'];
   const s = (Array.isArray(v) ? v[0] : v) ?? 'local-user';
-  return s.replace(/[^\w.@-]/g, '').slice(0, 64) || 'local-user';
+  // The colon stays: `agent:codex` must not turn into a name that looks like a person's.
+  return s.replace(/[^\w.@:-]/g, '').slice(0, 64) || 'local-user';
 };
