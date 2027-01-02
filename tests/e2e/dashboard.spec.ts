@@ -1063,12 +1063,19 @@ test('improvements: a proposal shows its exact change, and a rejected one is rec
     data: { ...proposal, content: '{"budgetChars":16000,"maxBudgetUsd":99}' },
   });
   expect(protectedChange.ok()).toBe(false);
-  expect((await page.request.post('/improvements', { data: proposal })).ok()).toBe(true);
+  const created = await page.request.post('/improvements', { data: proposal });
+  expect(created.ok()).toBe(true);
+  const { id } = (await created.json()) as { id: string };
+  // Nothing can be approved or promoted without an experiment, through the API as in the page.
+  for (const step of ['approve', 'promote'])
+    expect((await page.request.post(`/improvements/${id}/${step}`, { data: {} })).ok()).toBe(false);
 
   await page.getByRole('tab', { name: 'Improvements' }).click();
   await page.getByRole('button', { name: /Give agents more project knowledge/ }).click();
   await expect(page.getByText('+{"budgetChars":16000}')).toBeVisible();
   await expect(page.getByText('-{"budgetChars":12000}')).toBeVisible();
+  await expect(page.getByText('Not tried yet.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve this exact change' })).toHaveCount(0);
   await page.getByLabel('Reason to reject').fill('no evidence yet');
   await page.getByRole('button', { name: 'Reject' }).click();
   await expect(page.getByText('rejected', { exact: true })).toBeVisible();

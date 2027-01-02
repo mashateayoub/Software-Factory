@@ -96,6 +96,10 @@ export const ProposalSchema = z.object({
   /** A person's name, or `agent:<provider>`. */
   author: z.string(),
   state: ProposalStateSchema,
+  /** A person's approval, bound to the exact text and the experiment they saw (#27). */
+  approval: z
+    .object({ by: z.string(), at: z.string(), checksum: z.string(), experimentId: z.string() })
+    .nullable(),
   /** Why it was rejected or rolled back. */
   stateReason: z.string().nullable(),
   createdAt: z.string(),

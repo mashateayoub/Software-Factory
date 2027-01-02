@@ -7,6 +7,7 @@ import {
   ensurePrompts,
   type FactoryStore,
   type PromptSeed,
+  makeEvent,
 } from '@factory/orchestration';
 import { buildPrompt } from '@factory/provider-sdk';
 import {
@@ -148,6 +149,74 @@ describe.each(stores)('prompt store: %s', (_name, make) => {
     expect(await store.pinPrompts(run, 1, { [id]: 1 })).toEqual({ [id]: 1 });
     expect(await store.pinPrompts(run, 1, { [id]: 2 })).toEqual({ [id]: 1 });
     expect(await store.pinPrompts(run, 2, { [id]: 2 })).toEqual({ [id]: 2 });
+  });
+});
+
+describe.each(stores)('promotion: %s', (_name, make) => {
+  it('activates the text and records it once, only while the proposal is approved', async () => {
+    const store = make();
+    const id = `test.${randomUUID()}`;
+    await store.seedPrompts([seed(id, 'a')]);
+    const proposalId = randomUUID();
+    const event = () =>
+      makeEvent('improvement.promoted', { projectId: randomUUID(), correlationId: 'test' }, 'bob', {});
+    await store.createProposal(
+      {
+        id: proposalId,
+        target: id,
+        title: 't',
+        baseVersion: 1,
+        baseContent: 'a',
+        content: 'b',
+        checksum: promptChecksum('b'),
+        patternId: null,
+        hypothesis: '',
+        metric: null,
+        expected: null,
+        risks: '',
+        rollback: '',
+        author: 'alice',
+        state: 'approved',
+        approval: null,
+        stateReason: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      event(),
+    );
+    const promote = (baseChecksum = promptChecksum('a')) =>
+      store.promotePrompt(
+        {
+          template: id,
+          content: 'b',
+          checksum: promptChecksum('b'),
+          variables: [],
+          description: 'd',
+          author: 'alice',
+        },
+        {
+          id: randomUUID(),
+          proposalId,
+          experimentId: randomUUID(),
+          promotedBy: 'bob',
+          promotedAt: new Date().toISOString(),
+          rolledBackAt: null,
+        },
+        event(),
+        { proposalId, baseChecksum },
+      );
+    // The text the experiment compared with is no longer the active one: nothing changes.
+    expect(await promote(promptChecksum('something else'))).toBeNull();
+    expect((await store.listProposals()).find((p) => p.id === proposalId)!.state).toBe('approved');
+    const both = await Promise.all([promote(), promote()]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+    const versions = (await store.listPromptVersions()).filter((v) => v.template === id);
+    expect(versions.map((v) => [v.version, v.status])).toEqual([
+      [1, 'retired'],
+      [2, 'active'],
+    ]);
+    expect((await store.listPromotions()).filter((p) => p.template === id)).toHaveLength(1);
+    expect((await store.listProposals()).find((p) => p.id === proposalId)!.state).toBe('promoted');
   });
 });
 

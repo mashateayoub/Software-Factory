@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExperimentSpecSchema, SuccessRuleSchema } from './experiments.js';
 import { ProviderIdSchema, UsageSchema } from './common.js';
 import { CaseSplitSchema } from './evaluation.js';
 import { ExecutionModeSchema } from './execution.js';
@@ -41,6 +42,8 @@ export type EvaluationBudget = z.infer<typeof EvaluationBudgetSchema>;
 
 export const EvaluationRunRequestSchema = z
   .object({
+    /** Set by the experiment service only: a run that compares a candidate text with the baseline. */
+    experiment: ExperimentSpecSchema.optional(),
     dataset: z.string().min(1),
     version: z.string().min(1),
     /** Only these cases; default: all of the split. */
@@ -147,4 +150,18 @@ export type AttemptEvidence = z.infer<typeof AttemptEvidenceSchema>;
 
 export const RubricAnswersSchema = z.object({
   answers: z.array(z.object({ id: z.string(), answer: z.enum(['yes', 'no', 'unclear']), why: z.string() })),
+});
+
+/** What starting an experiment on a proposal takes. Both variants get the same providers and models. */
+export const ExperimentStartSchema = z.strictObject({
+  split: z.enum(['dev', 'held-out']),
+  dataset: z.string().min(1),
+  version: z.string().min(1),
+  cases: z.array(z.string().min(1)).min(1).max(500).optional(),
+  implementer: ProviderIdSchema,
+  reviewer: ProviderIdSchema,
+  models: EvaluationVariantSchema.shape.models,
+  repetitions: z.number().int().min(1).max(10).default(1),
+  budget: EvaluationBudgetSchema,
+  rule: SuccessRuleSchema.prefault({}),
 });

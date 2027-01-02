@@ -669,6 +669,8 @@ model ImprovementProposal {
   rollback    String
   author      String
   state       String
+  /// {by, at, checksum, experimentId} once a person approved it.
+  approval    Json?
   stateReason String?
   createdAt   DateTime
   updatedAt   DateTime

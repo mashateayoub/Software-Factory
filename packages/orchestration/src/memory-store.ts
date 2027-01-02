@@ -145,6 +145,40 @@ export class InMemoryFactoryStore implements FactoryStore {
   async listProposals() {
     return clone([...this.proposals.values()].reverse());
   }
+  async promotePrompt(
+    candidate: Omit<PromptVersion, 'version' | 'status' | 'createdAt'>,
+    promotion: Omit<Promotion, 'version' | 'template' | 'checksum'>,
+    audit: FactoryEvent,
+    claim?: { proposalId: string; baseChecksum: string },
+  ) {
+    if (claim) {
+      const proposal = this.proposals.get(claim.proposalId);
+      const active = this.prompts.find((v) => v.template === candidate.template && v.status === 'active');
+      if (proposal?.state !== 'approved' || active?.checksum !== claim.baseChecksum) return null;
+      Object.assign(proposal, { state: 'promoted', updatedAt: promotion.promotedAt });
+    }
+    const mine = this.prompts.filter((p) => p.template === candidate.template);
+    let version = mine.find((p) => p.checksum === candidate.checksum)?.version;
+    if (version === undefined) {
+      version = Math.max(0, ...mine.map((p) => p.version)) + 1;
+      this.prompts.push({
+        ...clone(candidate),
+        version,
+        status: 'candidate',
+        createdAt: promotion.promotedAt,
+      });
+    }
+    await this.activatePromptVersion(candidate.template, version);
+    const done: Promotion = {
+      ...promotion,
+      template: candidate.template,
+      version,
+      checksum: candidate.checksum,
+    };
+    this.promotions.push(clone(done));
+    this.audit.push(clone(audit));
+    return done;
+  }
   async listPromotions() {
     return clone(this.promotions);
   }

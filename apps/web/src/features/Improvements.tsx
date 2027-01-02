@@ -102,6 +102,58 @@ function WithReason({ label, onSubmit }: { label: string; onSubmit: (reason: str
   );
 }
 
+interface Experiment {
+  run: {
+    id: string;
+    split: string;
+    status: string;
+    dataset: string;
+    version: string;
+    implementer: string;
+    reviewer: string;
+  };
+  rule: { metric: string; minImprovement: number; maxCostIncrease: number };
+  differences: string[];
+  decision: { outcome: string; failedLimits: string[]; why: string; cases: number } | null;
+  passed: boolean;
+}
+
+/** What a person reads before approving: the change tested, the rule fixed beforehand and the result. */
+function Experiments({ list }: { list: Experiment[] }) {
+  if (!list.length)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Not tried yet. Start an experiment with <code>factory improve experiment</code>; it uses quota.
+      </p>
+    );
+  return (
+    <ul className="grid gap-2">
+      {list.map((e) => (
+        <li key={e.run.id} className="grid gap-1 rounded-md border p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{e.run.split}</Badge>
+            <span className="font-medium">{e.decision?.outcome ?? e.run.status}</span>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {e.run.dataset}@{e.run.version} · {e.run.implementer} implements, {e.run.reviewer} reviews
+            </span>
+          </div>
+          {e.decision && <p>{e.decision.why}</p>}
+          {e.decision?.failedLimits.map((limit) => (
+            <p key={limit} className="text-status-stopped">
+              Fails a limit: {limit}
+            </p>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            Rule: {e.rule.metric} better by at least {e.rule.minImprovement}; no security case failed, no
+            extra broken check, cost at most {Math.round(e.rule.maxCostIncrease * 100)}% higher. Changed:{' '}
+            {e.differences.join('; ')}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ProposalDetail({ id, onOpenTask }: { id: string; onOpenTask: (id: string) => void }) {
   const client = useQueryClient();
   const detail = useQuery({
@@ -113,8 +165,18 @@ function ProposalDetail({ id, onOpenTask }: { id: string; onOpenTask: (id: strin
     onSuccess: () => client.invalidateQueries(),
     onError: (e) => toast.error(e.message),
   });
+  const experiments = useQuery({
+    queryKey: ['improvement', id, 'experiments'],
+    queryFn: () => api.get<Experiment[]>(`/improvements/${id}/experiments`),
+  });
+  const decide = useMutation({
+    mutationFn: (step: 'approve' | 'promote') => api.post(`/improvements/${id}/${step}`, {}),
+    onSuccess: () => client.invalidateQueries(),
+    onError: (e) => toast.error(e.message),
+  });
   const p = detail.data;
   if (!p) return null;
+  const supported = experiments.data?.some((e) => e.passed);
   const facts: Array<[string, string]> = [
     ['Hypothesis', p.hypothesis],
     ['Expected', p.metric && p.expected ? `${p.metric} to ${p.expected.direction} by ${p.expected.by}` : ''],
@@ -144,6 +206,17 @@ function ProposalDetail({ id, onOpenTask }: { id: string; onOpenTask: (id: strin
       </dl>
       {p.pattern && <Evidence pattern={p.pattern} onOpenTask={onOpenTask} />}
       <Diff text={p.diff} />
+      {experiments.data && <Experiments list={experiments.data} />}
+      {p.state === 'evaluated' && supported && (
+        <Button size="sm" className="justify-self-start" onClick={() => decide.mutate('approve')}>
+          Approve this exact change
+        </Button>
+      )}
+      {p.state === 'approved' && (
+        <Button size="sm" className="justify-self-start" onClick={() => decide.mutate('promote')}>
+          Promote for new runs
+        </Button>
+      )}
       {OPEN.includes(p.state) && <WithReason label="Reject" onSubmit={(r) => reject.mutate(r)} />}
     </div>
   );

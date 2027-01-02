@@ -11,7 +11,14 @@ import {
   type Proposal,
   type ProposalState,
 } from '@factory/contracts';
-import { canMove, lineDiff, missingForExperiment, promptChecksum, protectedViolation } from '@factory/domain';
+import {
+  REPOSITORY_AUTHOR,
+  canMove,
+  lineDiff,
+  missingForExperiment,
+  promptChecksum,
+  protectedViolation,
+} from '@factory/domain';
 import type { Analyst } from './analyst.js';
 import { makeEvent } from './events.js';
 import { FACTORY_SCOPE, ensurePrompts } from './prompts.js';
@@ -91,8 +98,19 @@ export class Improvements {
     throw new FactoryError('POLICY_VIOLATION', `refused at ${at}: ${why}`);
   }
 
+  /** What a draft must say, and pass, before an experiment may spend anything on it. */
+  async mayBeTried(p: Proposal, actor: string): Promise<void> {
+    const missing = missingForExperiment(p);
+    if (missing.length)
+      throw new FactoryError('VALIDATION_FAILED', `the proposal still needs ${missing.join(', ')}`);
+    await this.guard(p.target, p.content, 'experiment', actor);
+  }
+
   async create(input: unknown, author: string): Promise<Proposal> {
     const p = ProposalCreateSchema.parse(input);
+    // Versions under this name are the code's own; a proposal may not pass for one.
+    if (author === REPOSITORY_AUTHOR)
+      throw new FactoryError('VALIDATION_FAILED', `"${author}" is not a name a proposal can have`);
     await this.guard(p.target, p.content, 'proposal', author);
     const base = await this.active(p.target);
     if (!base) throw new FactoryError('NOT_FOUND', `template ${p.target} has no active version`);
@@ -118,6 +136,7 @@ export class Improvements {
       rollback: p.rollback,
       author,
       state: 'draft',
+      approval: null,
       stateReason: null,
       createdAt: now,
       updatedAt: now,
@@ -191,17 +210,18 @@ export class Improvements {
   }
 
   /** The one way a state changes. Each change is audited; an impossible one is refused. */
-  async move(p: Proposal, to: ProposalState, actor: string, reason: string | null = null): Promise<Proposal> {
+  async move(
+    p: Proposal,
+    to: ProposalState,
+    actor: string,
+    reason: string | null = null,
+    extra: Pick<Partial<Proposal>, 'approval'> = {},
+  ): Promise<Proposal> {
     if (!canMove(p.state, to))
       throw new FactoryError('INVALID_TRANSITION', `a proposal that is ${p.state} cannot become ${to}`);
-    if (to === 'experiment') {
-      const missing = missingForExperiment(p);
-      if (missing.length)
-        throw new FactoryError('VALIDATION_FAILED', `the proposal still needs ${missing.join(', ')}`);
-      await this.guard(p.target, p.content, 'experiment', actor);
-    }
+    if (to === 'experiment') await this.mayBeTried(p, actor);
     if (to === 'promoted') await this.guard(p.target, p.content, 'promotion', actor);
-    const patch = { state: to, stateReason: reason, updatedAt: new Date().toISOString() };
+    const patch = { ...extra, state: to, stateReason: reason, updatedAt: new Date().toISOString() };
     await this.save(
       p,
       p.state,

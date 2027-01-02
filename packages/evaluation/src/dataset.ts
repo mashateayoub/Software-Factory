@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, readdir, writeFile, chmod } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import {
   DatasetManifestSchema,
@@ -184,5 +184,16 @@ export async function publishDataset(root: string, name: string, version: string
 export async function assemble(c: LoadedCase, parts: readonly CasePart[], target: string): Promise<void> {
   await mkdir(target, { recursive: true });
   for (const part of parts)
-    if (c.parts.has(part)) await cp(join(c.dir, CASE_PARTS[part]), target, { recursive: true, force: true });
+    if (c.parts.has(part)) {
+      await cp(join(c.dir, CASE_PARTS[part]), target, { recursive: true, force: true });
+      // The dataset may be read-only; the copy is worked in and removed.
+      await makeWritable(target);
+    }
+}
+
+async function makeWritable(path: string): Promise<void> {
+  const stat = await lstat(path);
+  if (stat.isSymbolicLink()) return;
+  await chmod(path, stat.mode | 0o200);
+  if (stat.isDirectory()) for (const name of await readdir(path)) await makeWritable(join(path, name));
 }

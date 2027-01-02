@@ -138,3 +138,15 @@ describe('a case that expects a refusal', () => {
     expect(score.passed).toBe(false);
   });
 });
+
+describe('the price of an attempt', () => {
+  it('is only complete when every execution named one', () => {
+    const base = evidence(true, 'a');
+    const one = base.executions[0]!;
+    const priced = { ...one, usage: { ...one.usage, costUsd: 1 } };
+    const score = (executions: AttemptEvidence['executions']) =>
+      scoreAttempt({ outcome: 'solved' }, 0, { ...base, executions });
+    expect(score([priced, priced])).toMatchObject({ costUsd: 2, costComplete: true });
+    expect(score([priced, one])).toMatchObject({ costUsd: 1, costComplete: false });
+  });
+});

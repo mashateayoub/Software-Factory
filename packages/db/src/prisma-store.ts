@@ -1313,12 +1313,13 @@ export class PrismaFactoryStore implements FactoryStore {
     return row.pins as PromptPins;
   }
 
-  async createProposal({ createdAt, updatedAt, expected, ...p }: Proposal, audit: FactoryEvent) {
+  async createProposal({ createdAt, updatedAt, expected, approval, ...p }: Proposal, audit: FactoryEvent) {
     await this.prisma.$transaction([
       this.prisma.improvementProposal.create({
         data: {
           ...p,
           expected: expected ?? Prisma.DbNull,
+          approval: approval ?? Prisma.DbNull,
           createdAt: new Date(createdAt),
           updatedAt: new Date(updatedAt),
         },
@@ -1328,13 +1329,14 @@ export class PrismaFactoryStore implements FactoryStore {
   }
 
   async updateProposal(id: string, from: Proposal['state'], patch: Partial<Proposal>, audit: FactoryEvent) {
-    const { createdAt: _c, updatedAt, expected, ...p } = patch;
+    const { createdAt: _c, updatedAt, expected, approval, ...p } = patch;
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.improvementProposal.updateMany({
         where: { id, state: from },
         data: {
           ...p,
           ...(expected !== undefined ? { expected: expected ?? Prisma.DbNull } : {}),
+          ...(approval !== undefined ? { approval: approval ?? Prisma.DbNull } : {}),
           ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
         },
       });
@@ -1349,6 +1351,51 @@ export class PrismaFactoryStore implements FactoryStore {
       (r) =>
         ({ ...r, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() }) as Proposal,
     );
+  }
+
+  async promotePrompt(
+    candidate: Omit<PromptVersion, 'version' | 'status' | 'createdAt'>,
+    promotion: Omit<Promotion, 'version' | 'template' | 'checksum'>,
+    audit: FactoryEvent,
+    claim?: { proposalId: string; baseChecksum: string },
+  ): Promise<Promotion | null> {
+    const { template, checksum, content, variables, description, author } = candidate;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('factory.prompts'))`;
+      if (claim) {
+        const active = await tx.promptVersion.findFirst({ where: { template, status: 'active' } });
+        if (active?.checksum !== claim.baseChecksum) return null;
+        const { count } = await tx.improvementProposal.updateMany({
+          where: { id: claim.proposalId, state: 'approved' },
+          data: { state: 'promoted', updatedAt: new Date(promotion.promotedAt) },
+        });
+        if (!count) return null;
+      }
+      const stored = await tx.promptVersion.findMany({ where: { template } });
+      let version = stored.find((v) => v.checksum === checksum)?.version;
+      if (version === undefined) {
+        version = Math.max(0, ...stored.map((v) => v.version)) + 1;
+        await tx.promptTemplate.upsert({
+          where: { id: template },
+          create: { id: template, description },
+          update: {},
+        });
+        await tx.promptVersion.create({
+          data: { template, version, variables, content, checksum, author, status: 'candidate' },
+        });
+      }
+      await activatePrompt(tx, template, version);
+      const done = { ...promotion, template, version, checksum };
+      await tx.promotion.create({
+        data: {
+          ...done,
+          promotedAt: new Date(done.promotedAt),
+          rolledBackAt: done.rolledBackAt ? new Date(done.rolledBackAt) : null,
+        },
+      });
+      await tx.auditEvent.create({ data: auditData(audit) });
+      return done;
+    });
   }
 
   async listPromotions(): Promise<Promotion[]> {

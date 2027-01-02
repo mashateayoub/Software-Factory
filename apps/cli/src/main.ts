@@ -1798,6 +1798,85 @@ improve
     printProposal(await client().post<Json>(`${improvementPath(id)}/reject`, { reason: o.reason }));
   });
 
+interface ExperimentRow {
+  run: { id: string; split: string; status: string; dataset: string; version: string };
+  decision: { outcome: string; failedLimits: string[]; why: string } | null;
+  differences: string[];
+  passed: boolean;
+}
+improve
+  .command('experiments <id>')
+  .description('What the experiments of a proposal show')
+  .action(async (id: string) => {
+    const list = await client().get<ExperimentRow[]>(`${improvementPath(id)}/experiments`);
+    out(list, () => {
+      if (!list.length) return console.log('No experiments.');
+      for (const e of list) {
+        const r = e.run;
+        console.log(`${r.split}  ${r.status}  ${r.dataset}@${r.version}  run ${r.id}`);
+        console.log(`  changed: ${e.differences.join('; ')}`);
+        if (e.decision) console.log(`  ${e.decision.outcome}: ${e.decision.why}`);
+        for (const limit of e.decision?.failedLimits ?? []) console.log(`  FAILS: ${limit}`);
+        if (e.passed) console.log('  This experiment supports promotion.');
+      }
+    });
+  });
+improve
+  .command('experiment <id> <dataset>')
+  .description('Run baseline and candidate on <name>@<version>. Uses quota within the budget given.')
+  .addOption(new Option('--split <split>').choices(['dev', 'held-out']).makeOptionMandatory())
+  .requiredOption('--implementer <provider>')
+  .requiredOption('--reviewer <provider>')
+  .requiredOption('--usd <amount>', 'money limit; Codex reports none, its tokens limit it')
+  .requiredOption('--tokens <provider=count>', 'token limit per provider (repeatable)', collect, [])
+  .requiredOption('--executions <count>', 'limit of agent executions')
+  .requiredOption('--minutes <count>', 'limit of agent and check time')
+  .option('--repetitions <n>', 'attempts per case and variant', '1')
+  .option('--case <id>', 'only this case (repeatable)', collect, [])
+  .option('--metric <metric>', 'pass_rate, repair_cycles, executions or cost', 'pass_rate')
+  .option('--min <n>', 'smallest improvement worth having', '0.1')
+  .option('--max-cost-increase <fraction>', 'how much more an attempt may cost', '0.25')
+  .action(async (id: string, ref: string, o: Json) => {
+    datasetRef(ref);
+    const [dataset, version] = ref.split('@');
+    const run = await client().post<{ id: string }>(`${improvementPath(id)}/experiments`, {
+      split: o.split,
+      dataset,
+      version,
+      implementer: o.implementer,
+      reviewer: o.reviewer,
+      repetitions: Number(o.repetitions),
+      ...(o.case.length ? { cases: o.case } : {}),
+      budget: {
+        usd: Number(o.usd),
+        tokens: Object.fromEntries(
+          (o.tokens as string[]).map((t) => [t.split('=')[0], Number(t.split('=')[1])]),
+        ),
+        executions: Number(o.executions),
+        minutes: Number(o.minutes),
+      },
+      rule: {
+        metric: o.metric,
+        minImprovement: Number(o.min),
+        maxCostIncrease: Number(o.maxCostIncrease),
+      },
+    });
+    out(run, () => console.log(`started run ${run.id}; follow it with: factory improve experiments ${id}`));
+  });
+improve
+  .command('approve <id>')
+  .description('Approve the exact text, on the evidence of its held-out experiment')
+  .action(async (id: string) => {
+    printProposal(await client().post<Json>(`${improvementPath(id)}/approve`));
+  });
+improve
+  .command('promote <id>')
+  .description('Make an approved text the active version for new runs')
+  .action(async (id: string) => {
+    const done = await client().post<{ template: string; version: number }>(`${improvementPath(id)}/promote`);
+    out(done, () => console.log(`${done.template} is now version ${done.version}`));
+  });
+
 const causes = program.command('causes').description('Why a task failed or was sent back');
 const causesPath = (taskId: string) => `/tasks/${encodeURIComponent(taskId)}/causes`;
 const printCauses = (r: Json) =>
