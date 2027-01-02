@@ -1045,3 +1045,34 @@ test('a benchmark run is confirmed with its estimate, then can be cancelled', as
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
 });
+
+test('improvements: a proposal shows its exact change, and a rejected one is recognised', async ({
+  page,
+}) => {
+  const proposal = {
+    target: 'rule.context',
+    content: '{"budgetChars":16000}',
+    title: 'Give agents more project knowledge',
+    hypothesis: 'fewer findings about missing context',
+    metric: 'repair_cycles',
+    expected: { direction: 'decrease', by: 0.2 },
+    risks: 'longer prompts',
+    rollback: 'activate the previous version',
+  };
+  const protectedChange = await page.request.post('/improvements', {
+    data: { ...proposal, content: '{"budgetChars":16000,"maxBudgetUsd":99}' },
+  });
+  expect(protectedChange.ok()).toBe(false);
+  expect((await page.request.post('/improvements', { data: proposal })).ok()).toBe(true);
+
+  await page.getByRole('tab', { name: 'Improvements' }).click();
+  await page.getByRole('button', { name: /Give agents more project knowledge/ }).click();
+  await expect(page.getByText('+{"budgetChars":16000}')).toBeVisible();
+  await expect(page.getByText('-{"budgetChars":12000}')).toBeVisible();
+  await page.getByLabel('Reason to reject').fill('no evidence yet');
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByText('rejected', { exact: true })).toBeVisible();
+
+  const again = await page.request.post('/improvements', { data: proposal });
+  expect(await again.text()).toContain('no evidence yet');
+});

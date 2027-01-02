@@ -19,3 +19,5 @@ export * from './evaluation.js';
 export * from './metrics.js';
 export * from './causes.js';
 export * from './evaluation-run.js';
+export * from './patterns.js';
+export * from './improvements.js';

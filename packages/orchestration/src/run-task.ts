@@ -454,8 +454,8 @@ class TaskRun {
   async execute(): Promise<TaskRecord> {
     try {
       await this.checkPolicy();
-      await this.route();
       this.prompts = await RunPrompts.forRun(this.deps.store, this.task.id, this.task.runNumber);
+      await this.route();
       await this.acquireWorkspace();
       const planContext = await this.plan();
       const max = this.deps.config.maxRepairCycles;
@@ -645,12 +645,16 @@ class TaskRun {
   private async route() {
     const out = await this.step('route', 0, async () => {
       const health = await this.deps.providers.healthAll();
+      // A routing rule only reorders the providers this installation already allows.
+      const rule = this.prompts.rule('rule.routing');
+      const configured = this.deps.config.providerPreference;
+      const first = (rule.value.prefer[this.task.kind] ?? []).filter((p) => configured.includes(p));
       const decision = routeTask({
         requestedImplementer: this.task.implementerProvider,
         requestedReviewer: this.task.reviewerProvider,
         risk: this.task.risk,
         health,
-        preference: this.deps.config.providerPreference,
+        preference: [...new Set<ProviderId>([...first, ...configured])],
         ...(this.deps.config.reviewerPreference
           ? { reviewerPreference: this.deps.config.reviewerPreference }
           : {}),
@@ -659,7 +663,7 @@ class TaskRun {
         await this.to('BLOCKED', 'no eligible provider', { reasons: decision.reasons });
         throw new StopRun();
       }
-      await this.emit('routing.decided', { ...decision });
+      await this.emit('routing.decided', { ...decision, rule: rule.ref });
       return { ...decision } as Record<string, unknown>;
     });
     if (this.task.state === 'READY') {
@@ -809,12 +813,14 @@ class TaskRun {
       mode,
     );
     // Project knowledge and related history come first; task-specific context (diff, findings, plans) follows.
+    const contextRule = this.prompts.rule('rule.context');
     const assembled = await assembleContext(
       this.deps.store,
       this.project,
       this.task,
       mode,
       this.roleFor(mode),
+      contextRule.value.budgetChars,
     );
     context = [...assembled.items, ...context];
     const executionId = randomUUID();
@@ -850,7 +856,15 @@ class TaskRun {
     });
     await this.emit(
       'agent.execution.started',
-      { provider, mode, cycle, providerVersion: caps.version, prompts: prompt.refs(), ...choice },
+      {
+        provider,
+        mode,
+        cycle,
+        providerVersion: caps.version,
+        prompts: prompt.refs(),
+        rules: [contextRule.ref],
+        ...choice,
+      },
       executionId,
     );
     this.running.set(this.task.id, { provider, executionId });
@@ -1119,7 +1133,9 @@ class TaskRun {
   }
 
   private planningMode(): 'none' | 'single' | 'dual' {
-    return this.task.generated ? 'none' : planningFor(this.task, this.project.quality);
+    return this.task.generated
+      ? 'none'
+      : planningFor(this.task, this.project.quality, this.prompts.rule('rule.planning').value.dualFrom);
   }
 
   /**

@@ -1691,6 +1691,113 @@ program
     });
   });
 
+const patterns = program.command('patterns').description('Problems that come back across tasks');
+const printPatterns = (list: Json[]) =>
+  out(list, () => {
+    if (!list.length) return console.log('No patterns.');
+    for (const p of list) {
+      console.log(`\n${p.title} [${p.detector}, ${p.confidence} confidence, ${p.status}]\n  ${p.summary}`);
+      const price = p.size.costUsd === null ? 'no price reported' : `$${p.size.costUsd.toFixed(2)} reported`;
+      console.log(`  ${p.size.tasks} tasks, ${p.size.executions} executions, ${price}  (${p.id})`);
+      if (p.dismissReason) console.log(`  dismissed by ${p.dismissedBy}: ${p.dismissReason}`);
+    }
+  });
+patterns
+  .command('list')
+  .option('--project <id>')
+  .action(async (o) => {
+    const q = o.project ? `?project=${encodeURIComponent(o.project)}` : '';
+    printPatterns(await client().get<Json[]>(`/patterns${q}`));
+  });
+patterns
+  .command('analyze')
+  .description('Look for recurring problems now; no agent is asked and no quota is used')
+  .option('--project <id>')
+  .option('--days <n>', 'only tasks created in this many days')
+  .action(async (o) => {
+    const body = {
+      ...(o.project ? { project: o.project } : {}),
+      ...(o.days ? { days: Number(o.days) } : {}),
+    };
+    printPatterns(await client().post<Json[]>('/patterns/analyze', body));
+  });
+patterns
+  .command('dismiss <id>')
+  .requiredOption('--reason <text>', 'why this is not worth acting on')
+  .action(async (id: string, o) => {
+    await client().post<Json>(`/patterns/${encodeURIComponent(id)}/dismiss`, { reason: o.reason });
+    console.log('Dismissed.');
+  });
+
+const improve = program.command('improve').description('Proposed changes to prompts and rules');
+const improvementPath = (id: string) => `/improvements/${encodeURIComponent(id)}`;
+const printProposal = (p: Json) =>
+  out(p, () => {
+    console.log(`${p.title}  [${p.state}]  ${p.id}`);
+    console.log(`changes ${p.target} (written against version ${p.baseVersion}), by ${p.author}`);
+    if (p.stale) console.log('The template has since changed: write the proposal against the new text.');
+    if (p.pattern) console.log(`because: ${p.pattern.title} (${p.pattern.id})`);
+    if (p.hypothesis) console.log(`hypothesis: ${p.hypothesis}`);
+    if (p.metric && p.expected)
+      console.log(`expected: ${p.metric} to ${p.expected.direction} by ${p.expected.by}`);
+    if (p.risks) console.log(`risks: ${p.risks}`);
+    if (p.rollback) console.log(`rollback: ${p.rollback}`);
+    if (p.stateReason) console.log(`reason: ${p.stateReason}`);
+    if (p.missing?.length) console.log(`before it can be tried it needs ${p.missing.join(', ')}`);
+    if (p.diff) console.log(`\n${p.diff}`);
+  });
+improve.command('list').action(async () => {
+  const list = await client().get<Json[]>('/improvements');
+  out(list, () => {
+    if (!list.length) return console.log('No proposals.');
+    table(list.map((p) => ({ id: p.id, state: p.state, target: p.target, by: p.author, title: p.title })));
+  });
+});
+improve.command('show <id>').action(async (id: string) => {
+  printProposal(await client().get<Json>(improvementPath(id)));
+});
+improve
+  .command('create')
+  .description('Propose a new text for a prompt or rule template')
+  .requiredOption('--target <template>', 'e.g. mode.implement or rule.context')
+  .requiredOption('--content <file>', 'a file with the whole new text')
+  .requiredOption('--title <text>')
+  .option('--pattern <id>', 'the pattern that motivates it')
+  .option('--hypothesis <text>')
+  .option('--metric <id>', 'the metric expected to move')
+  .addOption(new Option('--direction <direction>').choices(['increase', 'decrease']))
+  .option('--by <n>', 'how much it is expected to move')
+  .option('--risks <text>')
+  .option('--rollback <text>')
+  .action(async (o) => {
+    printProposal(
+      await client().post<Json>('/improvements', {
+        target: o.target,
+        content: readFileSync(o.content, 'utf8').replace(/\n$/, ''),
+        title: o.title,
+        ...(o.pattern ? { patternId: o.pattern } : {}),
+        ...(o.hypothesis ? { hypothesis: o.hypothesis } : {}),
+        ...(o.metric ? { metric: o.metric } : {}),
+        ...(o.direction && o.by ? { expected: { direction: o.direction, by: Number(o.by) } } : {}),
+        ...(o.risks ? { risks: o.risks } : {}),
+        ...(o.rollback ? { rollback: o.rollback } : {}),
+      }),
+    );
+  });
+improve
+  .command('draft <patternId>')
+  .description('Have one agent draft a proposal for a pattern (uses quota)')
+  .requiredOption('--target <template>')
+  .action(async (patternId: string, o) => {
+    printProposal(await client().post<Json>('/improvements/draft', { patternId, target: o.target }));
+  });
+improve
+  .command('reject <id>')
+  .requiredOption('--reason <text>')
+  .action(async (id: string, o) => {
+    printProposal(await client().post<Json>(`${improvementPath(id)}/reject`, { reason: o.reason }));
+  });
+
 const causes = program.command('causes').description('Why a task failed or was sent back');
 const causesPath = (taskId: string) => `/tasks/${encodeURIComponent(taskId)}/causes`;
 const printCauses = (r: Json) =>

@@ -4,6 +4,9 @@ import {
   FactoryError,
   type AcceptedFinding,
   type CauseLabel,
+  type Pattern,
+  type Promotion,
+  type Proposal,
   type Deployment,
   type DeploymentState,
   type FactoryEvent,
@@ -126,6 +129,53 @@ export class InMemoryFactoryStore implements FactoryStore {
     return clone([...this.projects.values()]);
   }
 
+  private readonly proposals = new Map<string, Proposal>();
+  promotions: Promotion[] = [];
+  async createProposal(proposal: Proposal, audit: FactoryEvent) {
+    this.proposals.set(proposal.id, clone(proposal));
+    this.audit.push(clone(audit));
+  }
+  async updateProposal(id: string, from: Proposal['state'], patch: Partial<Proposal>, audit: FactoryEvent) {
+    const p = this.proposals.get(id);
+    if (!p || p.state !== from) return false;
+    Object.assign(p, clone(patch));
+    this.audit.push(clone(audit));
+    return true;
+  }
+  async listProposals() {
+    return clone([...this.proposals.values()].reverse());
+  }
+  async listPromotions() {
+    return clone(this.promotions);
+  }
+
+  private readonly patterns = new Map<string, Pattern>();
+  async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
+    for (const p of patterns) {
+      const old = [...this.patterns.values()].find(
+        (x) => x.projectId === p.projectId && x.signature === p.signature,
+      );
+      const kept = old && {
+        id: old.id,
+        status: old.status,
+        dismissedBy: old.dismissedBy,
+        dismissReason: old.dismissReason,
+        firstSeenAt: old.firstSeenAt,
+      };
+      this.patterns.set(kept?.id ?? p.id, clone({ ...p, ...kept }));
+    }
+    await this.appendAudit(audit);
+  }
+  async dismissPattern(id: string, by: string, reason: string, audit: FactoryEvent) {
+    const p = this.patterns.get(id)!;
+    this.patterns.set(id, { ...p, status: 'dismissed', dismissedBy: by, dismissReason: reason });
+    await this.appendAudit(audit);
+  }
+  async listPatterns(filter: { projectId?: string } = {}) {
+    return clone(
+      [...this.patterns.values()].filter((p) => !filter.projectId || p.projectId === filter.projectId),
+    );
+  }
   async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {
     this.causeLabels.push(...clone(labels));
     await this.appendAudit(audit);

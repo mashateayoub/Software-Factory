@@ -53,6 +53,18 @@ describe('prompt versions in a run', () => {
             status: 'candidate',
             createdAt: '',
           });
+          // Only a promoted version from outside the repository is loaded.
+          store.promotions.push({
+            id: 'promotion',
+            template: 'mode.implement',
+            version: 2,
+            checksum: promptChecksum(content),
+            proposalId: 'proposal',
+            experimentId: 'experiment',
+            promotedBy: 'lead',
+            promotedAt: '',
+            rolledBackAt: null,
+          });
           void store.activatePromptVersion('mode.implement', 2); // in memory: done before it returns
         }
         return { structuredOutput: i === 0 ? changesRequired() : approve(req.acceptanceCriteria) };

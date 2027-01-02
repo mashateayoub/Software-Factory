@@ -11,6 +11,9 @@ import {
   SchedulingSchema,
   type AcceptedFinding,
   type CauseLabel,
+  type Pattern,
+  type Promotion,
+  type Proposal,
   type ExecutionMode,
   type ProviderId,
   type AgentExecutionResult,
@@ -1308,6 +1311,93 @@ export class PrismaFactoryStore implements FactoryStore {
       where: { ownerId_runNumber: { ownerId, runNumber } },
     });
     return row.pins as PromptPins;
+  }
+
+  async createProposal({ createdAt, updatedAt, expected, ...p }: Proposal, audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      this.prisma.improvementProposal.create({
+        data: {
+          ...p,
+          expected: expected ?? Prisma.DbNull,
+          createdAt: new Date(createdAt),
+          updatedAt: new Date(updatedAt),
+        },
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+
+  async updateProposal(id: string, from: Proposal['state'], patch: Partial<Proposal>, audit: FactoryEvent) {
+    const { createdAt: _c, updatedAt, expected, ...p } = patch;
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.improvementProposal.updateMany({
+        where: { id, state: from },
+        data: {
+          ...p,
+          ...(expected !== undefined ? { expected: expected ?? Prisma.DbNull } : {}),
+          ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
+        },
+      });
+      if (count) await tx.auditEvent.create({ data: auditData(audit) });
+      return count > 0;
+    });
+  }
+
+  async listProposals(): Promise<Proposal[]> {
+    const rows = await this.prisma.improvementProposal.findMany({ orderBy: { createdAt: 'desc' } });
+    return rows.map(
+      (r) =>
+        ({ ...r, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString() }) as Proposal,
+    );
+  }
+
+  async listPromotions(): Promise<Promotion[]> {
+    const rows = await this.prisma.promotion.findMany({ orderBy: { promotedAt: 'asc' } });
+    return rows.map((r) => ({
+      ...r,
+      promotedAt: r.promotedAt.toISOString(),
+      rolledBackAt: r.rolledBackAt?.toISOString() ?? null,
+    }));
+  }
+
+  async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      ...patterns.map(({ firstSeenAt, lastSeenAt, ...p }) => {
+        const data = { ...p, firstSeenAt: new Date(firstSeenAt), lastSeenAt: new Date(lastSeenAt) };
+        // Two scans may find the same new problem at once: the first stored it, the other adds to it.
+        const {
+          id: _id,
+          status: _status,
+          dismissedBy: _by,
+          dismissReason: _reason,
+          firstSeenAt: _first,
+          ...seen
+        } = data;
+        const where = { projectId_signature: { projectId: p.projectId, signature: p.signature } };
+        return this.prisma.pattern.upsert({ where, create: data, update: seen });
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async dismissPattern(id: string, by: string, reason: string, audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      this.prisma.pattern.update({
+        where: { id },
+        data: { status: 'dismissed', dismissedBy: by, dismissReason: reason },
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async listPatterns(filter: { projectId?: string } = {}): Promise<Pattern[]> {
+    const rows = await this.prisma.pattern.findMany({ where: filter, orderBy: { firstSeenAt: 'asc' } });
+    return rows.map(
+      (r) =>
+        ({
+          ...r,
+          firstSeenAt: r.firstSeenAt.toISOString(),
+          lastSeenAt: r.lastSeenAt.toISOString(),
+        }) as Pattern,
+    );
   }
 
   async addCauseLabels(labels: CauseLabel[], audit: FactoryEvent) {

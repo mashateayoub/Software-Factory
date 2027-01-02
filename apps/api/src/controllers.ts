@@ -647,6 +647,43 @@ export class InsightsController {
   outcomeTasks(@Param('metric') metric: string, @Query() query: unknown) {
     return this.c.insights.outcomeTasks(metric, query);
   }
+  @Get('patterns')
+  patterns(@Query('project') project?: string) {
+    return this.c.insights.patterns(project);
+  }
+  @Post('patterns/analyze')
+  analyzePatterns(@Body() body: unknown, @Headers() h: H) {
+    return this.c.insights.analyzePatterns(body, actorOf(h));
+  }
+  @Post('patterns/:id/dismiss')
+  dismissPattern(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.insights.dismissPattern(id, body, actorOf(h));
+  }
+  @Get('improvements')
+  improvements() {
+    return this.c.improvements.list();
+  }
+  @Post('improvements')
+  propose(@Body() body: unknown, @Headers() h: H) {
+    return this.c.improvements.create(body, actorOf(h));
+  }
+  /** One agent drafts a proposal for a pattern. Uses quota; the draft is labelled as the agent's. */
+  @Post('improvements/draft')
+  draftProposal(@Body() body: unknown, @Headers() h: H) {
+    return this.c.improvements.draft(body, actorOf(h));
+  }
+  @Get('improvements/:id')
+  improvement(@Param('id') id: string) {
+    return this.c.improvements.show(id);
+  }
+  @Patch('improvements/:id')
+  editProposal(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.improvements.edit(id, body, actorOf(h));
+  }
+  @Post('improvements/:id/reject')
+  rejectProposal(@Param('id') id: string, @Body() body: unknown, @Headers() h: H) {
+    return this.c.improvements.reject(id, body, actorOf(h));
+  }
   @Get('tasks/:id/causes')
   causes(@Param('id') id: string) {
     return this.c.insights.causes(id);
