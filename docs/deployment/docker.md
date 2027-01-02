@@ -72,4 +72,6 @@ docker compose logs -f api
 docker compose down                     # keeps the database volume
 ```
 
-CI uses its own image (`ci/Dockerfile`, run by `ci/run-ci.sh` and the `Jenkinsfile`).
+CI uses its own image (`ci/Dockerfile`, run by `ci/run-ci.sh` and the `Jenkinsfile`). The script
+prints how long each step took. On a branch that changes nothing they depend on, it does not run
+the benchmark cases.
