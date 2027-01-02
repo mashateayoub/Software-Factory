@@ -67,7 +67,14 @@ export const ProposalDraftSchema = z.strictObject({
 
 export const ProposalDraftRequestSchema = z.strictObject({ patternId: z.string(), target: z.string() });
 
-export const ProposalEditSchema = ProposalCreateSchema.omit({ target: true }).partial();
+/** An edit changes only what it names: the creation defaults would blank the rest. */
+export const ProposalEditSchema = ProposalCreateSchema.omit({ target: true })
+  .extend({
+    hypothesis: z.string().max(2_000),
+    risks: z.string().max(2_000),
+    rollback: z.string().max(2_000),
+  })
+  .partial();
 
 export const ProposalRejectSchema = z.strictObject({ reason: z.string().min(1).max(2_000) });
 

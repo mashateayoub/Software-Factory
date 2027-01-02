@@ -45,6 +45,13 @@ describe.each([
     await expect(improvements.move(p, 'experiment', 'alice')).rejects.toThrow(/still needs a hypothesis/);
     const edited = await improvements.edit(p.id, complete, 'alice');
     expect((await improvements.show(p.id)).missing).toEqual([]);
+    // Editing one thing leaves the others as they were.
+    await improvements.edit(p.id, { risks: 'slower runs' }, 'alice');
+    expect(await improvements.edit(p.id, { title: 'Read first' }, 'alice')).toMatchObject({
+      hypothesis: 'fewer repairs',
+      rollback: 'activate the previous version',
+      risks: 'slower runs',
+    });
 
     await improvements.reject(edited.id, { reason: 'made no difference' }, 'bob');
     await expect(improvements.create(draft(text), 'alice')).rejects.toThrow(/made no difference/);
