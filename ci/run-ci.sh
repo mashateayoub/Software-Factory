@@ -23,10 +23,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "== build CI image"
+# Each step prints how long it took, so that a slow one can be seen instead of guessed.
+step_name=""
+step_start=0
+step() {
+  if [ -n "$step_name" ]; then echo "== took $((SECONDS - step_start))s: $step_name"; fi
+  step_name="$1"
+  step_start=$SECONDS
+  echo "== $1"
+}
+
+step "build CI image"
 docker build -q -f ci/Dockerfile -t "$image" -t "$cache" . >/dev/null
 
-echo "== start PostgreSQL"
+step "start PostgreSQL"
 docker network create "$net" >/dev/null
 docker run -d --name "$db" --network "$net" \
   -e POSTGRES_USER=factory -e POSTGRES_PASSWORD=factory -e POSTGRES_DB=factory \
@@ -39,18 +49,34 @@ for _ in $(seq 1 60); do
 done
 docker exec "$db" pg_isready -h 127.0.0.1 -U factory -d factory >/dev/null
 
+# Running every case of the committed benchmark datasets takes about a minute of all cores. It is
+# skipped only on a branch that changes nothing the result depends on; on main, or when there is
+# nothing to compare with, it always runs. The datasets are still loaded and their files checked.
+skip_dataset=0
+inputs=(evaluations packages/evaluation packages/quality-gates packages/workspace-manager
+  packages/policy-engine packages/provider-sdk 'packages/domain/src/evaluation*'
+  'packages/contracts/src/evaluation*' package-lock.json ci)
+base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+if [ -n "$base" ] && [ "$base" != "$(git rev-parse HEAD)" ] &&
+  git diff --quiet "$base" -- "${inputs[@]}" &&
+  [ -z "$(git ls-files --others --exclude-standard -- "${inputs[@]}")" ]; then
+  skip_dataset=1
+  echo "== benchmark cases are not run: nothing they depend on changed since $base"
+fi
+
 run() {
   docker run --rm --network "$net" \
+    -e FACTORY_SKIP_DATASET_CHECK="$skip_dataset" \
     -e DATABASE_URL="postgresql://factory:factory@$db:5432/factory?schema=public" \
     -e FACTORY_LIVE_TESTS=0 -e CI=true \
     "$image" bash -c "$1"
 }
 
-echo "== migrate, lint, typecheck, format, dashboard build"
-run 'npx prisma migrate deploy && npm run -s lint && npm run -s typecheck && npm run -s format:check && npm run -s web:build'
-echo "== tests (unit, integration, PostgreSQL)"
+step "migrate, lint, typecheck, format"
+run 'npx prisma migrate deploy && npm run -s lint && npm run -s typecheck && npm run -s format:check'
+step "tests (unit, integration, PostgreSQL)"
 run 'npm test'
-echo "== sandbox and secret-scan tests (gate containers on the host's Docker)"
+step "sandbox and secret-scan tests (gate containers on the host's Docker)"
 # The only step with the Docker socket. FACTORY_REQUIRE_SANDBOX_TESTS turns "Docker unavailable"
 # into a failure, so CI can never pass with the security tests silently skipped.
 # Runs as uid 1001, a user the node image does not have, with private (0700) worktrees: gate
@@ -62,10 +88,11 @@ docker run --rm --network "$net" --user 1001:1001 --group-add "$sock_gid" \
   -e DATABASE_URL="postgresql://factory:factory@$db:5432/factory?schema=public" \
   -e FACTORY_LIVE_TESTS=0 -e CI=true -e FACTORY_REQUIRE_SANDBOX_TESTS=1 \
   "$image" bash -c 'npx vitest run --configLoader runner packages/quality-gates/test/sandbox.test.ts tests/integration/sandboxed-gates.test.ts tests/integration/sandboxed-checks.test.ts tests/integration/agent-sandbox.test.ts tests/integration/docker-guard.test.ts tests/integration/dependency-lock.test.ts tests/integration/cli-package.test.ts'
-echo "== dashboard end-to-end (Playwright, Chromium)"
+step "dashboard build and end-to-end (Playwright, Chromium)"
 run 'npm run -s test:e2e'
-echo "== dependency audit (production, report only)"
+step "dependency audit (production, report only)"
 run 'npm audit --omit=dev || true'
-echo "== secret scan"
+step "secret scan"
 run 'gitleaks dir /repo --no-banner --redact'
-echo "== CI passed"
+step "done"
+echo "== CI passed (total ${SECONDS}s)"
