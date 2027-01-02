@@ -11,6 +11,7 @@ import {
 import {
   PROMPT_TEMPLATES,
   REPOSITORY_AUTHOR,
+  SHIPPED_CHECKSUMS,
   assertTemplate,
   promptChecksum,
   protectedViolation,
@@ -31,11 +32,14 @@ function untrusted(v: PromptVersion, promotions: readonly Promotion[]): string |
   // A template this code does not have is never asked for.
   if (!shipped) return null;
   if (promptChecksum(v.content) !== v.checksum) return 'its text does not match its checksum';
-  if (v.author === REPOSITORY_AUTHOR)
+  if (v.author === REPOSITORY_AUTHOR) {
     // An old shipped text stays good for the runs that started with it; the active one is the code's own.
-    return v.status === 'active' && v.checksum !== promptChecksum(shipped.content)
-      ? 'it claims to be shipped with the code and is not'
-      : null;
+    const known =
+      v.status === 'active'
+        ? v.checksum === promptChecksum(shipped.content)
+        : SHIPPED_CHECKSUMS[v.template]?.includes(v.checksum);
+    return known ? null : 'it claims to be shipped with the code and is not';
+  }
   const promoted = promotions.some(
     (p) => p.template === v.template && p.version === v.version && p.checksum === v.checksum,
   );

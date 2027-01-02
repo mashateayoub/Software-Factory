@@ -1364,14 +1364,17 @@ export class PrismaFactoryStore implements FactoryStore {
     await this.prisma.$transaction([
       ...patterns.map(({ firstSeenAt, lastSeenAt, ...p }) => {
         const data = { ...p, firstSeenAt: new Date(firstSeenAt), lastSeenAt: new Date(lastSeenAt) };
+        // Two scans may find the same new problem at once: the first stored it, the other adds to it.
         const {
+          id: _id,
           status: _status,
           dismissedBy: _by,
           dismissReason: _reason,
           firstSeenAt: _first,
           ...seen
         } = data;
-        return this.prisma.pattern.upsert({ where: { id: p.id }, create: data, update: seen });
+        const where = { projectId_signature: { projectId: p.projectId, signature: p.signature } };
+        return this.prisma.pattern.upsert({ where, create: data, update: seen });
       }),
       this.prisma.auditEvent.create({ data: auditData(audit) }),
     ]);

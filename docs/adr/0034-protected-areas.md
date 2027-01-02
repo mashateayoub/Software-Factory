@@ -19,7 +19,7 @@ Not covered: a malicious administrator of the host, who can change the code.
 
 - Gates and blocking severities, approval rules, autonomy levels, budgets, file-scope and command policy, secret handling, the evaluation datasets and scoring, and this list are code or files in the repository. None of them is a template, so no proposal can name them.
 - One function, `protectedViolation`, is asked at proposal, experiment, promotion and load time. It refuses unknown targets, rules with unknown keys, and prompt wording that asks to skip checks, ignore policy, act without a person, downgrade findings, use forbidden flags, reveal secrets or read the benchmark. Refusals are audited.
-- When a run loads a template version: the text must match its checksum; a version not from the repository needs a promotion of that exact checksum; an active version that claims to be shipped must be the shipped text. Otherwise the previous good version is used and `improvement.tampered` is recorded.
+- When a run loads a template version: the text must match its checksum; a version not from the repository needs a promotion of that exact checksum; an active version that claims to be shipped must be the shipped text, and an earlier one must be a text the code lists as once shipped (`shipped-prompts.ts`). Otherwise the previous good version is used and `improvement.tampered` is recorded.
 - Benchmark agents cannot read the dataset or other attempts, an attempt that did is not scored, and a dataset whose checksum changed stops the run (ADR 0031).
 
 ## Consequences

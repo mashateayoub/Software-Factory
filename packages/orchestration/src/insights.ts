@@ -108,8 +108,9 @@ export class Insights {
       );
     }
     // As stored now: a dismissal may have arrived while this was running.
-    const ids = new Set(saved.map((x) => x.id));
-    return (await store.listPatterns(project ? { projectId: project } : {})).filter((p) => ids.has(p.id));
+    const keys = new Set(saved.map((x) => `${x.projectId} ${x.signature}`));
+    const stored = await store.listPatterns(project ? { projectId: project } : {});
+    return stored.filter((p) => keys.has(`${p.projectId} ${p.signature}`));
   }
 
   async patterns(projectId?: string): Promise<Pattern[]> {

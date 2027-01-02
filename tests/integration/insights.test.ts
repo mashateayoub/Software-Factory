@@ -10,6 +10,7 @@ import {
   Insights,
   ProviderRegistry,
   type FactoryStore,
+  makeEvent,
 } from '@factory/orchestration';
 import {
   CORRECT_MATH,
@@ -300,6 +301,19 @@ describe.each(stores)('insights on %s', (_name, store) => {
       firstSeenAt: p.firstSeenAt,
     });
     expect(await insights.patterns(h.projectId)).toHaveLength(first.length);
+
+    // Two scans that both find something new: one record, under the id that was stored first.
+    const twin = { ...p, id: randomUUID(), signature: `${p.signature}:twin` };
+    const event = () =>
+      makeEvent('patterns.analyzed', { projectId: h.projectId, correlationId: 'twin' }, 'test', {});
+    await Promise.all([
+      h.store.savePatterns([twin], event()),
+      h.store.savePatterns([{ ...twin, id: randomUUID() }], event()),
+    ]);
+    const twins = (await h.store.listPatterns({ projectId: h.projectId })).filter(
+      (x) => x.signature === twin.signature,
+    );
+    expect(twins).toHaveLength(1);
 
     // A dismissal that arrives while a scan is writing is not undone by it.
     const q = again.find((x) => x.status === 'open') ?? p;
