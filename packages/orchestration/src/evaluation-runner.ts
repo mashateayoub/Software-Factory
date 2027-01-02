@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path';
 import {
   EvaluationRunRequestSchema,
   FactoryError,
+  CANDIDATE,
   ModelSettingsSchema,
   RubricAnswersSchema,
   providersOf,
@@ -13,6 +14,7 @@ import {
   type AttemptEvidence,
   type EvaluationRunStatus,
   type EvaluationVariant,
+  type ExperimentSpec,
   type ExecutionMode,
   type FactoryEventType,
   type ModelSettings,
@@ -25,6 +27,7 @@ import {
   inputTokensOf,
   classifyRisk,
   planningFor,
+  promptChecksum,
   reportMarkdown,
   type EvaluationReport,
   type ReportCase,
@@ -48,6 +51,7 @@ import {
 import { git, WorkspaceManager } from '@factory/workspace-manager';
 import { EventBus, makeEvent } from './events.js';
 import { InMemoryFactoryStore } from './memory-store.js';
+import { ensurePrompts } from './prompts.js';
 import { ProviderRegistry } from './providers.js';
 import { Orchestrator, type OrchestratorConfig } from './run-task.js';
 import { FactoryService } from './service.js';
@@ -309,6 +313,17 @@ export class EvaluationRunner {
   }
 
   async start(input: unknown, actor: string): Promise<EvaluationRunRecord> {
+    if ((input as { experiment?: unknown } | null)?.experiment !== undefined)
+      throw new FactoryError('VALIDATION_FAILED', 'an experiment is started from its proposal');
+    return this.queue(input, actor);
+  }
+
+  /** For the experiment service, which has checked the proposal and fixed the rule. */
+  async startExperiment(input: unknown, actor: string): Promise<EvaluationRunRecord> {
+    return this.queue(input, actor);
+  }
+
+  private async queue(input: unknown, actor: string): Promise<EvaluationRunRecord> {
     const { request, dataset, cases } = await this.plan(input);
     const id = randomUUID();
     const at = new Date(this.now()).toISOString();
@@ -739,6 +754,8 @@ export class EvaluationRunner {
       deniedPaths: this.deniedPaths(),
       ...(variant.reviewRules === 'before-adr-0017' ? { reviewRulesBeforeAdr0017: true } : {}),
     };
+    const experiment = meter.run.request.experiment;
+    if (experiment) await installTemplate(store, experiment, variant.name);
     await store.saveSetting(
       'models',
       models,
@@ -1104,4 +1121,34 @@ interface Meter {
   /** Stops the attempt's task, once there is one. */
   stop?: () => Promise<unknown>;
   running?: { provider: AgentProvider; executionId: string };
+}
+
+/**
+ * Puts the text a variant is to be measured with into the private store of one attempt. It is loaded like
+ * any promoted text, so the protected-area check applies to it there too (#28).
+ */
+async function installTemplate(store: FactoryStore, spec: ExperimentSpec, variant: string) {
+  await ensurePrompts(store);
+  const active = (await store.listPromptVersions()).find(
+    (v) => v.template === spec.template && v.status === 'active',
+  )!;
+  const content = variant === CANDIDATE ? spec.content : spec.baseContent;
+  const checksum = promptChecksum(content);
+  if (checksum === active.checksum) return;
+  const at = new Date().toISOString();
+  await store.promotePrompt(
+    { ...active, content, checksum, author: 'experiment' },
+    {
+      id: randomUUID(),
+      proposalId: spec.proposalId,
+      experimentId: randomUUID(),
+      promotedBy: ACTOR,
+      promotedAt: at,
+      rolledBackAt: null,
+    },
+    makeEvent('experiment.installed', { projectId: spec.proposalId, correlationId: spec.proposalId }, ACTOR, {
+      template: spec.template,
+      variant,
+    }),
+  );
 }
