@@ -107,7 +107,9 @@ export class Insights {
         }),
       );
     }
-    return saved;
+    // As stored now: a dismissal may have arrived while this was running.
+    const ids = new Set(saved.map((x) => x.id));
+    return (await store.listPatterns(project ? { projectId: project } : {})).filter((p) => ids.has(p.id));
   }
 
   async patterns(projectId?: string): Promise<Pattern[]> {
@@ -126,8 +128,10 @@ export class Insights {
     const pattern = (await this.deps.store.listPatterns()).find((p) => p.id === id);
     if (!pattern) throw new FactoryError('NOT_FOUND', `pattern ${id} not found`);
     const dismissed: Pattern = { ...pattern, status: 'dismissed', dismissedBy: actor, dismissReason: reason };
-    await this.deps.store.savePatterns(
-      [dismissed],
+    await this.deps.store.dismissPattern(
+      id,
+      actor,
+      reason,
       makeEvent('pattern.dismissed', { projectId: pattern.projectId, correlationId: randomUUID() }, actor, {
         patternId: id,
         reason,

@@ -109,6 +109,26 @@ describe('pattern detectors', () => {
     expect(found(dear)).toEqual(['recurring-cause:weak-test:fix']);
   });
 
+  it('takes nothing from tasks that only ran on the mock provider', () => {
+    const tasks = ['a', 'b'].map((id) => task(id));
+    const gates = Array.from({ length: 20 }, (_, i) => ({
+      projectId: 'p',
+      taskId: i % 2 ? 'a' : 'b',
+      name: 'test',
+      passed: true,
+    }));
+    expect(
+      found(
+        input(
+          tasks,
+          tasks.map((t) => run(t.id, 1, { provider: 'mock' })),
+          tasks.map((t) => [t.id, [cause('weak-test', t.id)]] as [string, CauseItem[]]),
+          gates,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
   it('names severity drift and missing context apart, and ignores unclassified items', () => {
     const tasks = [task('a'), task('b')];
     const both = (code: CauseItem['cause']) =>

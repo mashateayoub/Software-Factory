@@ -151,7 +151,21 @@ export class InMemoryFactoryStore implements FactoryStore {
 
   private readonly patterns = new Map<string, Pattern>();
   async savePatterns(patterns: Pattern[], audit: FactoryEvent) {
-    for (const p of patterns) this.patterns.set(p.id, clone(p));
+    for (const p of patterns) {
+      const old = this.patterns.get(p.id);
+      const kept = old && {
+        status: old.status,
+        dismissedBy: old.dismissedBy,
+        dismissReason: old.dismissReason,
+        firstSeenAt: old.firstSeenAt,
+      };
+      this.patterns.set(p.id, clone({ ...p, ...kept }));
+    }
+    await this.appendAudit(audit);
+  }
+  async dismissPattern(id: string, by: string, reason: string, audit: FactoryEvent) {
+    const p = this.patterns.get(id)!;
+    this.patterns.set(id, { ...p, status: 'dismissed', dismissedBy: by, dismissReason: reason });
     await this.appendAudit(audit);
   }
   async listPatterns(filter: { projectId?: string } = {}) {

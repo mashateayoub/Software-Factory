@@ -748,7 +748,9 @@ export interface FactoryStore {
   listCauseLabels(taskId: string): Promise<CauseLabel[]>;
 
   /** Recurring problems (#24). Saving replaces the record with the same id. */
+  /** Adds new patterns; a known one gets the new evidence and keeps its status and when it was first seen. */
   savePatterns(patterns: Pattern[], audit: FactoryEvent): Promise<void>;
+  dismissPattern(id: string, by: string, reason: string, audit: FactoryEvent): Promise<void>;
   listPatterns(filter?: { projectId?: string }): Promise<Pattern[]>;
 
   /** Proposed changes to templates (#25). */

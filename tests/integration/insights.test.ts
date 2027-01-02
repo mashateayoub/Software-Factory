@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CauseSuggestionsSchema } from '@factory/contracts';
 import { PrismaClient, PrismaFactoryStore } from '@factory/db';
 import type { MockScript } from '@factory/mock-provider';
@@ -300,5 +300,18 @@ describe.each(stores)('insights on %s', (_name, store) => {
       firstSeenAt: p.firstSeenAt,
     });
     expect(await insights.patterns(h.projectId)).toHaveLength(first.length);
+
+    // A dismissal that arrives while a scan is writing is not undone by it.
+    const q = again.find((x) => x.status === 'open') ?? p;
+    const save = h.store.savePatterns.bind(h.store);
+    vi.spyOn(h.store, 'savePatterns').mockImplementationOnce(async (patterns, audit) => {
+      await insights.dismissPattern(q.id, { reason: 'while scanning' }, 'bob');
+      await save(patterns, audit);
+    });
+    const during = await insights.analyzePatterns({ project: h.projectId }, 'scheduler');
+    expect(during.find((x) => x.id === q.id)).toMatchObject({
+      status: 'dismissed',
+      dismissReason: 'while scanning',
+    });
   }, 60_000);
 });

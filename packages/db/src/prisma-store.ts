@@ -1364,7 +1364,23 @@ export class PrismaFactoryStore implements FactoryStore {
     await this.prisma.$transaction([
       ...patterns.map(({ firstSeenAt, lastSeenAt, ...p }) => {
         const data = { ...p, firstSeenAt: new Date(firstSeenAt), lastSeenAt: new Date(lastSeenAt) };
-        return this.prisma.pattern.upsert({ where: { id: p.id }, create: data, update: data });
+        const {
+          status: _status,
+          dismissedBy: _by,
+          dismissReason: _reason,
+          firstSeenAt: _first,
+          ...seen
+        } = data;
+        return this.prisma.pattern.upsert({ where: { id: p.id }, create: data, update: seen });
+      }),
+      this.prisma.auditEvent.create({ data: auditData(audit) }),
+    ]);
+  }
+  async dismissPattern(id: string, by: string, reason: string, audit: FactoryEvent) {
+    await this.prisma.$transaction([
+      this.prisma.pattern.update({
+        where: { id },
+        data: { status: 'dismissed', dismissedBy: by, dismissReason: reason },
       }),
       this.prisma.auditEvent.create({ data: auditData(audit) }),
     ]);

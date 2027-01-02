@@ -39,10 +39,14 @@ export type FoundPattern = Pick<
 const isRepair = (e: ExecutionFact) => e.mode === 'implement' && e.cycle > 0;
 
 export function detectPatterns(input: PatternInput, t = PATTERN_THRESHOLDS): FoundPattern[] {
-  const tasks = input.facts.tasks.filter((x) => !x.generated);
+  // Mock executions are rehearsals; they are no evidence of anything, and neither is a task that had no other.
+  const ran = new Set(input.facts.executions.map((e) => e.taskId));
+  const ranForReal = new Set(
+    input.facts.executions.filter((e) => e.provider !== 'mock').map((e) => e.taskId),
+  );
+  const tasks = input.facts.tasks.filter((x) => !x.generated && (!ran.has(x.id) || ranForReal.has(x.id)));
   const byId = new Map(tasks.map((x) => [x.id, x]));
   const runs = new Map<string, ExecutionFact[]>();
-  // Mock executions are rehearsals; they are no evidence of anything.
   for (const e of input.facts.executions)
     if (e.provider !== 'mock' && byId.has(e.taskId)) runs.set(e.taskId, [...(runs.get(e.taskId) ?? []), e]);
   const lastEvent = new Map<string, string>();
