@@ -590,6 +590,13 @@ export function openApiDocument() {
     responses: ok,
   });
   r.registerPath({
+    method: 'post',
+    path: '/evaluations/replay/{taskId}',
+    description: 'Make a private `dev` dataset from a completed task, checked in containers',
+    request: { params: z.object({ taskId: z.string() }) },
+    responses: ok,
+  });
+  r.registerPath({
     method: 'get',
     path: '/prompts',
     description: 'Every prompt version, without its text. Versions are immutable.',

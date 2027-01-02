@@ -43,3 +43,7 @@ factory improve promote <id>   # new runs use it; started runs keep what they st
 ```
 
 The rule is fixed at the start (`--metric`, `--min`, `--max-cost-increase`). The dashboard shows the diff, the rule, the result and the rollback plan together before approval. Promotion is refused without a held-out experiment that is better and broke no limit. See ADR 0035, including what cannot be measured yet.
+
+### Extra evidence from past work
+
+`factory eval replay <taskId>` turns a completed task into a private dataset, `replay-<id>@v1`, when the tests of the accepted change fail on the baseline and pass on the change. Run an experiment on it with `--split dev`. It cannot be used for the promotion decision.

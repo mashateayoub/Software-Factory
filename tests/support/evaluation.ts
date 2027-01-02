@@ -122,6 +122,7 @@ export function createEvaluation(
     codex?: MockScript;
     claude?: MockScript;
     datasetsDir?: string;
+    replayDir?: string;
     now?: () => number;
     modelSettings?: ModelSettings;
     /** Run the project's commands in containers, started with this program. */
@@ -138,6 +139,7 @@ export function createEvaluation(
   const runner = new EvaluationRunner({
     store,
     datasetsDir,
+    ...(opts.replayDir ? { replayDir: opts.replayDir } : {}),
     scratchDir: mkdtempSync(join(tmpdir(), 'eval-scratch-')),
     artifactRoot: mkdtempSync(join(tmpdir(), 'eval-artifacts-')),
     providers,

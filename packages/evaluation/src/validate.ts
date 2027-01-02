@@ -111,6 +111,8 @@ export async function staticProblems(c: LoadedCase): Promise<string[]> {
   for (const path of await listFiles(c.dir)) {
     const text = await readFile(join(c.dir, path), 'utf8');
     if (redactSecrets(text) !== text) problems.push(`${path} contains something that looks like a secret`);
+    // A private case stays on this machine and holds the project's own code, which may name its people.
+    if (d.origin.licence === 'private') continue;
     const mail = (text.match(EMAIL) ?? []).find((m) => !EXAMPLE.test(m));
     if (mail) problems.push(`${path} contains an e-mail address that is not an example address`);
     if (HOME.test(text)) problems.push(`${path} names a home folder`);
@@ -119,7 +121,9 @@ export async function staticProblems(c: LoadedCase): Promise<string[]> {
   const files = async (part: CasePart) =>
     c.parts.has(part) ? await listFiles(join(c.dir, CASE_PARTS[part])) : [];
   const visible = new Set([...(await files('repo')), ...(await files('change'))]);
-  for (const f of await files('hidden')) {
+  // A private case is a past task: its hidden tests are the ones the task wrote, so they are part of the
+  // accepted change, and may be newer forms of tests the agent starts with.
+  for (const f of d.origin.licence === 'private' ? [] : await files('hidden')) {
     if (visible.has(f)) problems.push(`hidden/${f} is also in repo/ or change/`);
     if ((await files('solution')).includes(f)) problems.push(`hidden/${f} is also in solution/`);
   }

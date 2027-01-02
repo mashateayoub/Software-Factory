@@ -121,7 +121,8 @@ export const EvaluationCaseSchema = z
       author: z.string().min(1).max(120),
       /** Who read the reference solution and the hidden checks; "claude (on the owner's instruction)" is said so. */
       reviewedBy: z.string().min(1).max(200),
-      licence: z.enum(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'ISC', 'CC0-1.0']),
+      /** `private`: made from a project's own past task and never published with the factory. */
+      licence: z.enum(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'ISC', 'CC0-1.0', 'private']),
     }),
   })
   .superRefine((c, ctx) => {

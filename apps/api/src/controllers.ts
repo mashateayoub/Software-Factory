@@ -605,6 +605,11 @@ export class EvaluationsController {
   validate(@Param('name') name: string, @Param('version') version: string, @Param('id') id: string) {
     return this.c.evaluations.validate(name, version, id);
   }
+  /** A private dataset from a finished task, kept only if its tests tell the change from the baseline. */
+  @Post('replay/:taskId')
+  replay(@Param('taskId') taskId: string) {
+    return this.c.replay(taskId);
+  }
   /** What a run would be likely to use. Nothing is started. */
   @Post('estimate')
   estimate(@Body() body: unknown) {

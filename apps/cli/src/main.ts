@@ -1968,6 +1968,14 @@ evaluations
     if (invalid || !total) process.exitCode = EXIT.VALIDATION;
   });
 
+evaluations
+  .command('replay <taskId>')
+  .description('Make a private dev dataset from a completed task, to try a proposal on past work')
+  .action(async (taskId: string) => {
+    const made = await client().post<Json>(`/evaluations/replay/${encodeURIComponent(taskId)}`);
+    out(made, () => console.log(`${made.dataset}@${made.version} (case ${made.caseId})`));
+  });
+
 const runPath = (id: string) => `/evaluations/runs/${encodeURIComponent(id)}`;
 const rangeText = (r: Json | null, unit = '') =>
   r
