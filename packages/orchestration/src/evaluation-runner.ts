@@ -737,6 +737,7 @@ export class EvaluationRunner {
       executionTimeoutMs: d.limits.timeoutMs,
       maxBudgetUsdPerExecution: d.limits.maxUsd,
       deniedPaths: this.deniedPaths(),
+      ...(variant.reviewRules === 'before-adr-0017' ? { reviewRulesBeforeAdr0017: true } : {}),
     };
     await store.saveSetting(
       'models',
@@ -916,6 +917,7 @@ export class EvaluationRunner {
         provider: r.provider,
         verdict: r.review.verdict,
         findings: r.review.findings.map((f) => ({ ...f, earlier: f.earlier ?? null })),
+        verification: (r.verification ?? []).map(({ findingId, verdict }) => ({ findingId, verdict })),
       })),
       rejectedFindings: detail.reviews.reduce(
         (n, r) => n + (r.verification ?? []).filter((v) => v.verdict === 'refuted').length,

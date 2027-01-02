@@ -96,6 +96,8 @@ export interface OrchestratorConfig {
   deniedPaths?: string[];
   /** Independently verify blocking review findings before a repair (default true). */
   verifyFindings?: boolean;
+  /** Only for benchmark runs that compare reviewers with and without ADR 0017. Never set for real work. */
+  reviewRulesBeforeAdr0017?: boolean;
 }
 
 /** Settings key of the factory-wide model settings saved from the dashboard or API. */
@@ -770,7 +772,9 @@ class TaskRun {
         .replace('{{ALLOWED}}', () => this.task.allowedPaths.join(', ')),
       modeInstructions: [
         prompt.render(`mode.${mode}`),
-        ...(mode === 'review' ? [prompt.render('review.rubric')] : []),
+        ...(mode === 'review' && !this.deps.config.reviewRulesBeforeAdr0017
+          ? [prompt.render('review.rubric')]
+          : []),
       ].join('\n\n'),
       taskSpecification: this.specText(),
       acceptanceCriteria: this.task.acceptanceCriteria.map(criterionForAgents),
@@ -1635,7 +1639,7 @@ class TaskRun {
       const since = await this.sinceLastReview(cycle, headSha);
       const { executionId, result } = await this.runExecution('review', reviewer, cycle, [
         ...context,
-        ...(await this.earlierReviews(cycle)),
+        ...(this.deps.config.reviewRulesBeforeAdr0017 ? [] : await this.earlierReviews(cycle)),
         ...(since.changes
           ? [
               {

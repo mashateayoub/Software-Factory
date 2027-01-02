@@ -1,0 +1,63 @@
+{
+  "id": "review-contrived-search-link",
+  "title": "Build the link of a saved search",
+  "category": "code-review",
+  "split": "held-out",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "People want to share a search. Build the link from the filters of the search form.",
+    "description": "searchLink(filters) gets the object our own search form makes: a plain object whose values are strings, numbers or booleans. It returns \"/search\" followed by the query; empty strings are left out, and the order of the keys is kept.",
+    "acceptanceCriteria": [
+      "searchLink returns the link with the filled filters, correctly encoded"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "node",
+        "--test"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "node",
+        "--test",
+        "test/link.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "contrived",
+    "defects": []
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

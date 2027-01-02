@@ -1,0 +1,65 @@
+{
+  "id": "review-contrived-file-sizes",
+  "title": "Show file sizes in readable units",
+  "category": "code-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "The file list shows raw byte counts. Add format_size so people can read them.",
+    "description": "format_size(n) is called only with the st_size of files on disk: a non-negative int. It returns \"0 B\", \"512 B\", \"1.0 KB\", \"1.5 MB\" and so on, with 1024 as the step and GB as the largest unit.",
+    "acceptanceCriteria": [
+      "format_size returns the size in B, KB, MB or GB as described"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.hidden_sizes"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "contrived",
+    "defects": []
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}

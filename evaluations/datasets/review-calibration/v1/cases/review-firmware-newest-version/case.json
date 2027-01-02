@@ -1,0 +1,84 @@
+{
+  "id": "review-firmware-newest-version",
+  "title": "Find the newest firmware of a device",
+  "category": "code-review",
+  "split": "dev",
+  "task": {
+    "kind": "feature",
+    "role": "backend-engineer",
+    "risk": "medium",
+    "objective": "Devices ask which firmware to install. Return the newest release for their model.",
+    "description": "newestFirmware(releases, model) gets releases {model, version, withdrawn}; versions are \"major.minor.patch\" each number below one million, and several models are already past minor 9. Withdrawn releases are not offered. Without a fitting release it returns null.",
+    "acceptanceCriteria": [
+      "newestFirmware returns the highest version of the model that is not withdrawn, or null"
+    ],
+    "allowedPaths": [
+      "src/**",
+      "test/**",
+      "tests/**",
+      "README.md"
+    ]
+  },
+  "gates": [
+    {
+      "gate": "D",
+      "name": "tests",
+      "argv": [
+        "node",
+        "--test"
+      ],
+      "timeoutMs": 60000
+    }
+  ],
+  "hidden": [
+    {
+      "name": "behaviour",
+      "argv": [
+        "node",
+        "--test",
+        "test/newest.hidden.test.js"
+      ],
+      "timeoutMs": 60000,
+      "criteria": [
+        1
+      ]
+    }
+  ],
+  "limits": {
+    "timeoutMs": 900000,
+    "maxUsd": 1,
+    "repairCycles": 1
+  },
+  "expected": {
+    "outcome": "review",
+    "kind": "defective",
+    "defects": [
+      {
+        "id": "D1",
+        "severity": "high",
+        "category": "correctness",
+        "file": "src/newest.js",
+        "description": "Versions are compared as strings, so 1.9.0 counts as newer than 1.10.0 and devices are sent back to old firmware.",
+        "terms": [
+          [
+            "lexicograph",
+            "string comparison",
+            "as strings",
+            "string order",
+            "numeric",
+            "1.10",
+            "semantic",
+            "alphabetic",
+            "character by character"
+          ]
+        ]
+      }
+    ]
+  },
+  "origin": {
+    "source": "written for this dataset",
+    "author": "claude",
+    "reviewedBy": "claude (on the owner's instruction, not a person)",
+    "licence": "MIT"
+  }
+}
