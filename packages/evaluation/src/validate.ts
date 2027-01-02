@@ -32,6 +32,8 @@ export interface HiddenResult {
   /** Acceptance criteria this command proves. */
   criteria: number[];
   detail: string;
+  /** A `C` command prepares for the checks; it does not prove the work was needed. */
+  prepares: boolean;
 }
 
 const sandboxFor = (c: EvaluationCase, mode: CheckOptions['sandbox']): Sandbox => ({
@@ -70,14 +72,16 @@ export async function runHidden(
   const out: HiddenResult[] = [];
   // One at a time, so each command has a verdict of its own (a runner that runs no test is a failure).
   for (const [i, h] of c.hidden.entries()) {
+    const gate = h.gate ?? 'D';
     const [r] = (
-      await commandResults(c, [{ ...h, gate: 'D' }], folder, join(scratch, `hidden-${i}`), opts)
-    ).filter((x) => x.gate === 'D');
+      await commandResults(c, [{ ...h, gate }], folder, join(scratch, `hidden-${i}`), opts)
+    ).filter((x) => x.gate === gate);
     out.push({
       name: h.name,
       passed: !!r && !r.blocking,
       criteria: h.criteria,
       detail: r?.summary ?? 'did not run',
+      prepares: gate === 'C',
     });
   }
   return out;
@@ -201,7 +205,8 @@ export async function validateCase(c: LoadedCase, opts: CheckOptions = {}): Prom
       await visible('the change', ['repo', 'change']);
     } else {
       const start = await hidden('the starting state', ['repo']);
-      if (!start.failed.length) problems.push('every hidden check passes before any work is done');
+      if (!start.failed.some((r) => !r.prepares))
+        problems.push('every hidden check passes before any work is done');
     }
     for (const part of ['solution', 'alternative'] as const) {
       if (!c.parts.has(part)) continue;

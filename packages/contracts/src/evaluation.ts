@@ -103,6 +103,8 @@ export const EvaluationCaseSchema = z
       .array(
         CommandSpecSchema.extend({
           criteria: criterionNumbers.describe('criteria this command proves'),
+          /** `C` prepares for the checks after it, such as a build; it need not run a test. */
+          gate: z.enum(['C', 'D']).optional(),
           /** Where the command writes its results, when its exit code does not tell. */
           report: TestReportSchema.optional(),
         }),

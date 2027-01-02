@@ -61,12 +61,18 @@ export async function replayTask(deps: ReplayDeps, taskId: string): Promise<Repl
   if (task.state !== 'COMPLETED') throw unsuitable(task, 'it is not completed');
   const head = await acceptedCommit(deps.store, task);
   if (!task.baselineSha || !head) throw unsuitable(task, 'its baseline or accepted commit is not recorded');
-  const tests = project.gates.filter((g) => g.gate === 'D');
-  if (!tests.length) throw unsuitable(task, 'the project has no test command');
+  // The tests may need what an earlier command makes, such as a build, so those run first, as in the project.
+  const checkGates = [
+    ...project.gates.filter((g) => g.gate === 'C'),
+    ...project.gates.filter((g) => g.gate === 'D'),
+  ];
+  if (!checkGates.some((g) => g.gate === 'D')) throw unsuitable(task, 'the project has no test command');
 
   const repo = project.repositoryPath;
   const [before, after] = [await readTree(repo, task.baselineSha), await readTree(repo, head)];
-  const changed = [...after.keys()].filter((p) => before.get(p)?.oid !== after.get(p)!.oid);
+  const changed = [...after].flatMap(([p, f]) =>
+    before.get(p)?.oid === f.oid && before.get(p)!.executable === f.executable ? [] : [p],
+  );
   if ([...before.keys()].some((p) => !after.has(p)))
     throw unsuitable(task, 'the change deletes or renames files');
   const checks = changed.filter(isTestFile);
@@ -120,11 +126,12 @@ export async function replayTask(deps: ReplayDeps, taskId: string): Promise<Repl
             requiredTests: task.requiredTests,
           },
           gates: project.gates,
-          hidden: tests.map((g) => ({
+          hidden: checkGates.map((g) => ({
             name: g.name,
+            gate: g.gate,
             argv: g.argv,
             timeoutMs: g.timeoutMs,
-            criteria,
+            criteria: g.gate === 'D' ? criteria : [],
             ...(g.report ? { report: g.report } : {}),
           })),
           sandbox: project.sandbox,

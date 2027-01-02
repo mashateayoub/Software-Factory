@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -25,6 +25,8 @@ async function finishedTask(
   change: Record<string, string>,
   opts: {
     gate?: Record<string, unknown>;
+    gates?: Record<string, unknown>[];
+    chmod?: string[];
     files?: Record<string, string>;
     executables?: Record<string, string>;
   } = {},
@@ -53,6 +55,7 @@ async function finishedTask(
     ...opts.files,
     ...opts.executables,
   });
+  for (const path of opts.chmod ?? []) chmodSync(join(repo, path), 0o755);
   const head = await commit(change);
 
   const store = new InMemoryFactoryStore();
@@ -61,7 +64,7 @@ async function finishedTask(
     {
       name: 'doubles',
       repositoryPath: repo,
-      gates: [opts.gate ?? COMMAND],
+      gates: opts.gates ?? [opts.gate ?? COMMAND],
     },
     'owner',
   );
@@ -73,7 +76,7 @@ async function finishedTask(
       title: 'Double really doubles',
       objective: 'double(n) returns twice n',
       acceptanceCriteria: ['double(2) is 4'],
-      allowedPaths: ['src/**', 'test/**'],
+      allowedPaths: ['src/**', 'test/**', 'scripts/**'],
     },
     'owner',
   );
@@ -146,6 +149,26 @@ describe('replaying a past task', () => {
       },
     );
     await expect(replayTask(x.deps, x.task.id)).resolves.toMatchObject({ version: 'v1' });
+  }, 120_000);
+
+  it('runs the build the tests need, and keeps a file that only became executable', async () => {
+    const built = (text: string) => text.replace('../src/', '../dist/');
+    const x = await finishedTask(
+      { 'src/double.js': FIXED, 'test/double.test.js': built(NEW_TEST) },
+      {
+        files: {
+          'build.js': "import { cpSync } from 'node:fs';\ncpSync('src', 'dist', { recursive: true });\n",
+          'test/double.test.js': built(OLD_TEST),
+          'scripts/run.sh': '#!/bin/sh\n',
+        },
+        chmod: ['scripts/run.sh'],
+        gates: [{ gate: 'C', name: 'build', argv: ['node', 'build.js'], timeoutMs: 60_000 }, COMMAND],
+      },
+    );
+    const made = await replayTask(x.deps, x.task.id);
+    const [c] = (await loadDataset(x.replayDir, made.dataset, made.version)).cases;
+    expect(c!.definition.hidden.map((h) => h.name)).toEqual(['build', 'tests']);
+    expect(statSync(join(c!.dir, 'solution', 'scripts', 'run.sh')).mode & 0o111).not.toBe(0);
   }, 120_000);
 
   it('gives two requests for one task the same dataset, on an installation that never validated', async () => {
